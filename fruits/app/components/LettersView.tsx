@@ -3,9 +3,25 @@
 // deliverable to a client"; this is the turn to "writing letters back
 // and forth"). Where letters are written and kept: what is being
 // written, then what the house has sent and received, each letter
-// saying who it is from and which house it went to. Two groups and
-// nothing more: no filters, no sorting controls. The mailbox on the
-// project's page is where mail is received and read.
+// saying who it is from and which house it went to. No filters, no
+// sorting controls, no search. The pack on the project's page is where
+// mail is received and read.
+//
+// Drawn as a desk of paper since 2026-11-30 (Austin: "it doesn't feel
+// like a desk in any way ... make these all look like paper things, like
+// letters that were written"). A sent letter is a sealed envelope
+// (`Envelope`); a draft is a sheet lying open (`OpenSheet`); letters
+// written back to each other through "Write a letter from this" are one
+// stack, spread left to right in the order they were sent, each whole
+// and each opened by its own title, with how many and who wrote them
+// under it (`letterStacks.ts` holds the rule and builds it, on the
+// server, from what the viewer is shown). Yours say "From you" and carry
+// a filled stamp. One desk: the open sheets first, then the stacks, most
+// recent first. That ends the 2026-11-05 split into two headed lists
+// ("On the desk" and "Letters"); drafts are still apart from letters,
+// by being open paper. Everything a row carried is still here, under
+// its paper. The 2026-10-29 ruling (no thread, no count of replies) is
+// lifted here only: a letter's page still shows that letter alone.
 //
 // One markdown file each, newest change first (`letters.server.ts`),
 // already filtered for the viewer (`deskRows`: a client sees their own
@@ -21,19 +37,51 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { LetterRow } from "robustness-core/data/letters.server";
 import type { LetterPdfState } from "robustness-core/data/letterPdf.server";
+import { buildDesk, type Desk, type DeskStack } from "robustness-core/data/letterStacks";
 
 /** A row as the tab receives it: the file, plus (for a manager, while
  * the link is on) what became of its PDF, and the first name of who a
  * housed letter is from (optional, so a caller without it still draws a
  * row). */
-export type LetterTabRow = LetterRow & { pdf: LetterPdfState | null; from?: string | null; writes: boolean };
+export type LetterTabRow = LetterRow & { pdf: LetterPdfState | null; from?: string | null; writes: boolean; /** The viewer wrote it themself (`isOwnLetter`). */ own?: boolean };
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export const LETTER_TO_TEAM_NOTE = "Your letter goes to the team. Say what's on your mind first, and an outline comes back to write from.";
-export const DESK_DRAFTS = "On the desk";
-export const DESK_LETTERS = "Letters";
-export const DESK_NO_DRAFTS = "Nothing being written.";
-export const DESK_NO_LETTERS = "No letters sent or received yet.";
+export const DESK_EMPTY = "Nothing on the desk yet.";
+export const LETTER_FROM_YOU = "From you";
+export const LETTER_KEEP_WRITING = "Keep writing";
+export const LETTER_EDIT = "Edit";
+export const LETTER_SHRED = "Shred";
+export const LETTER_FROM_GONE = "someone no longer here";
+export const LETTER_TO_EVERYONE = "To everyone";
+/** Who a sent letter is from, as its envelope says it. A letter from
+ * before houses says so only when its sender is known. */
+export function envelopeFromLine(row: Pick<LetterTabRow, "houses" | "from" | "own">): string | null {
+  if (row.own) return LETTER_FROM_YOU;
+  if (row.from) return `From ${row.from}`;
+  return row.houses ? `From ${LETTER_FROM_GONE}` : null;
+}
+/** Where it went (or, for a draft, is going). A letter from before
+ * houses went to everyone. */
+export function envelopeToLine(row: Pick<LetterTabRow, "houses" | "toHouse" | "sentDate">): string | null {
+  const house = row.houses?.toHouse ?? row.toHouse;
+  if (house) return `To ${HOUSE_LABEL[house]}`;
+  return row.sentDate ? LETTER_TO_EVERYONE : null;
+}
+/** Under a stack of more than one: how many letters and who wrote them,
+ * each once, in the order they first wrote. A stack of one says nothing. */
+export function stackLine(stack: DeskStack<LetterTabRow>, viewerOwn: (row: LetterTabRow) => boolean = (r) => !!r.own): string | null {
+  if (stack.letters.length < 2) return null;
+  const names: string[] = [];
+  const seen = new Set<string | null>();
+  for (const letter of stack.letters) {
+    const id = letter.houses?.fromHumanId ?? letter.sentByHumanId ?? null;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    names.push(viewerOwn(letter) ? "you" : (letter.from ?? LETTER_FROM_GONE));
+  }
+  return `${stack.letters.length} letters · ${names.join(", ")}`;
+}
 /** What the New letter form is told when it opens from "Write a letter
  * from this": the letter the writer kept a talk-through of. */
 export type LetterStartFrom = { letterFileId: string; title: string; from: string | null };
@@ -44,13 +92,6 @@ export const LETTER_START = "Start the letter";
 export const LETTER_PURPOSE_HINT_PLAIN = "A sentence or three, in your words: what the letter is about, what it has to settle, and for whom. It goes into the project's record as yours, today.";
 export const LETTER_FOR_ASK = "Who is it for?";
 export const LETTER_FOR_LABEL: Record<House, string> = { clients: "The clients", guides: "The team" };
-
-/** The desk's two groups: what is being written (never sent), and the
- * letters (sent, whether or not they have been edited since). Each keeps
- * the order it came in. Pure. */
-export function deskGroups<R extends Pick<LetterRow, "sentDate">>(rows: readonly R[]): { drafts: R[]; letters: R[] } {
-  return { drafts: rows.filter((r) => !r.sentDate), letters: rows.filter((r) => !!r.sentDate) };
-}
 
 /** The PDF line a manager reads under a shared file. Plain words; the
  * reason is the worker's own. */
@@ -67,6 +108,8 @@ export function pdfLine(pdf: LetterPdfState): string {
   }
 }
 import { Badge } from "stamps/Badge";
+import { Envelope } from "./stamps-candidates/Envelope";
+import { OpenSheet } from "./stamps-candidates/OpenSheet";
 import { Input } from "stamps/Input";
 import { Modal } from "stamps/Modal";
 import { Cluster } from "stamps/Cluster";
@@ -85,15 +128,21 @@ import { localDateString } from "./TodayLog";
 
 import { letterDeskPath, letterPublicPath } from "./letterPaths";
 
-export const LETTER_DELETE_DRAFT_ASK = "Delete this draft? It goes for good, with its talk-through and outline.";
+export const LETTER_DELETE_DRAFT_ASK = "Shred this draft? It goes for good, with its talk-through and outline.";
 
+// The same words on the server and in any browser (`timeZone: "UTC"`,
+// as `dayLabel` says an instant must): a file changed late in the
+// evening is already tomorrow on the server, and a page whose words
+// differ between the two is thrown away and redrawn without its styles
+// (seen 2026-11-30 on a draft changed at 9pm).
 function longDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
 export function LettersView({
   projectFolderId,
   rows,
+  desk,
   manage,
   writes,
   asClient = false,
@@ -103,6 +152,11 @@ export function LettersView({
 }: {
   projectFolderId: string;
   rows: LetterTabRow[];
+  /** The same rows as the viewer's desk: open sheets, and stacks of
+   * letters written back to each other (`buildDesk`, on the server, from
+   * what the viewer is shown). Without it every letter is a stack of
+   * one. */
+  desk?: Desk<LetterTabRow> | null;
   /** Upload, Replace and the share switch. */
   manage: boolean;
   /** New letter (`mayStartLetter`). */
@@ -251,50 +305,29 @@ export function LettersView({
         </p>
       )}
       {rows.length === 0 ? (
-        <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
-          No letters yet.
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle }} data-desk-empty>
+          {DESK_EMPTY}
         </p>
       ) : (
-        // Drafts apart from the letters that have gone (Austin,
-        // 2026-11-05: the list of "ones that are in draft, and ones that
-        // are shared and not" was getting messy).
-        ([
-          ["drafts", DESK_DRAFTS, DESK_NO_DRAFTS, deskGroups(rows).drafts],
-          ["letters", DESK_LETTERS, DESK_NO_LETTERS, deskGroups(rows).letters],
-        ] as const).map(([key, heading, empty, group]) => (
-          <Stack gap={3} key={key} data-desk-group={key}>
-            <h2 className={`${textSize.sm} ${sprinkles({ fontWeight: "semibold" })}`} style={{ margin: 0, color: semanticColors.textSubtle }}>
-              {heading}
-            </h2>
-            {group.length === 0 ? (
-              <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }}>
-                {empty}
-              </p>
-            ) : (
-              <ul className={sprinkles({ display: "flex", flexDirection: "column", gap: 4 })} style={{ listStyle: "none", padding: 0, margin: 0 }}>
-                {group.map((row) => (
-                  <LetterRowView
-                    key={row.fileId}
-                    row={row}
-                    manage={manage}
-                    projectFolderId={projectFolderId}
-                    busy={busy}
-                    onReplace={(file) => {
-                      const form = new FormData();
-                      form.append("file", file);
-                      void send(`/api/vault/replace/${row.fileId}`, form);
-                    }}
-                    onDelete={() => {
-                      if (!window.confirm(LETTER_DELETE_DRAFT_ASK)) return;
-                      void send(`/api/letter/${row.fileId}/remove`, new FormData());
-                    }}
-                    onChanged={onChanged}
-                  />
-                ))}
-              </ul>
-            )}
-          </Stack>
-        ))
+        <LetterDesk
+          desk={desk ?? buildDesk(rows, [], { humanId: "" })}
+          paper={(row, index, pile) => (
+            <LetterPaper
+              key={row.fileId}
+              row={row}
+              index={index}
+              pile={pile}
+              manage={manage}
+              projectFolderId={projectFolderId}
+              busy={busy}
+              onDelete={() => {
+                if (!window.confirm(LETTER_DELETE_DRAFT_ASK)) return;
+                void send(`/api/letter/${row.fileId}/remove`, new FormData());
+              }}
+              onChanged={onChanged}
+            />
+          )}
+        />
       )}
     </section>
   );
@@ -455,70 +488,149 @@ export function NewLetterModal({
   );
 }
 
-function LetterRowView({
+/** How far a paper leans, in degrees: about one, by where it sits, so a
+ * desk of them is never a grid. */
+const LEANS = [-0.9, 0.7, -0.4, 1, -0.6, 0.5];
+/** A thing to do under a paper: Stamps' small outlined button, one size
+ * and one look for all of them. */
+const ACTION = `${button({ variant: "outline", size: "compact" })} ${sprinkles({ whiteSpace: "nowrap" })}`;
+/** A draft's sheet: wide enough that its two buttons, Keep writing and
+ * Shred, sit on one line under it (Austin, 2026-11-30). */
+const SHEET_WIDTH = 204;
+/** How far one envelope in a stack lies over the one before it. */
+const OVERLAP = 22;
+/** A stack is a grid of columns, one a letter: full width where the desk
+ * is wide, and narrow enough for two across on a phone, so a stack
+ * still reads as letters lying over each other and not as a list. No
+ * breakpoint. Each letter is two rows of that grid, its paper and what
+ * sits under it, so the papers in a line are one height and every block
+ * of small text starts on one line, in its own column (Austin,
+ * 2026-11-30: "the text underneath needs better alignment with the
+ * letter next to it and to avoid overlap"). The paper alone runs past
+ * its column, under the next one. */
+const STACK_COLUMN = "clamp(140px, 44%, 210px)";
+
+/** The desk: the open sheets that are on no stack, then each stack. A
+ * stack is its envelopes left to right in the order they were sent,
+ * each lying a little over the one before and wrapping where the desk
+ * is narrow, with the viewer's own draft back to it as a loose sheet at
+ * its end, and under it how many letters and who wrote them. Stacks do
+ * not touch each other. */
+function LetterDesk({ desk, paper }: { desk: Desk<LetterTabRow>; paper: (row: LetterTabRow, index: number, pile: number | null) => React.ReactNode }) {
+  let placed = 0;
+  return (
+    <Stack gap={8} data-desk>
+      {desk.drafts.length > 0 && (
+        <Cluster gap={6} align="flex-start" data-desk-drafts>
+          {desk.drafts.map((row) => paper(row, placed++, null))}
+        </Cluster>
+      )}
+      {desk.stacks.map((stack) => {
+        const line = stackLine(stack);
+        return (
+          <Stack gap={3} key={stack.letters[0].fileId} data-desk-stack={stack.letters.length}>
+            {stack.letters.length + stack.drafts.length > 1 ? (
+              <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, ${STACK_COLUMN})`, rowGap: 8, paddingRight: OVERLAP }}>
+                {[...stack.letters, ...stack.drafts].map((row, i) => paper(row, placed++, i))}
+              </div>
+            ) : (
+              <Cluster align="flex-start">{paper(stack.letters[0], placed++, null)}</Cluster>
+            )}
+            {line && (
+              <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }} data-desk-stack-line>
+                {line}
+              </p>
+            )}
+          </Stack>
+        );
+      })}
+    </Stack>
+  );
+}
+
+function LetterPaper({
   row,
+  index,
+  pile = null,
   manage,
   projectFolderId,
   busy,
-  onReplace,
   onDelete,
   onChanged,
 }: {
   row: LetterTabRow;
+  /** Where it sits on the desk, for its lean. */
+  index: number;
+  /** Its place in a stack of more than one, first sent first; null
+   * for a paper on its own. */
+  pile?: number | null;
   manage: boolean;
   projectFolderId: string;
   busy: boolean;
-  onReplace: (file: File) => void;
   onDelete: () => void;
   onChanged: () => void;
 }) {
-  const replaceInput = useRef<HTMLInputElement>(null);
   const publicPath = letterPublicPath(row.fileId);
   // Writing happens at the desk, in the project (Austin, 2026-11-06).
   const deskPath = letterDeskPath(projectFolderId, row.fileId);
   // Only a draft can be deleted here: one that was sent, or whose link
   // was ever on, is in someone's hands. The route refuses the rest.
   const draft = !row.sentDate && !row.sharedAt;
-  // The title opens exactly what the reader sees (Austin, 2026-10-21):
-  // the letter's page. Before the send that page admits the letter's
-  // writer as a preview, so a writer's title always goes there; anyone
-  // else's title is a link only once it's sent. Writing it is "Edit", at
-  // the desk. Only a letter's writer gets either (`row.writes`: a guide
-  // for the guides' letters, a client for their own).
-  const href = row.sentDate || row.writes ? publicPath : null;
-  const title = href ? (
-    <a href={href} className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`} style={{ color: "inherit" }}>
-      {row.title}
-    </a>
-  ) : (
-    <span className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`}>{row.title}</span>
-  );
-  return (
-    <li className={sprinkles({ display: "flex", flexDirection: "column", gap: 1.5 })} data-letter={row.fileId}>
-      <div className={sprinkles({ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 2 })}>
-        {title}
-        <span className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
-          {row.name} · updated {longDate(row.updatedAt)}
-        </span>
-        {row.sentDate && (
-          <Badge variant="success">
-            Sent {dayLabel(row.sentDate)}
-            {row.sentCount > 1 && ", updated"}
-          </Badge>
-        )}
-        {row.writes && row.editedSinceSent && (
-          <span className={textSize.xs} style={{ color: semanticColors.textSubtle }} data-letter-edited-since>
-            edited since
-          </span>
-        )}
-        {row.sharedAt && <Badge variant="neutral">Link on</Badge>}
-      </div>
-      {/* Who it is from and where it went, once it is sent; a draft
-          says where it is going. */}
-      {(row.houses || row.toHouse) && (
-        <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }} data-letter-houses>
-          {row.houses ? `From ${row.from ?? "someone no longer here"}, to ${HOUSE_LABEL[row.houses.toHouse]}` : row.toHouse && `To ${HOUSE_LABEL[row.toHouse]}`}
-        </p>
+  // What the paper opens (Austin, 2026-11-30, over two asks on the
+  // walk): a letter being written opens where it is written, at the
+  // desk, for whoever may write it ("when working on a letter that
+  // should be 'keep writing' or just clicking on the letter tile"); a
+  // letter that has been sent opens its page, to be read ("'read' should
+  // only be a main option for a letter sent to us, not one we are working
+  // on"). That page is also where a letter is talked through, and it has
+  // its own way back here. A draft that isn't yours to write opens
+  // nothing. Whoever may write a sent letter still gets to the desk with
+  // it, by Edit under the envelope: a sent letter can be edited and sent
+  // again. Replace is gone from here (every letter so far was written
+  // in the app; the route stays).
+  const href = row.sentDate ? publicPath : row.writes ? deskPath : null;
+  const tilt = LEANS[index % LEANS.length];
+  // In a stack: two rows of the stack's grid (the paper, then what is
+  // under it), later letters lying over earlier ones.
+  const inPile = pile === null ? undefined : ({ display: "grid", gridTemplateRows: "subgrid", gridRow: "span 2", position: "relative", zIndex: pile, minWidth: 0 } as const);
+  // What sits under the paper, off it, and only what the paper does not
+  // already say (Austin, 2026-11-30: "too many words that I feel like I
+  // need to read ... if it's on the letter or the envelope, it doesn't
+  // need to be in the words below"). So no file name (the title is on
+  // the paper) and no "updated" day; a draft no longer explains that
+  // the link comes after Send, it just has no link to offer. What is
+  // left: the purpose line, what state it is in, and the things to do,
+  // as buttons ("so it's more obvious that those are actions").
+  const under = (
+    <div className={sprinkles({ display: "flex", flexDirection: "column", gap: 1.5 })} style={{ paddingRight: pile === null ? 0 : 14, paddingBottom: pile === null ? 0 : 14 }}>
+      {/* The things to do come first, straight under the paper, so they
+          sit on one line across a row of letters whether or not a letter
+          has words under it (Austin, 2026-11-30). */}
+      {(manage || row.writes) && (
+        <div className={sprinkles({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2 })} data-letter-actions>
+          {/* The link is the manager's, on a sent letter. */}
+          {manage && row.sentDate && <ShareLinkControl what="this letter" path={publicPath} endpoint={`/api/letter/${row.fileId}/share`} sharedAt={row.sharedAt} onChanged={onChanged} asButtons />}
+          {row.writes && (
+            <a href={deskPath} className={ACTION} style={{ textDecoration: "none" }} data-letter-write>
+              {row.sentDate ? LETTER_EDIT : LETTER_KEEP_WRITING}
+            </a>
+          )}
+          {row.writes && draft && (
+            <button type="button" className={ACTION} style={{ color: semanticColors.textDanger }} disabled={busy} onClick={onDelete} data-letter-delete>
+              {LETTER_SHRED}
+            </button>
+          )}
+        </div>
+      )}
+      {((row.writes && row.editedSinceSent) || row.sharedAt) && (
+        <div className={sprinkles({ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 2 })}>
+          {row.writes && row.editedSinceSent && (
+            <span className={textSize.xs} style={{ color: semanticColors.textSubtle }} data-letter-edited-since>
+              edited since
+            </span>
+          )}
+          {row.sharedAt && <Badge variant="neutral">Link on</Badge>}
+        </div>
       )}
       {row.purpose && (
         <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }} data-letter-purpose>
@@ -530,49 +642,29 @@ function LetterRowView({
           {pdfLine(row.pdf)}
         </p>
       )}
-      {(manage || row.writes) && (
-        <div className={sprinkles({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 3 })}>
-          {manage && (
-            <>
-              {/* The link is the manager's on any sent letter; Replace
-                  rewrites the words, so only on a letter they may write. */}
-              {row.sentDate ? (
-                <ShareLinkControl what="this letter" path={publicPath} endpoint={`/api/letter/${row.fileId}/share`} sharedAt={row.sharedAt} onChanged={onChanged} />
-              ) : (
-                <span className={textSize.xs} style={{ color: semanticColors.textSubtle }} data-letter-send-first>
-                  Send it first. The link is a second step.
-                </span>
-              )}
-              <input
-                ref={replaceInput}
-                type="file"
-                accept=".md,text/markdown"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const file = e.currentTarget.files?.[0];
-                  e.currentTarget.value = "";
-                  if (file) onReplace(file);
-                }}
-              />
-              {row.writes && (
-                <button type="button" className={`${link} ${textSize.xs}`} disabled={busy} onClick={() => replaceInput.current?.click()}>
-                  Replace
-                </button>
-              )}
-            </>
-          )}
-          {row.writes && (
-            <a href={deskPath} className={textSize.xs} style={{ color: semanticColors.textSubtle }} data-letter-edit>
-              Edit
-            </a>
-          )}
-          {row.writes && draft && (
-            <button type="button" className={`${link} ${textSize.xs}`} disabled={busy} onClick={onDelete} data-letter-delete>
-              Delete
-            </button>
-          )}
-        </div>
-      )}
-    </li>
+    </div>
+  );
+  // A sent letter is a sealed envelope: who it is from, where it went,
+  // what it is called and the day it was sent. A draft is a sheet lying
+  // open, saying where it is going.
+  return row.sentDate ? (
+    <Envelope
+      data-letter={row.fileId}
+      from={envelopeFromLine(row)}
+      to={envelopeToLine(row)}
+      title={row.title}
+      href={href}
+      sent={`Sent ${dayLabel(row.sentDate)}${row.sentCount > 1 ? ", updated" : ""}`}
+      own={!!row.own}
+      tilt={tilt}
+      lapped={pile === null ? 0 : OVERLAP}
+      style={inPile}
+    >
+      {under}
+    </Envelope>
+  ) : (
+    <OpenSheet data-letter={row.fileId} data-letter-draft title={row.title} href={href} to={envelopeToLine(row)} tilt={tilt} width={SHEET_WIDTH} style={inPile}>
+      {under}
+    </OpenSheet>
   );
 }

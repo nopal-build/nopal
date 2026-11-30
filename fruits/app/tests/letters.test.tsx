@@ -294,11 +294,11 @@ describe("the tab", () => {
   });
 
   const rows = [
-    { fileId: FILE, name: "madison-attic.md", title: "Madison attic", updatedAt: "2026-10-21T08:00:00Z", size: 10, sharedAt: "2026-10-21T09:00:00Z", contentHash: "h1", purpose: "Tell Susan what the attic floor should be.", sentDate: "2026-10-22", sentCount: 2, sentHash: "h0", editedSinceSent: true, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: { state: "failed" as const, reason: "the public page answered 500", at: "2026-10-21T09:01:00Z" } },
-    { fileId: "draft1", name: "draft.md", title: "Draft", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: null, contentHash: "h2", purpose: null, sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
+    { fileId: FILE, name: "madison-attic.md", title: "Madison attic", updatedAt: "2026-10-21T08:00:00Z", size: 10, sharedAt: "2026-10-21T09:00:00Z", contentHash: "h1", purpose: "Tell Susan what the attic floor should be.", sentDate: "2026-10-22", firstSentAt: "2026-10-22", sentByHumanId: null, sentCount: 2, sentHash: "h0", editedSinceSent: true, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: { state: "failed" as const, reason: "the public page answered 500", at: "2026-10-21T09:01:00Z" } },
+    { fileId: "draft1", name: "draft.md", title: "Draft", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: null, contentHash: "h2", purpose: null, sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
     // Shared with the link on but never sent can't happen from here on
     // (`letterShareRefusal`); a row like it reads as unsent.
-    { fileId: "odd1", name: "odd.md", title: "Odd", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: "2026-10-20T09:00:00Z", contentHash: "h3", purpose: null, sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
+    { fileId: "odd1", name: "odd.md", title: "Odd", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: "2026-10-20T09:00:00Z", contentHash: "h3", purpose: null, sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
   ];
   // A reader's rows, as the loader marks them (`deskRows`): nothing to write,
   // and "edited since" withheld.
@@ -325,7 +325,7 @@ describe("the tab", () => {
     expect(pdfLine({ state: "none" })).toMatch(/not made yet/);
   });
 
-  it("a manager gets New letter and Upload, and per page the switch, Replace and Edit", () => {
+  it("a manager gets New letter and Upload, and per page the switch and the way to write it; no Replace (2026-11-30)", () => {
     const html = renderToStaticMarkup(<LettersView projectFolderId="proj1" rows={rows} manage={true} writes onChanged={() => {}} />);
     expect(html).toContain("New letter");
     expect(html).toContain("Upload a letter");
@@ -334,23 +334,26 @@ describe("the tab", () => {
     // The link switch only on a sent letter; the others say to send first.
     expect(html).toContain("Stop sharing");
     expect(html).not.toContain("Share link");
-    expect((html.match(/Send it first\. The link is a second step\./g) ?? []).length).toBe(2);
+    // A draft has no link to offer and says nothing about one; and
+    // nothing under a paper repeats what is on it (2026-11-30).
+    expect(html).not.toMatch(/Send it first|\.md · updated/);
+    expect((html.match(/data-letter-actions/g) ?? []).length).toBe(3);
     expect(html).toContain("edited since");
-    expect((html.match(/>Replace</g) ?? []).length).toBe(3);
-    expect((html.match(/>Edit</g) ?? []).length).toBe(3);
+    expect(html).not.toMatch(/>Replace<|>Read</);
+    expect((html.match(/data-letter-write/g) ?? []).length).toBe(3);
   });
 
-  it("the title opens what the client sees: the public page, always for a manager, once shared for a reader", () => {
+  it("a draft's paper opens it for writing when it is yours to write; a sent letter's opens its page, for its writers too, with Edit under it (Austin, 2026-11-30)", () => {
     const html = renderToStaticMarkup(<LettersView projectFolderId="proj1" rows={rows} manage={true} writes onChanged={() => {}} />);
-    // The title is the base-size link; "Edit" is the xs one. A manager's
-    // title always opens the client's page, shared or not.
-    expect(html).toContain(`<a href="/public/letter/${FILE}" class="typography_textSize_base`);
-    expect(html).toContain(`<a href="/public/letter/draft1" class="typography_textSize_base`);
-    expect(html).not.toContain(`<a href="/vault?file=${FILE}" class="typography_textSize_base`);
+    expect(html).toMatch(new RegExp(`data-letter="draft1"[^>]*><a href="/newspaper/proj1/letter/draft1"`));
+    expect(html).toMatch(new RegExp(`data-letter="${FILE}"[^>]*><a href="/public/letter/${FILE}"`));
+    expect(html).toMatch(new RegExp(`<a href="/newspaper/proj1/letter/${FILE}"[^>]*data-letter-write[^>]*>Edit<`));
+    expect(html).toMatch(new RegExp(`<a href="/newspaper/proj1/letter/draft1"[^>]*data-letter-write[^>]*>Keep writing<`));
+    expect(html).not.toContain("/vault?file=");
     const reader = renderToStaticMarkup(<LettersView projectFolderId="proj1" rows={readerRows} manage={false} writes={false} onChanged={() => {}} />);
     expect(reader).toContain(`<a href="/public/letter/${FILE}"`);
     expect(reader).not.toContain("/vault?file=draft1");
-    expect(reader).not.toContain(">Edit<");
+    expect(reader).not.toMatch(/>Edit<|>Keep writing<|>Read<|\/newspaper\/proj1\/letter\//);
     expect(reader).not.toContain("New letter");
   });
 });
@@ -391,8 +394,8 @@ describe("the purpose line (2026-10-28)", () => {
   });
 
   const rows = [
-    { fileId: FILE, name: "madison-attic.md", title: "Madison attic", updatedAt: "2026-10-21T08:00:00Z", size: 10, sharedAt: "2026-10-21T09:00:00Z", contentHash: "h1", purpose: "Tell Susan what the attic floor should be.", sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
-    { fileId: "draft1", name: "draft.md", title: "Draft", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: null, contentHash: "h2", purpose: null, sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
+    { fileId: FILE, name: "madison-attic.md", title: "Madison attic", updatedAt: "2026-10-21T08:00:00Z", size: 10, sharedAt: "2026-10-21T09:00:00Z", contentHash: "h1", purpose: "Tell Susan what the attic floor should be.", sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
+    { fileId: "draft1", name: "draft.md", title: "Draft", updatedAt: "2026-10-20T08:00:00Z", size: 10, sharedAt: null, contentHash: "h2", purpose: null, sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null },
   ];
 });
 
@@ -514,7 +517,7 @@ describe("the brief on the letter's page (2026-10-28)", () => {
   // Austin, 2026-10-29: autosave doesn't reload the page, so a sent letter
   // edited in place kept saying "Sent" with no way to send the update.
   it("a save that lands after the load offers Send again without a reload", () => {
-    const sent = { sentDate: "2026-10-28", sentCount: 1, editedSinceSent: false };
+    const sent = { sentDate: "2026-10-28", firstSentAt: "2026-10-28", sentByHumanId: null, sentCount: 1, editedSinceSent: false };
     const after = sendStateAfterSaves(sent, "l1-t1", "l1-t1");
     expect(after.editedSinceSent).toBe(true);
     expect(renderToStaticMarkup(<LetterSendControl fileId="l1" state={after} onSent={() => {}} />)).toContain(">Send again<");
@@ -522,7 +525,7 @@ describe("the brief on the letter's page (2026-10-28)", () => {
     expect(sendStateAfterSaves(sent, "l1-t1", null)).toBe(sent);
     expect(sendStateAfterSaves(sent, "l1-t2", "l1-t1")).toBe(sent);
     // Never sent: the first send is already on offer, nothing to move.
-    const never = { sentDate: null, sentCount: 0, editedSinceSent: false };
+    const never = { sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, editedSinceSent: false };
     expect(sendStateAfterSaves(never, "l1-t1", "l1-t1")).toBe(never);
     // The writing component wires it, for the desk and the Vault alike: the letter's saves go through the handler that says they landed, and a send clears it.
     const page = readFileSync(path.join(here, "../components/LetterWriting.tsx"), "utf8");

@@ -136,6 +136,13 @@ export type LetterRow = {
   /** The sender's day of the last send (YYYY-MM-DD, `sentCopyOf`): null
    * for a draft nobody has sent. */
   sentDate: string | null;
+  /** The instant it was first sent (`first_sent_at`, else the send it
+   * has): what the desk orders a stack and its stacks by, so a letter
+   * sent again keeps its place. Null for a draft. */
+  firstSentAt: string | null;
+  /** Who last sent it. Read for a letter from before houses, which has
+   * no "from" of its own. */
+  sentByHumanId: string | null;
   sentCount: number;
   /** The sent copy's hash: what its PDF is keyed by. */
   sentHash: string | null;
@@ -245,6 +252,8 @@ export async function listLetters(project: VaultFolder): Promise<LetterRow[]> {
       contentHash: contentFingerprint(f),
       purpose: f.purpose ?? null,
       sentDate: sentCopyOf(f)?.date ?? null,
+      firstSentAt: sentCopyOf(f) ? (f.first_sent_at ?? sentCopyOf(f)!.at) : null,
+      sentByHumanId: sentCopyOf(f)?.byHumanId ?? null,
       sentCount: sentCopyOf(f)?.count ?? 0,
       sentHash: sentCopyOf(f)?.hash ?? null,
       editedSinceSent: letterEditedSinceSent(f),

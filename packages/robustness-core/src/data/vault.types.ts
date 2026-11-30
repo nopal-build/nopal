@@ -89,6 +89,11 @@ export type FileRef = {
   sent_date?: string | null;
   sent_by_human_id?: string | null;
   sent_count?: number | null;
+  /** The instant of the first send, written once and never moved by a
+   * send again (the desk round, Austin 2026-11-30: a letter sent again
+   * keeps its place in its stack). The desk orders by it; a letter sent
+   * before it was kept is read by `sent_at`. */
+  first_sent_at?: string | null;
   /** Who a sent letter is from, the house it came from and the house it
    * went to (`letterHouses.ts`; Austin, 2026-11-05: a letter is written
    * by a person and delivered to a house). `to_house` is written when

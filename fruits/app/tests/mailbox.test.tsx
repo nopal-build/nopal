@@ -1,9 +1,11 @@
 /**
  * The mailbox and the desk on the page (2026-11-05). `letterHouses.test.ts`
- * holds who is shown what; this holds what is drawn: a mailbox that is
- * always there and never carries a number, a list that marks only the
+ * holds who is shown what; this holds what is drawn: a mailbox (a pack
+ * since 2026-11-30, with a letter set on it where the flag went up) that
+ * is always there and never carries a number, a list that marks only the
  * reader's own unopened mail, the choice of house at Send with no default,
- * the desk's two groups, and one letter alone on its page. What only a
+ * the desk of envelopes, open sheets and stacks (`letterStacks.test.ts`
+ * holds what is in a stack), and one letter alone on its page. What only a
  * person can read (whether it looks like a mailbox, the words) is the
  * walk's.
  */
@@ -14,11 +16,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { canManageLetters, letterShareRefusal } from "robustness-core/data/letters.server";
 import { resolveRole } from "robustness-core/data/projectSharing.server";
-import { Mailbox } from "../components/stamps-candidates/Mailbox";
+import { Pack } from "../components/stamps-candidates/Pack";
 import { MailList, MAILBOX_EMPTY, MAILBOX_LABEL, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET } from "../components/ProjectMailbox";
 import { LetterSendControl, sendAsk } from "../components/LetterSendControl";
-import { DESK_DRAFTS, DESK_LETTERS, LETTER_DELETE_DRAFT_ASK, LETTER_FOR_ASK, LETTER_FOR_LABEL, LETTER_START, LettersView, NewLetterModal, deskGroups, letterStartFromLine, type LetterTabRow } from "../components/LettersView";
-import { LetterReflection, ReflectionTwirl, REFLECT_HINT, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_LABEL, REFLECT_PROMPTS, REFLECT_WRITE_BACK } from "../components/LetterReflection";
+import { DESK_EMPTY, LETTER_FROM_YOU, LETTER_TO_EVERYONE, LETTER_DELETE_DRAFT_ASK, LETTER_FOR_ASK, LETTER_FOR_LABEL, LETTER_START, LettersView, NewLetterModal, letterStartFromLine, stackLine, type LetterTabRow } from "../components/LettersView";
+import { LetterReflection, ReflectionTwirl, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_INVITE, REFLECT_LABEL, REFLECT_PLACEHOLDER, REFLECT_THEN_WRITE, REFLECT_WRITE_BACK } from "../components/LetterReflection";
 import { HOUSE_NOT_CHOSEN } from "robustness-core/data/letterHouses";
 import { existsSync } from "node:fs";
 
@@ -33,23 +35,36 @@ const mail = [
 ];
 
 describe("the mailbox", () => {
-  const draw = (flagUp: boolean) => renderToStaticMarkup(<Mailbox flagUp={flagUp} onOpen={() => {}} label={MAILBOX_LABEL} description={flagUp ? MAILBOX_SAYS_NEW : MAILBOX_SAYS_QUIET} />);
+  const draw = (waiting: boolean) => renderToStaticMarkup(<Pack letterWaiting={waiting} onOpen={() => {}} label={MAILBOX_LABEL} description={waiting ? MAILBOX_SAYS_NEW : MAILBOX_SAYS_QUIET} />);
+  const drawing = (html: string) => /<svg[\s\S]*?<\/svg>/.exec(html)?.[0] ?? "";
 
-  it("is drawn with nothing in it, flag down, and with mail, flag up: the same box either way", () => {
+  it("is a pack, drawn with nothing waiting and with a letter set on it: the same pack either way", () => {
     const quiet = draw(false);
     const withMail = draw(true);
-    expect(quiet).toContain('data-flag="down"');
-    expect(quiet).toContain('data-mailbox-flag="down"');
-    expect(withMail).toContain('data-flag="up"');
-    expect(withMail).toContain('data-mailbox-flag="up"');
+    expect(quiet).toContain('data-letter="none"');
+    expect(quiet).not.toContain("data-pack-letter");
+    expect(withMail).toContain('data-letter="waiting"');
+    expect((withMail.match(/data-pack-letter/g) ?? []).length).toBe(1);
     for (const html of [quiet, withMail]) {
+      expect(html).toContain("data-pack");
       expect(html).toContain("<svg");
       expect(html).toContain(`>${MAILBOX_LABEL}<`);
       expect(html).toContain('stroke-linecap="round"');
     }
+    // The pack itself does not change: take the letter away and the two
+    // drawings are one.
+    expect(drawing(withMail).replace(/<g data-pack-letter[\s\S]*?<\/g>/, "")).toBe(drawing(quiet));
     // What a screen reader hears says which, in words.
     expect(quiet).toContain(`aria-label="${MAILBOX_SAYS_QUIET}"`);
-    expect(withMail).toContain(`aria-label="${MAILBOX_SAYS_NEW.replace("'", "&#x27;")}"`);
+    expect(withMail).toContain(`aria-label="${MAILBOX_SAYS_NEW}"`);
+  });
+
+  it("one letter is drawn however many are waiting: the page hands the pack a yes or a no", () => {
+    const project = readFileSync(path.join(here, "../components/ProjectMailbox.tsx"), "utf8");
+    expect(project).toContain("const flagUp = mail.some((m) => m.unopened);");
+    expect(project).toContain("letterWaiting={flagUp}");
+    // So one waiting and three waiting are the same drawing.
+    expect(draw([true].some(Boolean))).toBe(draw([true, true, true].some(Boolean)));
   });
 
   it("carries no number: nothing to put a count in, and no digit in its words", () => {
@@ -57,7 +72,7 @@ describe("the mailbox", () => {
     expect(text(draw(true))).toBe(MAILBOX_LABEL);
     expect(text(draw(false))).toBe(MAILBOX_LABEL);
     expect(MAILBOX_SAYS_NEW + MAILBOX_SAYS_QUIET + MAILBOX_LABEL).not.toMatch(/\d/);
-    const src = readFileSync(path.join(here, "../components/stamps-candidates/Mailbox.tsx"), "utf8");
+    const src = readFileSync(path.join(here, "../components/stamps-candidates/Pack.tsx"), "utf8");
     expect(src).not.toMatch(/count|badge|length/i);
     expect(readFileSync(path.join(here, "../components/ProjectMailbox.tsx"), "utf8")).not.toMatch(/mail\.length\s*[^=!\s]|\{mail\.length\}|Badge/);
   });
@@ -183,39 +198,84 @@ describe("the house at Send", () => {
 describe("the desk", () => {
   const row = (over: Partial<LetterTabRow>): LetterTabRow => ({
     fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null,
-    sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
+    sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
   });
   const rows = [
     row({ fileId: "d1", title: "Being written" }),
-    row({ fileId: "s1", title: "The Hales attic", sentDate: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
-    row({ fileId: "s2", title: "From a client", sentDate: "2026-11-05", sentCount: 1, editedSinceSent: true, from: "Susan", houses: { fromHumanId: "clientA", fromHouse: "clients", toHouse: "guides" } }),
+    row({ fileId: "s1", title: "The Hales attic", sentDate: "2026-11-04", firstSentAt: "2026-11-04T10:00:00Z", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
+    row({ fileId: "s2", title: "From a client", sentDate: "2026-11-05", firstSentAt: "2026-11-05T10:00:00Z", sentCount: 2, editedSinceSent: true, from: "Susan", houses: { fromHumanId: "clientA", fromHouse: "clients", toHouse: "guides" } }),
     row({ fileId: "r1", title: "Addressed and not sent", toHouse: "clients" }),
-    row({ fileId: "old", title: "Before houses", sentDate: "2026-10-12", sentCount: 1 }),
+    row({ fileId: "old", title: "Before houses", sentDate: "2026-10-12", firstSentAt: "2026-10-12T10:00:00Z", sentCount: 1 }),
   ];
+  const draw = (over: Partial<Parameters<typeof LettersView>[0]> = {}) => renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows} manage={false} writes={false} onChanged={() => {}} {...over} />);
+  /** One paper's markup, from its own tag to the next paper or the end. */
+  const paper = (html: string, id: string) => html.slice(html.indexOf(`data-letter="${id}"`)).split(/data-letter="/)[1];
 
-  it("is two groups and nothing more: what is being written, and the letters sent and received", () => {
-    expect(deskGroups(rows).drafts.map((r) => r.fileId)).toEqual(["d1", "r1"]);
+  it("is one desk of paper: a sent letter is an envelope, a draft is an open sheet, and nothing sorts, filters or searches it", () => {
+    const html = draw();
+    expect((html.match(/data-envelope=/g) ?? []).length).toBe(3);
+    expect((html.match(/data-open-sheet=/g) ?? []).length).toBe(2);
     // Edited since it was sent, it is still a letter that went.
-    expect(deskGroups(rows).letters.map((r) => r.fileId)).toEqual(["s1", "s2", "old"]);
-    const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows} manage={false} writes={false} onChanged={() => {}} />);
-    expect((html.match(/data-desk-group/g) ?? []).length).toBe(2);
-    expect(html.indexOf(DESK_DRAFTS)).toBeLessThan(html.indexOf("Being written"));
-    expect(html.indexOf("Being written")).toBeLessThan(html.indexOf(`>${DESK_LETTERS}<`));
-    expect(html.indexOf(`>${DESK_LETTERS}<`)).toBeLessThan(html.indexOf("The Hales attic"));
-    expect(html).not.toMatch(/<select|Sort|Filter/);
+    for (const id of ["s1", "s2", "old"]) expect(paper(html, id), id).toContain("data-envelope-title");
+    for (const id of ["d1", "r1"]) expect(paper(html, id), id).toContain("data-open-sheet-title");
+    // The open sheets come first, then the letters.
+    expect(html.indexOf("Being written")).toBeLessThan(html.indexOf("The Hales attic"));
+    expect(html).not.toMatch(/<select|<input type="search"|Sort|Filter|Search/);
+    expect(renderToStaticMarkup(<LettersView projectFolderId="p" rows={[]} manage={false} writes={false} onChanged={() => {}} />)).toContain(DESK_EMPTY);
   });
 
-  it("each letter says who it is from and where it went; a draft says where it is going; a letter from before houses says neither", () => {
-    const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows} manage={false} writes={false} onChanged={() => {}} />);
-    expect(html).toContain("From Lucas, to the clients");
-    expect(html).toContain("From Susan, to the team");
-    expect(html).toMatch(/Addressed and not sent[\s\S]*?data-letter-houses[^>]*>To the clients</);
-    expect((html.match(/data-letter-houses/g) ?? []).length).toBe(3);
+  it("each envelope says who it is from and where it went, and the day it was sent; a draft says where it is going; a letter from before houses went to everyone", () => {
+    const html = draw();
+    expect(paper(html, "s1")).toMatch(/data-envelope-from[^>]*>From Lucas</);
+    expect(paper(html, "s1")).toMatch(/data-envelope-to[^>]*>To the clients</);
+    expect(paper(html, "s1")).toMatch(/data-envelope-sent[^>]*>Sent Nov 4, 2026</);
+    expect(paper(html, "s2")).toMatch(/data-envelope-from[^>]*>From Susan</);
+    expect(paper(html, "s2")).toMatch(/data-envelope-to[^>]*>To the team</);
+    // Sent again, it says so beside its day.
+    expect(paper(html, "s2")).toMatch(/data-envelope-sent[^>]*>Sent Nov 5, 2026, updated</);
+    expect(paper(html, "r1")).toMatch(/data-open-sheet-to[^>]*>To the clients</);
+    expect(paper(html, "d1")).not.toContain("data-open-sheet-to");
+    expect(paper(html, "old")).toContain(`>${LETTER_TO_EVERYONE}<`);
+    expect(paper(html, "old")).not.toMatch(/data-envelope-from[^>]*>From/);
+    // A writer whose account is gone.
+    const gone = draw({ rows: rows.map((r) => (r.fileId === "s1" ? { ...r, from: null } : r)) });
+    expect(paper(gone, "s1")).toMatch(/data-envelope-from[^>]*>From someone no longer here</);
+    // The word for the two groups stays off the screen.
+    expect(LETTER_FROM_YOU + LETTER_TO_EVERYONE + DESK_EMPTY + (stackLine({ letters: [rows[1], rows[2]], writerIds: [], drafts: [] }) ?? "")).not.toMatch(/house|—/i);
+  });
+
+  it("yours are told apart: the envelope says so and its stamp is filled; nobody else's is", () => {
+    const html = draw({ rows: rows.map((r) => (r.fileId === "s1" ? { ...r, own: true } : r)) });
+    expect(paper(html, "s1")).toMatch(new RegExp(`data-envelope-from[^>]*>${LETTER_FROM_YOU}<`));
+    expect(paper(html, "s1")).toContain('data-envelope-stamp="filled"');
+    expect(paper(html, "s2")).toContain('data-envelope-stamp="outline"');
+    expect((html.match(/data-own=/g) ?? []).length).toBe(1);
+    // Nothing is anyone's until the page says so.
+    expect(draw()).not.toContain(LETTER_FROM_YOU);
+  });
+
+  it("a stack is its letters side by side, each opened by its own title, with how many and who wrote them under it; a letter alone says neither", () => {
+    const stacked = { drafts: [rows[0]], stacks: [{ letters: [rows[1], rows[2]], writerIds: ["guideA", "clientA"], drafts: [rows[3]] }, { letters: [rows[4]], writerIds: [null], drafts: [] }] };
+    const html = draw({ desk: stacked });
+    expect((html.match(/data-desk-stack="/g) ?? []).length).toBe(2);
+    expect(html).toContain('data-desk-stack="2"');
+    expect(html).toContain('data-desk-stack="1"');
+    // Every letter in the stack has its own way in.
+    const two = html.slice(html.indexOf('data-desk-stack="2"'), html.indexOf('data-desk-stack="1"'));
+    for (const id of ["s1", "s2"]) expect(two).toMatch(new RegExp(`data-letter="${id}"[\\s\\S]*?<a href="/public/letter/${id}"`));
+    expect(two).toMatch(/data-desk-stack-line[^>]*>2 letters · Lucas, Susan</);
+    // The viewer's own draft back to it lies on the stack, outside the count.
+    expect(two).toContain('data-letter="r1"');
+    expect((html.match(/data-desk-stack-line/g) ?? []).length).toBe(1);
+    expect(stackLine(stacked.stacks[1])).toBeNull();
+    // Who wrote in it, each once; the viewer is "you"; a gone writer is said, not skipped.
+    expect(stackLine({ letters: [{ ...rows[1], own: true }, rows[2], { ...rows[1], fileId: "s3", own: true }], writerIds: [], drafts: [] })).toBe("3 letters · you, Susan");
+    expect(stackLine({ letters: [{ ...rows[1], from: null }, rows[2]], writerIds: [], drafts: [] })).toBe("2 letters · someone no longer here, Susan");
   });
 
   it("a crafter and an observer read the desk and get no way to start, send or share a letter; the server refuses each of those anyway", () => {
     const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows.map((r) => ({ ...r, writes: false }))} manage={false} writes={false} onChanged={() => {}} />);
-    expect(html).not.toMatch(/New letter|Upload a letter|>Replace<|>Edit<|Share link/);
+    expect(html).not.toMatch(/New letter|Upload a letter|>Replace<|>Edit<|>Read<|Share link/);
     for (const group of ["Crafter", "Observer", "Client"]) {
       expect(canManageLetters({ role: "Human" }, resolveRole(group)), group).toBe(false);
       expect(letterShareRefusal({ manages: false, inLetters: true, isMarkdown: true, sent: true, on: true })).toMatchObject({ status: 403 });
@@ -252,7 +312,7 @@ describe("one letter, alone", () => {
     expect(page).toContain("const user = rendering ? null : await getUser(request);");
     expect(page).toContain("const asThemself = !!user && !(await isImpersonating(request));");
     expect(page).toMatch(/const person = asThemself && request\.method === "GET" && [^;]*prefetch[^;]*;/);
-    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, writeAt: letterDeskPath(mine.project._id, mine.file._id) as string | null };");
+    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, writeAt: letterDeskPath(mine.project._id, mine.file._id) as string | null, deskAt: deskPath(mine.project._id) as string | null };");
   });
 
   it("has no Reply: writing back is a new letter started at the desk, never a button on the letter (Austin, 2026-11-05)", () => {
@@ -262,11 +322,14 @@ describe("one letter, alone", () => {
   });
 
   it("the reader's own talk-through is the one thing beside the letter: a line under the header, the box after the letter, both out of print, and only when the loader hands one over (2026-11-06)", () => {
-    expect(page).toContain("{reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} onToggle={() => setReflecting((o) => !o)} />}");
+    expect(page).toContain("{reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} writesBack={!!writeBackIn} onToggle={() => setReflecting((o) => !o)} />}");
     expect(page).toMatch(/\{reflection && fileId && \(\s*<div className=\{`\$\{hideInPrint\}[^>]*data-reflection-column>\s*<LetterReflection /);
     // The box is outside the reading column, which is capped and has no room in it.
     expect(page.indexOf("</WebsitePageContent>")).toBeLessThan(page.indexOf("data-reflection-column"));
-    expect(page).toContain("return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself })), writeAt: null as string | null };");
+    expect(page).toContain("return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself })), writeAt: null as string | null, deskAt: onProject ? deskPath(found.project._id) : null };");
+    // The way back to the desk, for a reader on the project and nobody else (2026-11-30).
+    expect(page).toContain("const onProject = viewer ? await getProjectRole(found.project, viewer._id) : null;");
+    expect(page).toMatch(/\{deskAt && \([\s\S]*?<a href=\{deskAt\}[^>]*data-desk-back>/);
     expect(page).toContain("const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null, writeBackIn: null };");
     // Still no action on the page: the reflection's writes are its own route's.
     expect(page).not.toMatch(/export (async )?function action/);
@@ -275,13 +338,22 @@ describe("one letter, alone", () => {
 
     const none = { draft: null, kept: null };
     const line = renderToStaticMarkup(<ReflectionTwirl open={false} keptDate={null} onToggle={() => {}} />);
-    expect(line).toContain("Talk it through ▸");
+    expect(line).toContain("What&#x27;s on your mind after reading this? ▸");
     expect(line).not.toContain("Kept");
     expect(renderToStaticMarkup(<ReflectionTwirl open={false} keptDate="2026-11-06" onToggle={() => {}} />)).toContain("Kept Nov 6, 2026");
-    // Closed, the box draws nothing; open, both prompts, the box and Keep it.
+    // Someone who may write letters is told a letter back can come of it,
+    // in words and before they say anything; nobody else is, and it goes
+    // once they have kept what they said (2026-11-30). Never a button.
+    expect(line).not.toContain("data-reflection-then-write");
+    const told = renderToStaticMarkup(<ReflectionTwirl open={false} keptDate={null} writesBack onToggle={() => {}} />);
+    expect(told).toContain(REFLECT_THEN_WRITE.replaceAll("'", "&#x27;"));
+    expect((told.match(/<button/g) ?? []).length).toBe(1);
+    expect(renderToStaticMarkup(<ReflectionTwirl open={false} keptDate="2026-11-06" writesBack onToggle={() => {}} />)).not.toContain("data-reflection-then-write");
+    // Closed, the box draws nothing; open, the box (grey words in it while empty) and Keep it.
     expect(renderToStaticMarkup(<LetterReflection fileId="l1" initial={none} writeBackIn={null} open={false} onKept={() => {}} />)).toBe("");
     const open = renderToStaticMarkup(<LetterReflection fileId="l1" initial={{ draft: "so far", kept: null }} writeBackIn="proj" open onKept={() => {}} />);
-    for (const prompt of REFLECT_PROMPTS) expect(open).toContain(prompt.replaceAll("'", "&#x27;"));
+    expect(open).not.toContain("data-reflection-prompts");
+    expect(renderToStaticMarkup(<LetterReflection fileId="l1" initial={none} writeBackIn="proj" open onKept={() => {}} />)).toContain(`placeholder="${REFLECT_PLACEHOLDER}"`);
     expect(open).toContain("so far");
     expect(open).toContain("data-reflection-keep");
     expect(open).not.toContain("data-reflection-write-back");
@@ -294,7 +366,7 @@ describe("one letter, alone", () => {
     const clients = renderToStaticMarkup(<LetterReflection fileId="l1" initial={{ draft: null, kept: { ...kept.kept, suggestion: true } }} writeBackIn={null} open onKept={() => {}} />);
     expect(clients).not.toContain("data-reflection-write-back");
     expect(clients).toContain(REFLECT_KEPT_SUGGESTION);
-    for (const words of [REFLECT_LABEL, ...REFLECT_PROMPTS, REFLECT_HINT, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_WRITE_BACK, letterStartFromLine({ letterFileId: "l1", title: "The attic floor", from: "Lucas" }), LETTER_START]) {
+    for (const words of [REFLECT_LABEL, REFLECT_INVITE, REFLECT_PLACEHOLDER, REFLECT_THEN_WRITE, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_WRITE_BACK, letterStartFromLine({ letterFileId: "l1", title: "The attic floor", from: "Lucas" }), LETTER_START]) {
       expect(words).not.toMatch(/—|\breply\b|\bhouse\b/i);
     }
   });
@@ -318,15 +390,23 @@ describe("one letter, alone", () => {
     expect(view).toContain('if (!withBrief || from) form.append("brief", "skip");');
   });
 
-  it("at the desk, a letter's writer gets Edit on the row and Delete on a draft only; a reader gets neither (2026-11-06)", () => {
+  it("at the desk, a letter's writer has a draft's paper open it for writing, Keep writing (Edit on a sent one) under it, and Shred on a draft only; a reader gets none of it (2026-11-06, 2026-11-30)", () => {
     const row = (over: Partial<LetterTabRow>): LetterTabRow => ({
       fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null,
-      sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
+      sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
     });
     const draftRow = row({ fileId: "d1", title: "Still writing", toHouse: "clients" });
     const sentRow = row({ fileId: "s1", title: "Went out", sentDate: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } });
     const manager = renderToStaticMarkup(<LettersView projectFolderId="p" rows={[draftRow, sentRow]} manage writes onChanged={() => {}} />);
-    expect((manager.match(/data-letter-edit/g) ?? []).length).toBe(2);
+    expect((manager.match(/data-letter-write/g) ?? []).length).toBe(2);
+    // A draft says Keep writing and Shred; a sent letter says Edit. No Replace, no Read.
+    expect(manager).toMatch(/data-letter-write[^>]*>Keep writing</);
+    expect(manager).toMatch(/data-letter-write[^>]*>Edit</);
+    expect(manager).toMatch(/data-letter-delete[^>]*>Shred</);
+    expect(manager).not.toMatch(/>Replace<|>Read<|>Delete</);
+    // The draft's paper opens it for writing; the sent letter's opens its page.
+    expect(manager).toMatch(/data-letter="d1"[^>]*><a href="\/newspaper\/p\/letter\/d1"/);
+    expect(manager).toMatch(/data-letter="s1"[^>]*><a href="\/public\/letter\/s1"/);
     expect(manager).toContain('href="/newspaper/p/letter/d1"');
     expect(manager).toContain('href="/newspaper/p/letter/s1"');
     expect((manager.match(/data-letter-delete/g) ?? []).length).toBe(1);
@@ -335,12 +415,12 @@ describe("one letter, alone", () => {
     const linked = renderToStaticMarkup(<LettersView projectFolderId="p" rows={[row({ fileId: "k1", sharedAt: "2026-10-20T10:00:00Z" })]} manage writes onChanged={() => {}} />);
     expect(linked).not.toContain("data-letter-delete");
     const reader = renderToStaticMarkup(<LettersView projectFolderId="p" rows={[draftRow, sentRow].map((r) => ({ ...r, writes: false }))} manage={false} writes={false} onChanged={() => {}} />);
-    expect(reader).not.toMatch(/data-letter-edit|data-letter-delete|\/letter\/d1/);
+    expect(reader).not.toMatch(/data-letter-write|data-letter-delete|\/letter\/d1/);
     expect(LETTER_DELETE_DRAFT_ASK).not.toMatch(/—/);
   });
 
   it("the words around a letter are plain", () => {
-    for (const words of [HOUSE_NOT_CHOSEN, MAILBOX_EMPTY, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET, DESK_DRAFTS, LETTER_FOR_ASK, sendAsk(false, "clients"), sendAsk(true, "guides")]) {
+    for (const words of [HOUSE_NOT_CHOSEN, MAILBOX_EMPTY, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET, DESK_EMPTY, LETTER_FROM_YOU, LETTER_TO_EVERYONE, LETTER_FOR_ASK, sendAsk(false, "clients"), sendAsk(true, "guides")]) {
       expect(words).not.toMatch(/—|\bhouse\b/);
     }
   });
