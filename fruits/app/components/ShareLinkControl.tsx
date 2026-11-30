@@ -5,6 +5,7 @@
 // server decides who may flip it; the caller decides who sees it.
 import { useState } from "react";
 import { Cluster } from "stamps/Cluster";
+import { button } from "stamps/button.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 
@@ -14,6 +15,7 @@ export function ShareLinkControl({
   endpoint,
   sharedAt,
   onChanged,
+  asButtons = false,
 }: {
   /** Named in the confirm: "this project's Efforts page", "this letter". */
   what: string;
@@ -23,6 +25,9 @@ export function ShareLinkControl({
   endpoint: string;
   sharedAt: string | null;
   onChanged: () => void;
+  /** Drawn as small outlined buttons, where the control sits in a row
+   * of actions (under a letter on the desk); quiet words otherwise. */
+  asButtons?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -61,23 +66,25 @@ export function ShareLinkControl({
     cursor: "pointer",
   } as const;
 
+  // One look for all three: the quiet words, or Stamps' small outlined button.
+  const look = asButtons ? { className: button({ variant: "outline", size: "compact" }) } : { className: textSize.xs, style: quiet };
   if (!sharedAt) {
     return (
-      <button type="button" className={textSize.xs} style={quiet} disabled={busy} onClick={() => setShared(true)}>
+      <button type="button" {...look} disabled={busy} onClick={() => setShared(true)}>
         Share link
       </button>
     );
   }
   return (
-    <Cluster gap={3} align="center" data-share-link>
+    <Cluster gap={asButtons ? 2 : 3} align="center" data-share-link>
       {manual ? (
         <input readOnly value={manual} className={textSize.xs} onFocus={(e) => e.currentTarget.select()} autoFocus />
       ) : (
-        <button type="button" className={textSize.xs} style={quiet} onClick={copy}>
+        <button type="button" {...look} onClick={copy}>
           {copied ? "Copied" : "Copy link"}
         </button>
       )}
-      <button type="button" className={textSize.xs} style={quiet} disabled={busy} onClick={() => setShared(false)}>
+      <button type="button" {...look} disabled={busy} onClick={() => setShared(false)}>
         Stop sharing
       </button>
     </Cluster>

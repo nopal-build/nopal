@@ -1,4 +1,12 @@
 /**
+ * Drawn as a pack since 2026-11-30 (`Pack`; Austin: the project is a
+ * journey, and a letter is "set on top of their pack or next to their
+ * pack, for them to read when they have free time"). Where the flag
+ * went up, a letter now sits in the top of the pack. Every rule below
+ * is the mailbox's and is unchanged, the list it opens included; "the
+ * flag" in this file and its tests is that letter. Never urgent: no
+ * number, no badge, nothing that moves.
+ *
  * The mailbox on the project's page (Austin, 2026-11-05: "think of it as
  * a physical mailbox, so instead of the letters showing up on a generic
  * tile on a person's project page, there is a mailbox that's always
@@ -25,7 +33,7 @@ import { useRevalidator } from "react-router";
 import { Modal } from "stamps/Modal";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { Mailbox } from "./stamps-candidates/Mailbox";
+import { Pack } from "./stamps-candidates/Pack";
 import { dayLabel } from "./dayLabel";
 
 /** A line as the page receives it: `from` is the writer's first name, or
@@ -34,9 +42,9 @@ export type Mail = { fileId: string; title: string; path: string; sentDate: stri
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export const MAILBOX_LABEL = "Mail";
-export const MAILBOX_EMPTY = "Nothing in the mailbox yet.";
-export const MAILBOX_SAYS_NEW = "Mail. There is a letter you haven't opened.";
-export const MAILBOX_SAYS_QUIET = "Mail. Nothing new.";
+export const MAILBOX_EMPTY = "Nothing here yet.";
+export const MAILBOX_SAYS_NEW = "Pack. Someone left you a letter.";
+export const MAILBOX_SAYS_QUIET = "Pack. No letter waiting.";
 
 export function ProjectMailbox({ mail }: { mail: Mail[] }) {
   const [open, setOpen] = useState(false);
@@ -57,8 +65,8 @@ export function ProjectMailbox({ mail }: { mail: Mail[] }) {
   const flagUp = mail.some((m) => m.unopened);
   return (
     <>
-      <Mailbox
-        flagUp={flagUp}
+      <Pack
+        letterWaiting={flagUp}
         onOpen={() => setOpen(true)}
         label={<span className={textSize.xs}>{MAILBOX_LABEL}</span>}
         description={flagUp ? MAILBOX_SAYS_NEW : MAILBOX_SAYS_QUIET}

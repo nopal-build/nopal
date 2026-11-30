@@ -78,10 +78,12 @@ import { LettersView } from "../components/LettersView";
 import { ShareLinkControl } from "../components/ShareLinkControl";
 import { canManageLetters, letterViewerOf, listLetters, mailboxLines } from "robustness-core/data/letters.server";
 import { flaggedLetterIds } from "robustness-core/data/letterFlags.server";
-import { deskRows, houseOf, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
+import { houseOf, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
 import { houseMembers } from "robustness-core/data/letterHouses.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
 import { letterPdfState } from "robustness-core/data/letterPdf.server";
+import { deskForViewer, isOwnLetter } from "robustness-core/data/letterStacks";
+import { listLetterLinks } from "robustness-core/data/brief.server";
 import { ProjectView } from "../components/ProjectView";
 import type { CitedLogsForPen, MoveOptions, OxAnnotations } from "../oxmarkdown/marks";
 import { sprinkles } from "stamps/sprinkles.css";
@@ -192,18 +194,28 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const mail = mailLines.map(({ fromHumanId, ...line }) => ({ ...line, from: fromHumanId ? (letterFromNames.get(fromHumanId) ?? null) : null }));
   // The tab is the viewer's desk (`deskRows`): what they may write, what
   // their house has sent and received; a client's draft to that client
-  // alone, the guides' drafts to the guides' house as before.
+  // alone, the guides' drafts to the guides' house as before. And the
+  // desk as paper (`letterStacks.ts`, Austin 2026-11-30): letters
+  // written back to each other are one stack. `deskForViewer` is handed
+  // every letter and every link on the project and does the filtering
+  // itself, so the desk can only be built from what this viewer is
+  // shown; its rows and its desk, by letter id, are all that leave the
+  // server. The links never do.
+  const viewerDesk = tab === "letters" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id)) : null;
   const letters =
-    tab === "letters"
+    viewerDesk
       ? await Promise.all(
-          deskRows(letterRows, letterViewer, members).map(async (row) => ({
+          viewerDesk.rows.map(async (row) => ({
             ...row,
             // The PDF is of the sent copy and exists only while the link is on.
             pdf: manageLetters && row.sharedAt && row.sentHash ? await letterPdfState(row.fileId, row.sentHash) : null,
             from: row.houses ? (letterFromNames.get(row.houses.fromHumanId) ?? null) : null,
+            // The viewer wrote it themself: told apart on the desk.
+            own: isOwnLetter(row, { humanId: user._id }),
           })),
         )
       : null;
+  const letterDesk = viewerDesk?.desk ?? null;
   // A Card names its writer's originals; a reader opens the project's
   // copies, by the same rows the file tabs are built from.
   const logbookFileIds = logbook ? servedFileIds(await loadProjectFiles(folder), features) : null;
@@ -361,6 +373,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     logbook,
     logbookFileIds,
     letters,
+    letterDesk,
     manageLetters,
     writesLetters,
     lettersAsClient: letterViewer.house === "clients",
@@ -555,7 +568,7 @@ function Logbook({
 }
 
 export default function NewspaperRoute() {
-  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterStartFrom, mail, openBills, sensorData, boxHardwareData, seeding, budgetView, budget, budgetNames, canBudget, print } =
+  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterStartFrom, mail, openBills, sensorData, boxHardwareData, seeding, budgetView, budget, budgetNames, canBudget, print } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const { manifest, body, galleryFolders, loadCellGraphs } = project;
@@ -813,7 +826,7 @@ export default function NewspaperRoute() {
             />
           )}
           {letters && (
-            <LettersView projectFolderId={folder._id} rows={letters} manage={manageLetters} writes={writesLetters} asClient={lettersAsClient} asksHouse={lettersAskHouse} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
+            <LettersView projectFolderId={folder._id} rows={letters} desk={letterDesk} manage={manageLetters} writes={writesLetters} asClient={lettersAsClient} asksHouse={lettersAskHouse} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
           )}
           {tab === "sensorData" && sensorData && (
             <SensorDataView projectFolderId={folder._id} data={sensorData} />

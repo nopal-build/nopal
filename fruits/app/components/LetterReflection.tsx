@@ -37,8 +37,24 @@ import { localDateString } from "./TodayLog";
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export const REFLECT_LABEL = "Talk it through";
-export const REFLECT_PROMPTS = ["What did this letter stir?", "What's on your mind about the project that it didn't touch?"] as const;
-export const REFLECT_HINT = "In your own words. Only you see this until you keep it.";
+/** What the button on a letter's page says: an invitation, in words
+ * anyone would use (Austin, 2026-11-30: "something more enticing ... but
+ * more universally obvious to more people"). The box it opens keeps its
+ * name, `REFLECT_LABEL`. */
+export const REFLECT_INVITE = "What's on your mind after reading this?";
+/** Grey, inside the empty box. The two questions that sat above the box
+ * are gone (Austin, 2026-11-30): the button that opens it already asks. */
+export const REFLECT_PLACEHOLDER = "Write something";
+/** Under the button, for someone who may write letters here, until they
+ * have kept what they said: that a letter back is possible, and that it
+ * starts from their own thoughts (Austin, 2026-11-30: "it should be
+ * obvious that you can reply, but you have to give your thoughts in a
+ * response first ... it shouldn't be so hidden that that button shows up
+ * after you give your thoughts"; two of three founders hadn't found it).
+ * Words, not a control: a Reply button is what was cut on 2026-11-05.
+ * The way to write back is still "Write a letter from this", after
+ * keeping, which is also what puts the two letters in one stack. */
+export const REFLECT_THEN_WRITE = "Say what's on your mind first. Then you can write a letter back from it.";
 export const REFLECT_KEEP = "Keep it";
 export const REFLECT_KEEP_ASK = "Keep this? It goes on the project's record as yours, today.";
 export const REFLECT_KEPT = "Kept";
@@ -53,17 +69,25 @@ function longDay(day: string): string {
 import { writeBackPath } from "./letterPaths";
 
 /** The one line under the letter's header. */
-export function ReflectionTwirl({ open, keptDate, onToggle }: { open: boolean; keptDate: string | null; onToggle: () => void }) {
+export function ReflectionTwirl({ open, keptDate, writesBack = false, onToggle }: { open: boolean; keptDate: string | null; /** The reader may start a letter here (`writeBackIn`). */ writesBack?: boolean; onToggle: () => void }) {
   return (
-    <p className={`${hideInPrint} ${textSize.sm}`} style={{ margin: 0 }} data-reflection-line>
-      {/* A button, not a line of text, and Stamps' green one (Austin,
-          2026-11-21): the reader should see there is something to press. */}
-      <button type="button" className={button({ variant: "secondary", size: "compact" })} onClick={onToggle} aria-expanded={open} data-reflection-twirl>
-        {REFLECT_LABEL} {open ? "▾" : "▸"}
+    <p className={`${hideInPrint} ${textSize.sm}`} style={{ margin: "10px 0 0" }} data-reflection-line>
+      {/* A button, not a line of text (Austin, 2026-11-21: the reader
+          should see there is something to press), and since 2026-11-30
+          Stamps' `callout`: the one round, full-size pill it has, for
+          the one thing this page invites ("more obvious/larger/more
+          organic"). It was the compact green button. */}
+      <button type="button" className={button({ variant: "callout" })} style={{ whiteSpace: "normal", textAlign: "left" }} onClick={onToggle} aria-expanded={open} data-reflection-twirl>
+        {REFLECT_INVITE} {open ? "▾" : "▸"}
       </button>
       {keptDate && (
         <span className={textSize.xs} style={{ marginLeft: 8, color: semanticColors.textSubtle }} data-reflection-kept-on>
           {REFLECT_KEPT} {longDay(keptDate)}
+        </span>
+      )}
+      {writesBack && !keptDate && (
+        <span className={textSize.xs} style={{ display: "block", marginTop: 6, color: semanticColors.textSubtle }} data-reflection-then-write>
+          {REFLECT_THEN_WRITE}
         </span>
       )}
     </p>
@@ -148,19 +172,17 @@ export function LetterReflection({
       <Stack gap={2}>
         {!kept && (
           <>
-            <div className={textSize.sm} style={{ color: semanticColors.textSubtle }} data-reflection-prompts>
-              {REFLECT_PROMPTS.map((prompt) => (
-                <p key={prompt} style={{ margin: 0 }}>
-                  {prompt}
-                </p>
-              ))}
-            </div>
             {/* Thinking out loud is the point here, so it can be dictated. */}
-            <DictatedTextBox target={{ reflectOn: fileId }} value={text} onChange={onChange} name="reflection" label={REFLECT_LABEL} />
-            <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }}>
-              {REFLECT_HINT}
-              {saved ? ` · ${saved}` : ""}
-            </p>
+            <DictatedTextBox target={{ reflectOn: fileId }} value={text} onChange={onChange} name="reflection" label={REFLECT_LABEL} placeholder={REFLECT_PLACEHOLDER} />
+            {/* Only whether it has saved, and only once there is something
+                to say about that. The line that sat here ("In your own
+                words. Only you see this until you keep it.") is gone
+                (Austin, 2026-11-30: less to read). */}
+            {saved && (
+              <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }} data-reflection-saved>
+                {saved}
+              </p>
+            )}
             {error && (
               <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textDanger }} role="alert">
                 {error}

@@ -28,7 +28,9 @@ import { getUser } from "../modules/auth/auth.server";
 import { AppLayout } from "../components/AppLayout";
 import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { PinnedCard, PinnedCardWall } from "../components/stamps-candidates/PinnedCard";
-import { Mailbox } from "../components/stamps-candidates/Mailbox";
+import { Pack } from "../components/stamps-candidates/Pack";
+import { Envelope } from "../components/stamps-candidates/Envelope";
+import { OpenSheet } from "../components/stamps-candidates/OpenSheet";
 import { PaperPile } from "../components/stamps-candidates/PaperPile";
 import { SlopeGauge } from "../components/stamps-candidates/SlopeGauge";
 import { useSchemePref } from "../hooks/useSchemePref";
@@ -2185,19 +2187,34 @@ function CandidatesSection() {
 
         <Stack gap={3}>
           <SpecimenCaption>
-            Mailbox: always drawn, a flag that stands up filled when there is mail, never a number (the project page's letters). One ink,
-            a 3 unit line with round ends, the way SlopeGauge and the postage stamps are drawn. The third one toggles.
+            Pack: always drawn, a letter set in the top of it, filled, when one is waiting; never a number, and nothing that shows weight (the
+            project page's letters; it took the mailbox's place on 2026-11-30). One ink, a 3 unit line with round ends, the way SlopeGauge is
+            drawn. The third one toggles.
           </SpecimenCaption>
           <Cluster gap={10} align="flex-end">
-            <Mailbox flagUp={false} onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Mail. Nothing new." />
-            <Mailbox flagUp onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Mail. There is a letter you haven't opened." />
-            <Mailbox
-              flagUp={flagUp}
+            <Pack letterWaiting={false} onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. No letter waiting." />
+            <Pack letterWaiting onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. Someone left you a letter." />
+            <Pack
+              letterWaiting={flagUp}
               onOpen={() => setFlagUp((up) => !up)}
               label={<span className={textSize.xs}>Tap me</span>}
-              description="A mailbox whose flag toggles"
+              description="A pack whose letter comes and goes"
               height={160}
             />
+          </Cluster>
+        </Stack>
+
+        <Stack gap={3}>
+          <SpecimenCaption>
+            Envelope and OpenSheet: the Letters desk's paper. A sent letter is a sealed envelope, address side up: who it is from where a
+            return address goes, who it went to and its title where the address goes, a stamp, and the day it was sent as the postmark.
+            Your own has its stamp filled. A draft is a sheet lying open, with its folds and writing that stops partway. Both take a slight
+            lean and put whatever they are handed under the paper. Compared against PinnedCard, which is taped to a wall.
+          </SpecimenCaption>
+          <Cluster gap={6} align="flex-start">
+            <Envelope from="From Lucas" to="To the clients" title="Where the framing stands" href="#" sent="Sent Nov 12, 2026" tilt={-0.8} />
+            <Envelope from="From you" to="To the team" title="About the windows" href="#" sent="Sent Nov 14, 2026, updated" own tilt={0.6} />
+            <OpenSheet title="Notes for the walkthrough" href="#" to="To the clients" tilt={-0.5} />
           </Cluster>
         </Stack>
 

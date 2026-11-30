@@ -280,7 +280,12 @@ describe("a letter back: the reflection, the letter read and the sender's older 
     const route = source("fruits/app/routes/api.projects.$folderId.letters.tsx");
     expect(route).not.toMatch(/enqueueGraphLogJob|requestOutline|runOutline/);
     const fromBranch = route.slice(route.indexOf("if (startFrom) {"), route.indexOf("// The brief starts as the letter opens."));
-    expect(fromBranch).toContain("reflects_on_letter_file_id: fromLetterId");
+    // The link is written by `carryReflectionIntoLetter`, the one write the
+    // route shares with the walk's seed (2026-11-30); it enqueues nothing either.
+    expect(fromBranch).toContain("readLetterFileId: fromLetterId");
+    const start = source("packages/robustness-core/src/data/letterStart.server.ts");
+    expect(start).toContain("reflects_on_letter_file_id: input.readLetterFileId");
+    expect(start).not.toMatch(/enqueueGraphLogJob|requestOutline|runOutline|requestBrief/);
     expect(fromBranch).not.toContain("requestBrief");
     expect(source("fruits/app/routes/api.letter.$fileId.reflection.tsx")).not.toMatch(/outline|enqueue/i);
   });

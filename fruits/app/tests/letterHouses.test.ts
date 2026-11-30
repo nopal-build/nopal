@@ -298,6 +298,11 @@ describe("sendLetter writes who a letter is from and its houses, once", () => {
     expect(merged[1].data).not.toHaveProperty("from_human_id");
     expect(merged[1].data).not.toHaveProperty("to_house");
     expect(merged[1].data).toMatchObject({ sent_by_human_id: "guideB", sent_count: 2 });
+    // When it was first sent is written once (the desk round, 2026-11-30:
+    // a letter sent again keeps its place in its stack).
+    expect(merged[0].data.first_sent_at).toBe(merged[0].data.sent_at);
+    expect(merged[1].data).not.toHaveProperty("first_sent_at");
+    expect(files.l1.first_sent_at).toBe(merged[0].data.sent_at);
     expect(files.l1).toMatchObject({ from_human_id: "guideA", from_house: "guides", to_house: "clients" });
     expect(await flagsOf("clientA")).toEqual(["l1"]);
     expect(await flagsOf("clientB")).toEqual(["l1"]);

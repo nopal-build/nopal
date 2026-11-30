@@ -6,8 +6,9 @@ import { uploadFileToS3 } from "robustness-core/data/file.server";
 import { enqueueRenditionsJob } from "robustness-core/data/mediaQueue.server";
 import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
 import { createMark, markDate } from "robustness-core/data/graphLogMarks.server";
-import { requestBrief, writeLetterBriefRow } from "robustness-core/data/brief.server";
+import { requestBrief } from "robustness-core/data/brief.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
+import { carryReflectionIntoLetter } from "robustness-core/data/letterStart.server";
 import {
   canManageLetters,
   letterFileName,
@@ -163,16 +164,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
       // nothing twice). Which letter was read is kept on the letter's
       // workings, for the outline; the letter's own record names no other
       // letter. No brief: the letter they read stands where it would.
-      await writeLetterBriefRow(fileRef._id, {
-        letter_file_id: fileRef._id,
-        project_folder_id: project._id,
-        talk_through: startFrom.row.text,
-        talk_through_at: startFrom.row.kept_at ?? new Date().toISOString(),
-        talk_through_by_human_id: user._id,
-        talk_through_date: startFrom.row.kept_date ?? null,
-        talk_through_card_file_id: startFrom.row.card_file_id ?? null,
-        reflects_on_letter_file_id: fromLetterId,
-      });
+      // The write is `carryReflectionIntoLetter`, shared with the walk's
+      // seed so a seeded stack is one the app can make.
+      await carryReflectionIntoLetter({ letterFileId: fileRef._id, projectFolderId: project._id, humanId: user._id, reflection: startFrom.row, readLetterFileId: fromLetterId });
       return Response.json({ fileId: fileRef._id, pictures: 0, unmatched: [], briefJobId: null }, { status: 201 });
     }
     // The brief starts as the letter opens. A queue that refuses leaves a

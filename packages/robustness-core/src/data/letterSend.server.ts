@@ -93,6 +93,10 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
     sent_date: markDate(input.date),
     sent_by_human_id: actor._id,
     sent_count: (before?.count ?? 0) + 1,
+    // Once: where the letter sits on the desk is where it was first sent
+    // (Austin, 2026-11-30). A letter sent before this was kept takes the
+    // send it has.
+    ...(file.first_sent_at ? {} : { first_sent_at: before?.at ?? sentAt }),
     // Once: a letter that has its houses is sent again without them.
     ...(kept ? {} : { from_human_id: fromHumanId, from_house: senderHouse, to_house: decided.toHouse }),
   };

@@ -59,7 +59,10 @@ import { getUser, isImpersonating } from "../modules/auth/auth.server";
 import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
 import { LetterReflection, ReflectionTwirl } from "../components/LetterReflection";
-import { letterDeskPath } from "../components/letterPaths";
+import { deskPath, letterDeskPath } from "../components/letterPaths";
+import { DESK_BACK } from "../components/letterWords";
+import { getProjectRole } from "robustness-core/data/projectSharing.server";
+import { link } from "stamps/link.css";
 import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
 import { buildLoadCellGraphDirectiveRegistry } from "../oxmarkdown/loadCellGraphDirective";
 import { WebsitePageContent } from "stamps/WebsitePageContent";
@@ -78,7 +81,14 @@ const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null,
 async function opened(found: { file: FileRef; project: VaultFolder }, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean) {
   // `writeAt` is the writer's own way back to the desk on a preview, and
   // null on every opened letter, so the page has one shape.
-  return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself })), writeAt: null as string | null };
+  // `deskAt` is the way back to the desk (Austin, 2026-11-30: "there
+  // should always be a clear path back to the desk"), for a reader who
+  // has the desk: on the project, with the Letters tab. Nobody arriving
+  // by the public link is offered it, and neither is a client whose
+  // project is on hold, who keeps the role and has no tabs to go back
+  // to. Their place on the project is read once and handed on.
+  const role = viewer ? await getProjectRole(found.project, viewer._id) : null;
+  return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role })), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
@@ -114,7 +124,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!mine) throw new Response("Not Found", { status: 404 });
   // The way back to where it is being written, for whoever is looking at
   // their own draft: the desk in its project.
-  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, writeAt: letterDeskPath(mine.project._id, mine.file._id) as string | null };
+  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, writeAt: letterDeskPath(mine.project._id, mine.file._id) as string | null, deskAt: deskPath(mine.project._id) as string | null };
 }
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -132,7 +142,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export default function PublicLetterPage() {
-  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, reflection, writeBackIn, writeAt } = useLoaderData<typeof loader>();
+  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
   const { fileId } = useParams();
   // The reader's own talk-through: one line until they open it, open
   // already when they left words half said. Open, it sits beside the
@@ -175,6 +185,13 @@ export default function PublicLetterPage() {
       {/* The file's own `# ` heading is the title when it has one; the
           header repeats nothing. */}
       <header className={sprinkles({ mb: 8 })}>
+        {deskAt && (
+          <p className={`${hideInPrint} ${textSize.sm}`} style={{ margin: "0 0 12px" }}>
+            <a href={deskAt} className={link} data-desk-back>
+              ← {DESK_BACK}
+            </a>
+          </p>
+        )}
         {showTitle && <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>{title}</h1>}
         {/* Who wrote it, for every reader; where it went, for someone on
             the project it is shown to. */}
@@ -211,7 +228,7 @@ export default function PublicLetterPage() {
             </span>
           )}
         </p>
-        {reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} onToggle={() => setReflecting((o) => !o)} />}
+        {reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} writesBack={!!writeBackIn} onToggle={() => setReflecting((o) => !o)} />}
       </header>
         <OxRenderer
           markdown={body}

@@ -44,6 +44,8 @@
     "./data/stripe.server": "./src/data/stripe.server.ts",
     "./data/outline.server": "./src/data/outline.server.ts",
     "./data/letterSend.server": "./src/data/letterSend.server.ts",
+    "./data/letterStacks": "./src/data/letterStacks.ts",
+    "./data/letterStart.server": "./src/data/letterStart.server.ts",
     "./data/letterHouses": "./src/data/letterHouses.ts",
     "./data/letterHouses.server": "./src/data/letterHouses.server.ts",
     "./data/letterFlags.server": "./src/data/letterFlags.server.ts",

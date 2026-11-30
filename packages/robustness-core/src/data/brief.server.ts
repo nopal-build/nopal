@@ -37,7 +37,7 @@
 import { RecordId } from "surrealdb";
 import { AnthropicProvider, isGraphLogAgentConfigured } from "./anthropicProvider.server";
 import { countPageWords } from "./effortReadings.server";
-import { defineTable, formatRecord, merge, remove, select, upsert, type Data } from "./generic.server";
+import { defineTable, formatRecord, merge, query, remove, select, upsert, type Data } from "./generic.server";
 import { getEffectiveGraphLogDefaultSkill } from "./graphLogDefaults.server";
 import { classifyGraphLogError, recordGraphLogUsage } from "./graphLogMetrics.server";
 import { getGraphLogRunStartedAt } from "./graphLogPerf.server";
@@ -47,6 +47,7 @@ import { formatNodeVerbatim, type GraphLogNode } from "./graphNodeIndex.server";
 import { firstName } from "./humanNames";
 import { getHumansById } from "./humans.server";
 import { letterHome, letterTitle } from "./letters.server";
+import type { LetterLink } from "./letterStacks";
 import { completedToolCalls } from "./llmProvider";
 import type { LlmMessage, LlmProvider, LlmUsage, ToolDefinition } from "./llmProvider";
 import { splitFrontmatter, splitReadmeSections } from "./project.types";
@@ -475,8 +476,12 @@ export type LetterBriefRow = Data & {
   talk_through_card_file_id?: string | null;
   /** The letter its writer was reading when they said the talk-through:
    * set when a letter is started from a kept reflection
-   * (`letterReflection.server.ts`). For the outline alone; the letter's
-   * own record names no other letter, and no reader is shown this. */
+   * (`letterReflection.server.ts`). For the outline; the letter's own
+   * record names no other letter. Until 2026-11-30 no reader was shown
+   * this. Austin's call that day lifts that on the desk alone: it is
+   * what puts two letters in one stack there (`listLetterLinks`,
+   * `letterStacks.ts`), for whoever is shown both. The words said about
+   * the letter stay their speaker's; a letter's page shows it alone. */
   reflects_on_letter_file_id?: string | null;
   outline?: string | null;
   outline_written_at?: string | null;
@@ -504,6 +509,22 @@ export async function writeLetterBriefRow(letterFileId: string, patch: Partial<O
   const existing = await getLetterBriefRow(letterFileId);
   if (existing) await merge(TABLE, letterFileId, patch);
   else await upsert(new RecordId(TABLE, letterFileId), { content: null, written_at: null, by_human_id: null, run_id: null, model: null, incomplete: [], bounced: [], unmatched: [], pending_job_id: null, ...patch });
+}
+
+/** Every letter on a project that was started from what its writer kept
+ * about another: the links the desk's stacks are built from
+ * (`letterStacks.ts`). All of them, for the server only. Which of them a
+ * viewer's desk may use is `buildDesk`'s to decide from the letters that
+ * viewer is shown; these never go to a browser. */
+export async function listLetterLinks(projectFolderId: string): Promise<LetterLink[]> {
+  await ensureTable();
+  const result = await query<[{ letter_file_id: string; reflects_on_letter_file_id?: string | null; talk_through_by_human_id?: string | null }[]]>(
+    `SELECT letter_file_id, reflects_on_letter_file_id, talk_through_by_human_id FROM ${TABLE} WHERE project_folder_id = $projectFolderId`,
+    { projectFolderId },
+  );
+  return (result?.[0] ?? [])
+    .filter((r) => !!r.reflects_on_letter_file_id)
+    .map((r) => ({ letterFileId: r.letter_file_id, readLetterFileId: r.reflects_on_letter_file_id as string, startedByHumanId: r.talk_through_by_human_id ?? null }));
 }
 
 /** The row goes with a draft that is deleted (`letterDesk.server.ts`):
