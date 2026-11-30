@@ -34,7 +34,7 @@
  *
  * Pure: no database, no clock.
  */
-import type { LetterHouses } from "./letterHouses";
+import { deskRows, type DeskRowFields, type House, type LetterHouses, type LetterViewer } from "./letterHouses";
 
 /** One letter started from what its writer kept about another. */
 export type LetterLink = {
@@ -52,15 +52,15 @@ export type StackRowFields = {
   sentDate: string | null;
   firstSentAt: string | null;
   houses: LetterHouses | null;
-  sentByHumanId: string | null;
 };
 
 export type DeskStack<R> = {
   /** The sent letters, first sent first. Its length is the count. */
   letters: R[];
-  /** Who wrote them, each once, in the order they first wrote. Null is
-   * a letter nobody can be named for. */
-  writerIds: (string | null)[];
+  /** Who wrote them, each once, in the order they first wrote. A letter
+   * from before houses is from nobody, here as everywhere, and adds no
+   * one. */
+  writerIds: string[];
   /** The viewer's own drafts started from a letter in this stack. */
   drafts: R[];
 };
@@ -72,10 +72,32 @@ export type Desk<R> = {
   stacks: DeskStack<R>[];
 };
 
-/** Who a sent letter is from: whoever its houses name, or whoever sent a
- * letter from before houses. */
-export function letterWriterId(row: Pick<StackRowFields, "houses" | "sentByHumanId">): string | null {
-  return row.houses?.fromHumanId ?? row.sentByHumanId ?? null;
+/** Who a sent letter is from: whoever its houses name. A letter from
+ * before houses names nobody: not on its envelope, not in the pack's
+ * list, not on its own page, and not in a stack's writers. */
+export function letterWriterId(row: Pick<StackRowFields, "houses">): string | null {
+  return row.houses?.fromHumanId ?? null;
+}
+
+/** The desk as it leaves the server: the same shape by letter id. The
+ * page draws each id from the viewer's rows. */
+export type DeskIds = { drafts: string[]; stacks: { letters: string[]; writerIds: string[]; drafts: string[] }[] };
+
+/** One viewer's desk from every letter on the project: their rows
+ * (`deskRows`: what they are shown, and whether they may write each) and
+ * the desk built from those rows and nothing else. The filter is inside,
+ * so a caller cannot build a desk from letters the viewer is not shown;
+ * `links` may be every link on the project. */
+export function deskForViewer<R extends StackRowFields & DeskRowFields>(
+  rows: readonly R[],
+  viewer: LetterViewer,
+  members: readonly { human: string; house: House | null }[],
+  links: readonly LetterLink[],
+): { rows: (R & { writes: boolean })[]; desk: DeskIds } {
+  const shown = deskRows(rows, viewer, members);
+  const desk = buildDesk(shown, links, viewer);
+  const ids = (list: readonly { fileId: string }[]) => list.map((r) => r.fileId);
+  return { rows: shown, desk: { drafts: ids(desk.drafts), stacks: desk.stacks.map((s) => ({ letters: ids(s.letters), writerIds: s.writerIds, drafts: ids(s.drafts) })) } };
 }
 
 /** Whether this person wrote the letter themself. Their house's letters
@@ -128,7 +150,7 @@ export function buildDesk<R extends StackRowFields>(rows: readonly R[], links: r
     stack.letters.sort(firstSentFirst);
     for (const letter of stack.letters) {
       const writer = letterWriterId(letter);
-      if (!stack.writerIds.includes(writer)) stack.writerIds.push(writer);
+      if (writer && !stack.writerIds.includes(writer)) stack.writerIds.push(writer);
     }
   }
   const latest = (s: DeskStack<R>) => s.letters[s.letters.length - 1];

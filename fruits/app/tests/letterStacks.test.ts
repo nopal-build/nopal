@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { deskRows, houseMembersFrom, type House, type LetterViewer } from "robustness-core/data/letterHouses";
-import { buildDesk, isOwnLetter, type LetterLink } from "robustness-core/data/letterStacks";
+import { buildDesk, deskForViewer, isOwnLetter, type LetterLink } from "robustness-core/data/letterStacks";
 
 const sharing = [
   { human: "guideA", role: "Guide" },
@@ -30,7 +30,6 @@ type Row = {
   sentDate: string | null;
   firstSentAt: string | null;
   houses: { fromHumanId: string; fromHouse: House; toHouse: House } | null;
-  sentByHumanId: string | null;
   fromHumanId: string | null;
   toHouse: House | null;
   editedSinceSent: boolean;
@@ -44,11 +43,10 @@ const sent = (fileId: string, from: string, to: House, n: number): Row => ({
   sentDate: "2026-11-10",
   firstSentAt: `2026-11-10T10:${String(n).padStart(2, "0")}:00Z`,
   houses: { fromHumanId: from, fromHouse: from.startsWith("client") ? "clients" : "guides", toHouse: to },
-  sentByHumanId: from,
   fromHumanId: from,
   toHouse: to,
 });
-const draft = (fileId: string, by: string, to: House): Row => ({ ...base, fileId, sentDate: null, firstSentAt: null, houses: null, sentByHumanId: null, fromHumanId: by.startsWith("client") ? by : null, toHouse: to });
+const draft = (fileId: string, by: string, to: House): Row => ({ ...base, fileId, sentDate: null, firstSentAt: null, houses: null, fromHumanId: by.startsWith("client") ? by : null, toHouse: to });
 const link = (letterFileId: string, readLetterFileId: string, startedByHumanId: string): LetterLink => ({ letterFileId, readLetterFileId, startedByHumanId });
 
 /** The desk one person is shown: the desk's filter, then the stacks. */
@@ -186,7 +184,34 @@ describe("whose letters", () => {
       expect(desk.stacks.flatMap((s) => ids(s.letters)), who).toContain("before");
       expect(isOwnLetter(rows[3], { humanId: who }), who).toBe(false);
     }
-    // Who wrote it is whoever sent it.
-    expect(shape(deskOf("clientB", rows, [])).stacks).toContainEqual({ letters: ["before"], writers: ["guideA"], drafts: [] });
+    // It names nobody, in a stack's writers as on its envelope.
+    expect(shape(deskOf("clientB", rows, [])).stacks).toContainEqual({ letters: ["before"], writers: [], drafts: [] });
+    const withBefore = deskOf("guideA", rows, [link("byA", "before", "guideA")]).stacks.find((s) => s.letters.length === 2)!;
+    expect(ids(withBefore.letters)).toEqual(["before", "byA"]);
+    expect(withBefore.writerIds).toEqual(["guideA"]);
+  });
+});
+
+describe("the desk as the page is handed it", () => {
+  // Every letter on the project and every link, as the page's loader has
+  // them: l1 to the clients, t the team to the team from l1, l3 to the
+  // clients from t; a guide's draft and a client's.
+  const all = [sent("l1", "guideB", "clients", 1), sent("t", "guideA", "guides", 2), sent("l3", "guideB", "clients", 3), draft("teamDraft", "guideA", "clients"), draft("clientDraft", "clientA", "guides")];
+  const links = [link("t", "l1", "guideA"), link("l3", "t", "guideB"), link("teamDraft", "l3", "guideA"), link("clientDraft", "l3", "clientA")];
+
+  it("does its own filtering: handed everything, a client's rows and desk hold only what that client is shown", () => {
+    const { rows, desk } = deskForViewer(all, viewer("clientB"), members, links);
+    expect(ids(rows)).toEqual(["l1", "l3"]);
+    expect(desk).toEqual({ drafts: [], stacks: [{ letters: ["l3"], writerIds: ["guideB"], drafts: [] }, { letters: ["l1"], writerIds: ["guideB"], drafts: [] }] });
+    // Nothing of the team's letter, the team's draft or the other client's draft, by id or by writer.
+    expect(JSON.stringify({ rows, desk })).not.toMatch(/"t"|teamDraft|clientDraft|guideA/);
+  });
+
+  it("is the same desk as the builder makes from the viewer's rows, by letter id, for everyone on the project", () => {
+    for (const who of sharing.map((s) => s.human)) {
+      const built = deskOf(who, all, links);
+      expect(deskForViewer(all, viewer(who), members, links).desk, who).toEqual({ drafts: ids(built.drafts), stacks: built.stacks.map((st) => ({ letters: ids(st.letters), writerIds: st.writerIds, drafts: ids(st.drafts) })) });
+    }
+    expect(deskForViewer(all, viewer("guideA"), members, links).desk.stacks).toEqual([{ letters: ["l1", "t", "l3"], writerIds: ["guideB", "guideA"], drafts: ["teamDraft"] }]);
   });
 });

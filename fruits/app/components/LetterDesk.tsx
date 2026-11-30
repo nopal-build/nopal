@@ -25,12 +25,13 @@ import { AppLayout } from "./AppLayout";
 import type { LetterSendState } from "./LetterSendControl";
 import { LetterWriting, type LetterBeingWritten } from "./LetterWriting";
 import { LETTER_DELETE_DRAFT_ASK } from "./LettersView";
+import { DESK_BACK, LETTER_SHRED } from "./letterWords";
 import { deskPath, letterPublicPath } from "./letterPaths";
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
-export const DESK_BACK = "The desk";
+export { DESK_BACK } from "./letterWords";
 export const LETTER_SEE_AS_SENT = "See it as they will";
-export const LETTER_DELETE = "Shred";
+export const LETTER_DELETE = LETTER_SHRED;
 export const LETTER_SAVE_FAILED = "That didn't save. Keep this page open and try again in a moment.";
 
 export function LetterDesk({

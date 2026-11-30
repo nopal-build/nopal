@@ -27,9 +27,11 @@
 // already filtered for the viewer (`deskRows`: a client sees their own
 // drafts and the letters between the houses). Whoever may start a letter
 // (`writes`: a Guide, or a client) gets New letter; a manager (a Guide on
-// the project, or staff) also uploads, replaces in place (same id, so
-// the same link) and flips each file's public link. Each row says whether
-// the viewer may write it (`row.writes`: Edit, Delete, the preview). The
+// the project, or staff) also uploads a letter from outside and flips
+// each sent letter's public link. Each row says whether the viewer may
+// write it (`row.writes`: a draft's sheet opens it for writing, with Keep
+// writing and Shred under it; a sent letter has Edit). Replacing a
+// letter's file in place is no longer offered here; its route stands. The
 // server refuses all of it for anyone else; the props only hide. Crafters
 // and Observers read here and do not write. A client's form is a title
 // alone (Austin, 2026-11-05: no purpose line, no brief, and theirs always
@@ -37,7 +39,8 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { LetterRow } from "robustness-core/data/letters.server";
 import type { LetterPdfState } from "robustness-core/data/letterPdf.server";
-import { buildDesk, type Desk, type DeskStack } from "robustness-core/data/letterStacks";
+import type { DeskIds } from "robustness-core/data/letterStacks";
+import { LETTER_SHRED } from "./letterWords";
 
 /** A row as the tab receives it: the file, plus (for a manager, while
  * the link is on) what became of its PDF, and the first name of who a
@@ -51,15 +54,20 @@ export const DESK_EMPTY = "Nothing on the desk yet.";
 export const LETTER_FROM_YOU = "From you";
 export const LETTER_KEEP_WRITING = "Keep writing";
 export const LETTER_EDIT = "Edit";
-export const LETTER_SHRED = "Shred";
+export { LETTER_SHRED };
+/** What a screen reader is told the desk's two lists are. Nothing is
+ * drawn for them: the open sheets and the envelopes say it to the eye. */
+export const DESK_DRAFTS_LABEL = "Being written";
+export const DESK_LETTERS_LABEL = "Letters";
 export const LETTER_FROM_GONE = "someone no longer here";
 export const LETTER_TO_EVERYONE = "To everyone";
 /** Who a sent letter is from, as its envelope says it. A letter from
- * before houses says so only when its sender is known. */
+ * before houses is from nobody, here as in the pack's list and on its
+ * own page: its envelope has no "from" line. */
 export function envelopeFromLine(row: Pick<LetterTabRow, "houses" | "from" | "own">): string | null {
+  if (!row.houses) return null;
   if (row.own) return LETTER_FROM_YOU;
-  if (row.from) return `From ${row.from}`;
-  return row.houses ? `From ${LETTER_FROM_GONE}` : null;
+  return `From ${row.from ?? LETTER_FROM_GONE}`;
 }
 /** Where it went (or, for a draft, is going). A letter from before
  * houses went to everyone. */
@@ -68,19 +76,26 @@ export function envelopeToLine(row: Pick<LetterTabRow, "houses" | "toHouse" | "s
   if (house) return `To ${HOUSE_LABEL[house]}`;
   return row.sentDate ? LETTER_TO_EVERYONE : null;
 }
-/** Under a stack of more than one: how many letters and who wrote them,
- * each once, in the order they first wrote. A stack of one says nothing. */
-export function stackLine(stack: DeskStack<LetterTabRow>, viewerOwn: (row: LetterTabRow) => boolean = (r) => !!r.own): string | null {
-  if (stack.letters.length < 2) return null;
+/** Under a stack of more than one: how many letters and who wrote them.
+ * The writers are the stack's own (`writerIds`, built on the server:
+ * each once, in the order they first wrote, nobody for a letter from
+ * before houses). The viewer is "you". Each name is said once, so two
+ * writers who are both gone are one "someone no longer here". A stack of
+ * one says nothing. */
+export function stackLine(letters: readonly LetterTabRow[], writerIds: readonly string[]): string | null {
+  if (letters.length < 2) return null;
   const names: string[] = [];
-  const seen = new Set<string | null>();
-  for (const letter of stack.letters) {
-    const id = letter.houses?.fromHumanId ?? letter.sentByHumanId ?? null;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    names.push(viewerOwn(letter) ? "you" : (letter.from ?? LETTER_FROM_GONE));
+  for (const id of writerIds) {
+    const letter = letters.find((l) => l.houses?.fromHumanId === id);
+    if (!letter) continue;
+    const name = letter.own ? "you" : (letter.from ?? LETTER_FROM_GONE);
+    if (!names.includes(name)) names.push(name);
   }
-  return `${stack.letters.length} letters · ${names.join(", ")}`;
+  return names.length > 0 ? `${letters.length} letters · ${names.join(", ")}` : `${letters.length} letters`;
+}
+/** The desk when the page was handed none: every letter on its own. */
+function plainDesk(rows: readonly LetterTabRow[]): DeskIds {
+  return { drafts: rows.filter((r) => !r.sentDate).map((r) => r.fileId), stacks: rows.filter((r) => !!r.sentDate).map((r) => ({ letters: [r.fileId], writerIds: [], drafts: [] })) };
 }
 /** What the New letter form is told when it opens from "Write a letter
  * from this": the letter the writer kept a talk-through of. */
@@ -152,12 +167,12 @@ export function LettersView({
 }: {
   projectFolderId: string;
   rows: LetterTabRow[];
-  /** The same rows as the viewer's desk: open sheets, and stacks of
-   * letters written back to each other (`buildDesk`, on the server, from
-   * what the viewer is shown). Without it every letter is a stack of
-   * one. */
-  desk?: Desk<LetterTabRow> | null;
-  /** Upload, Replace and the share switch. */
+  /** How those rows sit on the desk, by letter id: open sheets, and
+   * stacks of letters written back to each other (`deskForViewer`, on
+   * the server, from what the viewer is shown). Without it every letter
+   * is a stack of one. An id with no row is not drawn. */
+  desk?: DeskIds | null;
+  /** Upload and the share switch. */
   manage: boolean;
   /** New letter (`mayStartLetter`). */
   writes: boolean;
@@ -310,13 +325,15 @@ export function LettersView({
         </p>
       ) : (
         <LetterDesk
-          desk={desk ?? buildDesk(rows, [], { humanId: "" })}
-          paper={(row, index, pile) => (
+          desk={desk ?? plainDesk(rows)}
+          rows={rows}
+          paper={(row, index, pile, item) => (
             <LetterPaper
               key={row.fileId}
               row={row}
               index={index}
               pile={pile}
+              item={item}
               manage={manage}
               projectFolderId={projectFolderId}
               busy={busy}
@@ -516,34 +533,47 @@ const STACK_COLUMN = "clamp(140px, 44%, 210px)";
  * is narrow, with the viewer's own draft back to it as a loose sheet at
  * its end, and under it how many letters and who wrote them. Stacks do
  * not touch each other. */
-function LetterDesk({ desk, paper }: { desk: Desk<LetterTabRow>; paper: (row: LetterTabRow, index: number, pile: number | null) => React.ReactNode }) {
+function LetterDesk({ desk, rows, paper }: { desk: DeskIds; rows: readonly LetterTabRow[]; paper: (row: LetterTabRow, index: number, pile: number | null, item: boolean) => React.ReactNode }) {
+  const byId = new Map(rows.map((r) => [r.fileId, r]));
+  const papers = (ids: readonly string[]) => ids.flatMap((id) => byId.get(id) ?? []);
+  const drafts = papers(desk.drafts);
+  const stacks = desk.stacks.map((s) => ({ letters: papers(s.letters), drafts: papers(s.drafts), writerIds: s.writerIds })).filter((s) => s.letters.length > 0);
   let placed = 0;
+  // Two lists to a screen reader, the way the two headed lists were
+  // before this was drawn as paper: what is being written, and the
+  // letters, where a stack of several is a list of its own, named by
+  // its line.
   return (
     <Stack gap={8} data-desk>
-      {desk.drafts.length > 0 && (
-        <Cluster gap={6} align="flex-start" data-desk-drafts>
-          {desk.drafts.map((row) => paper(row, placed++, null))}
+      {drafts.length > 0 && (
+        <Cluster gap={6} align="flex-start" role="list" aria-label={DESK_DRAFTS_LABEL} data-desk-drafts>
+          {drafts.map((row) => paper(row, placed++, null, true))}
         </Cluster>
       )}
-      {desk.stacks.map((stack) => {
-        const line = stackLine(stack);
-        return (
-          <Stack gap={3} key={stack.letters[0].fileId} data-desk-stack={stack.letters.length}>
-            {stack.letters.length + stack.drafts.length > 1 ? (
-              <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, ${STACK_COLUMN})`, rowGap: 8, paddingRight: OVERLAP }}>
-                {[...stack.letters, ...stack.drafts].map((row, i) => paper(row, placed++, i))}
-              </div>
-            ) : (
-              <Cluster align="flex-start">{paper(stack.letters[0], placed++, null)}</Cluster>
-            )}
-            {line && (
-              <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }} data-desk-stack-line>
-                {line}
-              </p>
-            )}
-          </Stack>
-        );
-      })}
+      {stacks.length > 0 && (
+        <Stack gap={8} role="list" aria-label={DESK_LETTERS_LABEL}>
+          {stacks.map((stack) => {
+            const line = stackLine(stack.letters, stack.writerIds);
+            const all = [...stack.letters, ...stack.drafts];
+            return (
+              <Stack gap={3} key={stack.letters[0].fileId} role="listitem" data-desk-stack={stack.letters.length}>
+                {all.length > 1 ? (
+                  <div role="list" aria-label={line ?? undefined} style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, ${STACK_COLUMN})`, rowGap: 8, paddingRight: OVERLAP }}>
+                    {all.map((row, i) => paper(row, placed++, i, true))}
+                  </div>
+                ) : (
+                  <Cluster align="flex-start">{paper(all[0], placed++, null, false)}</Cluster>
+                )}
+                {line && (
+                  <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }} aria-hidden="true" data-desk-stack-line>
+                    {line}
+                  </p>
+                )}
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -552,6 +582,7 @@ function LetterPaper({
   row,
   index,
   pile = null,
+  item = false,
   manage,
   projectFolderId,
   busy,
@@ -564,6 +595,8 @@ function LetterPaper({
   /** Its place in a stack of more than one, first sent first; null
    * for a paper on its own. */
   pile?: number | null;
+  /** It is one of a list of papers (the drafts, or a stack of several). */
+  item?: boolean;
   manage: boolean;
   projectFolderId: string;
   busy: boolean;
@@ -649,6 +682,7 @@ function LetterPaper({
   // open, saying where it is going.
   return row.sentDate ? (
     <Envelope
+      role={item ? "listitem" : undefined}
       data-letter={row.fileId}
       from={envelopeFromLine(row)}
       to={envelopeToLine(row)}
@@ -663,7 +697,7 @@ function LetterPaper({
       {under}
     </Envelope>
   ) : (
-    <OpenSheet data-letter={row.fileId} data-letter-draft title={row.title} href={href} to={envelopeToLine(row)} tilt={tilt} width={SHEET_WIDTH} style={inPile}>
+    <OpenSheet role={item ? "listitem" : undefined} data-letter={row.fileId} data-letter-draft title={row.title} href={href} to={envelopeToLine(row)} tilt={tilt} width={SHEET_WIDTH} style={inPile}>
       {under}
     </OpenSheet>
   );

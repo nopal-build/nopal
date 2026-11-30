@@ -312,10 +312,10 @@ describe("starting a letter as a client", () => {
   });
 
   it("a client's desk has New letter and not Upload; their own draft opens at the desk and has Keep writing and Shred, a guide's letter to them has neither", () => {
-    const row = (over: Record<string, unknown>) => ({ fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null, sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: false, pdf: null, ...over });
+    const row = (over: Record<string, unknown>) => ({ fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null, sentDate: null, firstSentAt: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: false, pdf: null, ...over });
     const rows = [
       row({ fileId: "ad", title: "Mine", fromHumanId: "clientA", toHouse: "guides", writes: true }),
-      row({ fileId: "g2c", title: "Theirs", sentDate: "2026-11-04", firstSentAt: "2026-11-04", sentByHumanId: null, sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
+      row({ fileId: "g2c", title: "Theirs", sentDate: "2026-11-04", firstSentAt: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
     ];
     const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows as never} manage={false} writes asClient onChanged={() => {}} />);
     expect(html).toContain("New letter");

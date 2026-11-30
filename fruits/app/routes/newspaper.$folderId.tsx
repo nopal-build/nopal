@@ -78,11 +78,11 @@ import { LettersView } from "../components/LettersView";
 import { ShareLinkControl } from "../components/ShareLinkControl";
 import { canManageLetters, letterViewerOf, listLetters, mailboxLines } from "robustness-core/data/letters.server";
 import { flaggedLetterIds } from "robustness-core/data/letterFlags.server";
-import { deskRows, houseOf, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
+import { houseOf, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
 import { houseMembers } from "robustness-core/data/letterHouses.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
 import { letterPdfState } from "robustness-core/data/letterPdf.server";
-import { buildDesk, isOwnLetter, letterWriterId } from "robustness-core/data/letterStacks";
+import { deskForViewer, isOwnLetter } from "robustness-core/data/letterStacks";
 import { listLetterLinks } from "robustness-core/data/brief.server";
 import { ProjectView } from "../components/ProjectView";
 import type { CitedLogsForPen, MoveOptions, OxAnnotations } from "../oxmarkdown/marks";
@@ -189,32 +189,33 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const mailLines = mailboxLines(letterRows, { humanId: user._id, house: viewerHouse }, role ? await flaggedLetterIds(folder._id, user._id) : new Set());
   // Who each letter is from, by first name: the mailbox's lines and the
   // tab's rows both say it.
-  // A letter from before houses is from whoever sent it, on the desk's
-  // envelopes; its mailbox line goes on saying nobody, as it did.
-  const letterFromIds = [...new Set(letterRows.flatMap((r) => (r.sentDate ? [letterWriterId(r) ?? []].flat() : [])))];
+  const letterFromIds = [...new Set(letterRows.flatMap((r) => (r.houses ? [r.houses.fromHumanId] : [])))];
   const letterFromNames = new Map((letterFromIds.length ? await getHumansById(letterFromIds) : []).map((h) => [h._id, firstName(h)]));
   const mail = mailLines.map(({ fromHumanId, ...line }) => ({ ...line, from: fromHumanId ? (letterFromNames.get(fromHumanId) ?? null) : null }));
   // The tab is the viewer's desk (`deskRows`): what they may write, what
   // their house has sent and received; a client's draft to that client
-  // alone, the guides' drafts to the guides' house as before.
+  // alone, the guides' drafts to the guides' house as before. And the
+  // desk as paper (`letterStacks.ts`, Austin 2026-11-30): letters
+  // written back to each other are one stack. `deskForViewer` is handed
+  // every letter and every link on the project and does the filtering
+  // itself, so the desk can only be built from what this viewer is
+  // shown; its rows and its desk, by letter id, are all that leave the
+  // server. The links never do.
+  const viewerDesk = tab === "letters" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id)) : null;
   const letters =
-    tab === "letters"
+    viewerDesk
       ? await Promise.all(
-          deskRows(letterRows, letterViewer, members).map(async (row) => ({
+          viewerDesk.rows.map(async (row) => ({
             ...row,
             // The PDF is of the sent copy and exists only while the link is on.
             pdf: manageLetters && row.sharedAt && row.sentHash ? await letterPdfState(row.fileId, row.sentHash) : null,
-            from: row.sentDate ? (letterFromNames.get(letterWriterId(row) ?? "") ?? null) : null,
+            from: row.houses ? (letterFromNames.get(row.houses.fromHumanId) ?? null) : null,
             // The viewer wrote it themself: told apart on the desk.
             own: isOwnLetter(row, { humanId: user._id }),
           })),
         )
       : null;
-  // The desk as paper (`letterStacks.ts`, Austin 2026-11-30): letters
-  // written back to each other are one stack. Built here, from the rows
-  // this viewer is shown and nothing else; every link on the project is
-  // read, and only the built desk leaves the server.
-  const letterDesk = letters ? buildDesk(letters, await listLetterLinks(folder._id), { humanId: user._id }) : null;
+  const letterDesk = viewerDesk?.desk ?? null;
   // A Card names its writer's originals; a reader opens the project's
   // copies, by the same rows the file tabs are built from.
   const logbookFileIds = logbook ? servedFileIds(await loadProjectFiles(folder), features) : null;

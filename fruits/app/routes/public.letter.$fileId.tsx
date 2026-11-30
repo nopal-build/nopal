@@ -60,6 +60,7 @@ import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
 import { LetterReflection, ReflectionTwirl } from "../components/LetterReflection";
 import { deskPath, letterDeskPath } from "../components/letterPaths";
+import { DESK_BACK } from "../components/letterWords";
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import { link } from "stamps/link.css";
 import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
@@ -70,9 +71,6 @@ import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { hideInPrint } from "stamps/print.css";
 
-// The same words as the writing page's way back (`LetterDesk`'s
-// `DESK_BACK`); said here so this page doesn't load the editor for them.
-const DESK_BACK = "The desk";
 const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null, writeBackIn: null };
 
 /** The page with what goes around the letter for this reader
@@ -85,10 +83,12 @@ async function opened(found: { file: FileRef; project: VaultFolder }, page: Lett
   // null on every opened letter, so the page has one shape.
   // `deskAt` is the way back to the desk (Austin, 2026-11-30: "there
   // should always be a clear path back to the desk"), for a reader who
-  // is on the project and so has one; nobody arriving by the public
-  // link is offered it.
-  const onProject = viewer ? await getProjectRole(found.project, viewer._id) : null;
-  return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself })), writeAt: null as string | null, deskAt: onProject ? deskPath(found.project._id) : null };
+  // has the desk: on the project, with the Letters tab. Nobody arriving
+  // by the public link is offered it, and neither is a client whose
+  // project is on hold, who keeps the role and has no tabs to go back
+  // to. Their place on the project is read once and handed on.
+  const role = viewer ? await getProjectRole(found.project, viewer._id) : null;
+  return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role })), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {

@@ -19,7 +19,7 @@ import { resolveRole } from "robustness-core/data/projectSharing.server";
 import { Pack } from "../components/stamps-candidates/Pack";
 import { MailList, MAILBOX_EMPTY, MAILBOX_LABEL, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET } from "../components/ProjectMailbox";
 import { LetterSendControl, sendAsk } from "../components/LetterSendControl";
-import { DESK_EMPTY, LETTER_FROM_YOU, LETTER_TO_EVERYONE, LETTER_DELETE_DRAFT_ASK, LETTER_FOR_ASK, LETTER_FOR_LABEL, LETTER_START, LettersView, NewLetterModal, letterStartFromLine, stackLine, type LetterTabRow } from "../components/LettersView";
+import { DESK_EMPTY, DESK_DRAFTS_LABEL, DESK_LETTERS_LABEL, LETTER_FROM_YOU, LETTER_TO_EVERYONE, LETTER_DELETE_DRAFT_ASK, LETTER_FOR_ASK, LETTER_FOR_LABEL, LETTER_START, LettersView, NewLetterModal, letterStartFromLine, stackLine, type LetterTabRow } from "../components/LettersView";
 import { LetterReflection, ReflectionTwirl, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_INVITE, REFLECT_LABEL, REFLECT_PLACEHOLDER, REFLECT_THEN_WRITE, REFLECT_WRITE_BACK } from "../components/LetterReflection";
 import { HOUSE_NOT_CHOSEN } from "robustness-core/data/letterHouses";
 import { existsSync } from "node:fs";
@@ -41,9 +41,11 @@ describe("the mailbox", () => {
   it("is a pack, drawn with nothing waiting and with a letter set on it: the same pack either way", () => {
     const quiet = draw(false);
     const withMail = draw(true);
-    expect(quiet).toContain('data-letter="none"');
+    expect(quiet).toContain('data-pack-state="none"');
+    // Not `data-letter`: that is a paper on the desk, on the same page.
+    expect(quiet + draw(true)).not.toContain("data-letter=");
     expect(quiet).not.toContain("data-pack-letter");
-    expect(withMail).toContain('data-letter="waiting"');
+    expect(withMail).toContain('data-pack-state="waiting"');
     expect((withMail.match(/data-pack-letter/g) ?? []).length).toBe(1);
     for (const html of [quiet, withMail]) {
       expect(html).toContain("data-pack");
@@ -198,7 +200,7 @@ describe("the house at Send", () => {
 describe("the desk", () => {
   const row = (over: Partial<LetterTabRow>): LetterTabRow => ({
     fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null,
-    sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
+    sentDate: null, firstSentAt: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
   });
   const rows = [
     row({ fileId: "d1", title: "Being written" }),
@@ -241,7 +243,7 @@ describe("the desk", () => {
     const gone = draw({ rows: rows.map((r) => (r.fileId === "s1" ? { ...r, from: null } : r)) });
     expect(paper(gone, "s1")).toMatch(/data-envelope-from[^>]*>From someone no longer here</);
     // The word for the two groups stays off the screen.
-    expect(LETTER_FROM_YOU + LETTER_TO_EVERYONE + DESK_EMPTY + (stackLine({ letters: [rows[1], rows[2]], writerIds: [], drafts: [] }) ?? "")).not.toMatch(/house|—/i);
+    expect(LETTER_FROM_YOU + LETTER_TO_EVERYONE + DESK_EMPTY + DESK_DRAFTS_LABEL + DESK_LETTERS_LABEL + (stackLine([rows[1], rows[2]], ["guideA", "clientA"]) ?? "")).not.toMatch(/house|—/i);
   });
 
   it("yours are told apart: the envelope says so and its stamp is filled; nobody else's is", () => {
@@ -255,7 +257,7 @@ describe("the desk", () => {
   });
 
   it("a stack is its letters side by side, each opened by its own title, with how many and who wrote them under it; a letter alone says neither", () => {
-    const stacked = { drafts: [rows[0]], stacks: [{ letters: [rows[1], rows[2]], writerIds: ["guideA", "clientA"], drafts: [rows[3]] }, { letters: [rows[4]], writerIds: [null], drafts: [] }] };
+    const stacked = { drafts: ["d1"], stacks: [{ letters: ["s1", "s2"], writerIds: ["guideA", "clientA"], drafts: ["r1"] }, { letters: ["old"], writerIds: [], drafts: [] }] };
     const html = draw({ desk: stacked });
     expect((html.match(/data-desk-stack="/g) ?? []).length).toBe(2);
     expect(html).toContain('data-desk-stack="2"');
@@ -267,10 +269,40 @@ describe("the desk", () => {
     // The viewer's own draft back to it lies on the stack, outside the count.
     expect(two).toContain('data-letter="r1"');
     expect((html.match(/data-desk-stack-line/g) ?? []).length).toBe(1);
-    expect(stackLine(stacked.stacks[1])).toBeNull();
+    expect(stackLine([rows[4]], [])).toBeNull();
+    // An id the page has no row for is not drawn, and breaks nothing.
+    expect(draw({ desk: { drafts: ["nobody"], stacks: [{ letters: ["s1", "nothing"], writerIds: ["guideA"], drafts: [] }, { letters: ["nothing"], writerIds: [], drafts: [] }] } })).toContain('data-desk-stack="1"');
     // Who wrote in it, each once; the viewer is "you"; a gone writer is said, not skipped.
-    expect(stackLine({ letters: [{ ...rows[1], own: true }, rows[2], { ...rows[1], fileId: "s3", own: true }], writerIds: [], drafts: [] })).toBe("3 letters · you, Susan");
-    expect(stackLine({ letters: [{ ...rows[1], from: null }, rows[2]], writerIds: [], drafts: [] })).toBe("2 letters · someone no longer here, Susan");
+    expect(stackLine([{ ...rows[1], own: true }, rows[2], { ...rows[1], fileId: "s3", own: true }], ["guideA", "clientA"])).toBe("3 letters · you, Susan");
+    expect(stackLine([{ ...rows[1], from: null }, rows[2]], ["guideA", "clientA"])).toBe("2 letters · someone no longer here, Susan");
+    // Two different writers who are both gone are said once.
+    const goneToo = { ...rows[2], fileId: "s4", from: null, houses: { fromHumanId: "guideZ", fromHouse: "guides" as const, toHouse: "clients" as const } };
+    expect(stackLine([{ ...rows[1], from: null }, goneToo, rows[2]], ["guideA", "guideZ", "clientA"])).toBe("3 letters · someone no longer here, Susan");
+    // A letter from before houses names nobody: on its envelope, and in the line.
+    expect(stackLine([rows[4], rows[1]], ["guideA"])).toBe("2 letters · Lucas");
+    expect(stackLine([rows[4], { ...rows[4], fileId: "old2" }], [])).toBe("2 letters");
+  });
+
+  it("the page builds the desk through the one function that filters for the viewer, hands it every letter and link, and sends on only its rows and its desk", () => {
+    const page = route("newspaper.$folderId.tsx");
+    // Every row and every link go in; what the viewer is shown is decided inside (`letterStacks.test.ts`).
+    expect(page).toContain("const viewerDesk = tab === \"letters\" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id)) : null;");
+    expect((page.match(/listLetterLinks\(/g) ?? []).length).toBe(1);
+    // The tab's rows and the desk both come out of it, and nothing else builds either.
+    expect(page).toMatch(/viewerDesk\s*\?\s*await Promise\.all\(\s*viewerDesk\.rows\.map\(/);
+    expect(page).toContain("const letterDesk = viewerDesk?.desk ?? null;");
+    expect(page).not.toMatch(/buildDesk\(|deskRows\(/);
+  });
+
+  it("is two lists to a screen reader, as the two headed lists were: what is being written, and the letters, with a stack of several a list of its own", () => {
+    const html = draw({ desk: { drafts: ["d1", "r1"], stacks: [{ letters: ["s1", "s2"], writerIds: ["guideA", "clientA"], drafts: [] }, { letters: ["old"], writerIds: [], drafts: [] }] } });
+    expect(html).toMatch(new RegExp(`role="list" aria-label="${DESK_DRAFTS_LABEL}"`));
+    expect(html).toMatch(new RegExp(`role="list" aria-label="${DESK_LETTERS_LABEL}"`));
+    expect(html).toContain('role="list" aria-label="2 letters · Lucas, Susan"');
+    // The two drafts, the two stacks, and the two letters of the stack of two.
+    expect((html.match(/role="listitem"/g) ?? []).length).toBe(6);
+    // The line under the stack is the list's name; it is not read twice.
+    expect(html).toMatch(/aria-hidden="true"[^>]*data-desk-stack-line/);
   });
 
   it("a crafter and an observer read the desk and get no way to start, send or share a letter; the server refuses each of those anyway", () => {
@@ -326,9 +358,11 @@ describe("one letter, alone", () => {
     expect(page).toMatch(/\{reflection && fileId && \(\s*<div className=\{`\$\{hideInPrint\}[^>]*data-reflection-column>\s*<LetterReflection /);
     // The box is outside the reading column, which is capped and has no room in it.
     expect(page.indexOf("</WebsitePageContent>")).toBeLessThan(page.indexOf("data-reflection-column"));
-    expect(page).toContain("return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself })), writeAt: null as string | null, deskAt: onProject ? deskPath(found.project._id) : null };");
-    // The way back to the desk, for a reader on the project and nobody else (2026-11-30).
-    expect(page).toContain("const onProject = viewer ? await getProjectRole(found.project, viewer._id) : null;");
+    expect(page).toContain('return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role })), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };');
+    // The way back to the desk, for a reader who has the Letters tab and
+    // nobody else: not a public-link reader, not a client on hold (who
+    // keeps the role with no features). Their place is read once.
+    expect((page.match(/getProjectRole\(/g) ?? []).length).toBe(1);
     expect(page).toMatch(/\{deskAt && \([\s\S]*?<a href=\{deskAt\}[^>]*data-desk-back>/);
     expect(page).toContain("const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null, writeBackIn: null };");
     // Still no action on the page: the reflection's writes are its own route's.
@@ -393,7 +427,7 @@ describe("one letter, alone", () => {
   it("at the desk, a letter's writer has a draft's paper open it for writing, Keep writing (Edit on a sent one) under it, and Shred on a draft only; a reader gets none of it (2026-11-06, 2026-11-30)", () => {
     const row = (over: Partial<LetterTabRow>): LetterTabRow => ({
       fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null,
-      sentDate: null, firstSentAt: null, sentByHumanId: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
+      sentDate: null, firstSentAt: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: true, pdf: null, ...over,
     });
     const draftRow = row({ fileId: "d1", title: "Still writing", toHouse: "clients" });
     const sentRow = row({ fileId: "s1", title: "Went out", sentDate: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } });

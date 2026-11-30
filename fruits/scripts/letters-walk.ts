@@ -35,11 +35,25 @@
 //     (Coming off a project is not enough; the desk still names her.)
 //
 // `--waiting` puts a letter back on the pack for the two walkers (Austin
-// and Ana) after they have opened theirs.
+// and Ana) after they have opened theirs. It changes nothing else: it
+// makes no project and leaves who is on it alone.
+//
+// What it leaves outside the project, and takes back. Keeping a
+// reflection puts the speaker's words on their own daily-log Card for
+// the day, in their own folder, mounted on their day page (Austin's
+// local account among them). `--remove` deletes those Cards and their
+// lines on the day pages along with the project, and a seed that fails
+// partway removes what it made, so a half desk is never taken for a
+// whole one. Who is on the project is written when the project is made
+// and not again, so someone added by hand to walk a desk stays.
+//
+// Local only: it refuses a database that is not on this machine.
 //
 // From fruits/, with the dev stack up:
 //   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/letters-walk.ts [--remove | --waiting]
 import crypto from "node:crypto";
+import { cardFileName, removeCardDirectiveMarkdown } from "oxmarkdown-core";
+import { getDailyLogByDate, saveDailyLog } from "robustness-core/data/dailyLog.server";
 import { merge, query } from "robustness-core/data/generic.server";
 import { createHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import { raiseLetterFlags } from "robustness-core/data/letterFlags.server";
@@ -48,8 +62,8 @@ import { sendLetter } from "robustness-core/data/letterSend.server";
 import { carryReflectionIntoLetter } from "robustness-core/data/letterStart.server";
 import { syncLettersProjection } from "robustness-core/data/letterSync.server";
 import { ensureLettersFolder, findLettersFolder, letterFileName, newLetterContent } from "robustness-core/data/letters.server";
-import { getProjectRole, writeProjectSharing } from "robustness-core/data/projectSharing.server";
-import { createFileRef, createVaultFolder, deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, getFileRefsByFolderIds, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
+import { getProjectRole, getProjectSharing, writeProjectSharing } from "robustness-core/data/projectSharing.server";
+import { createFileRef, createVaultFolder, deleteFileRef, deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, getFileRefsByFolderIds, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
 import type { FileRef, VaultFolder } from "robustness-core/data/vault.types";
 
 const NAME = "Letters desk walk";
@@ -65,22 +79,66 @@ const GONE = { email: "walk-gone@example.com", name: "Dee Departed", role: "Guid
 
 type House = "clients" | "guides";
 
+/** The project and everything the seed left for it elsewhere: each
+ * speaker's Card for it (in their own Daily Logs, not in the project)
+ * and its line on their day page, the flags, the reflections and the
+ * workings, then the project's folder, and the writer whose account the
+ * seed deletes. */
+async function removeWalk(project: VaultFolder): Promise<void> {
+  // Read before the rows go: they name each Card and whose day it is on.
+  const kept = await query<[{ human_id: string; kept_date?: string | null; card_file_id?: string | null }[]]>(`SELECT human_id, kept_date, card_file_id FROM letter_reflections WHERE project_folder_id = $f`, { f: project._id }).catch(() => undefined);
+  const file = cardFileName(project._id);
+  const cards = new Set<string>();
+  const days = new Set<string>();
+  for (const row of kept?.[0] ?? []) {
+    if (row.card_file_id) cards.add(row.card_file_id);
+    if (row.kept_date) days.add(`${row.human_id} ${row.kept_date}`);
+  }
+  for (const id of cards) await deleteFileRef(id).catch(() => undefined);
+  for (const key of days) {
+    const [humanId, date] = key.split(" ");
+    const day = await getDailyLogByDate(humanId, date);
+    if (day?.content?.includes(file)) await saveDailyLog(humanId, date, removeCardDirectiveMarkdown(day.content, file));
+  }
+  // Each table exists only once something has been written to it.
+  for (const table of ["letter_flags", "letter_reflections", "letter_briefs"]) {
+    await query(`DELETE ${table} WHERE project_folder_id = $f`, { f: project._id }).catch(() => undefined);
+  }
+  await deleteVaultFolderCascade(project._id);
+  const gone = await getHumanByEmail(GONE.email);
+  if (gone) await deleteHuman(gone._id);
+}
+
 async function main() {
-  const austin = (await getHumanById("admin_1")) as Human;
+  // Fake people, fake letters and words on real daily-log Cards: never
+  // anywhere but a database on this machine.
+  const db = process.env.DATABASE_URL ?? "http://localhost:8080/rpc";
+  if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(db)) {
+    console.error(`This seeds a local walk only; DATABASE_URL is ${db}. Nothing was done.`);
+    process.exit(1);
+  }
+  const austin = (await getHumanById("admin_1")) as Human | undefined;
+  if (!austin) {
+    console.error("No local admin_1 to be the first Guide. Nothing was done.");
+    process.exit(1);
+  }
   const root = (await ensureVaultRootFolders(austin._id)).find((r) => r.vault_root_key === "projects")!;
   const existing = (await listFolderChildren(austin._id, root._id)).folders.find((f) => f.name === NAME);
 
   if (process.argv.includes("--remove")) {
-    if (existing) {
-      // Each table exists only once something has been written to it.
-      for (const table of ["letter_flags", "letter_reflections", "letter_briefs"]) {
-        await query(`DELETE ${table} WHERE project_folder_id = $f`, { f: existing._id }).catch(() => undefined);
-      }
-      await deleteVaultFolderCascade(existing._id);
+    if (existing) await removeWalk(existing);
+    console.log("Removed the letters desk walk, with the Cards it left on its people's days. The people stay, for the earlier Letters walk project.");
+    process.exit(0);
+  }
+
+  if (process.argv.includes("--waiting")) {
+    const ana = await getHumanByEmail(PEOPLE[2].email);
+    if (!existing || !ana) {
+      console.error("There is no letters desk walk yet. Run this with no flag first.");
+      process.exit(1);
     }
-    const gone = await getHumanByEmail(GONE.email);
-    if (gone) await deleteHuman(gone._id);
-    console.log("Removed the letters desk walk. Its people stay, for the earlier Letters walk project.");
+    await putLettersBack(existing, austin, ana);
+    console.log("A letter is waiting on the pack again, for Austin and for Ana.");
     process.exit(0);
   }
 
@@ -89,22 +147,23 @@ async function main() {
     humans.push((await getHumanByEmail(person.email)) ?? (await createHuman({ email: person.email, name: person.name, role: "Human" }))!);
   }
   const folder = existing ?? (await createVaultFolder({ human_id: austin._id, name: NAME, parent_folder_id: root._id }))!;
-  const sharing = [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))];
-  await writeProjectSharing(folder, sharing);
+  // Who is on it, once: when the project is made.
+  if (!existing) await writeProjectSharing(folder, [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))]);
   const [gwen, , ana, ben] = humans;
-
-  if (process.argv.includes("--waiting")) {
-    await putLettersBack(folder, austin, ana);
-    console.log("A letter is waiting on the pack again, for Austin and for Ana.");
-    process.exit(0);
-  }
 
   const lettersFolder = await findLettersFolder(folder);
   const already = lettersFolder ? (await getFileRefsByFolderIds([lettersFolder._id])).length : 0;
   if (already > 0) {
     console.log(`The walk already holds ${already} files in Letters; nothing seeded. Run with --remove, then again, for a fresh desk.`);
   } else {
-    await seedLetters(folder, sharing, { austin, gwen, ana, ben });
+    try {
+      await seedLetters(folder, { austin, gwen, ana, ben });
+    } catch (err) {
+      // A half desk would be taken for a whole one by the next run.
+      await removeWalk(folder);
+      console.error("The seed stopped partway. What it had made is removed; run it again.");
+      throw err;
+    }
   }
 
   console.log(`Letters walk ready: ${APP}/newspaper/${folder._id}
@@ -128,13 +187,14 @@ ${PEOPLE.map((p) => `    ${`${p.role}:`.padEnd(20)} ${p.email}`).join("\n")}
 
 /** The fake letters. In the order they are sent, so each stack reads the
  * way it was written. */
-async function seedLetters(project: VaultFolder, sharing: { human: string; role: string }[], who: { austin: Human; gwen: Human; ana: Human; ben: Human }) {
+async function seedLetters(project: VaultFolder, who: { austin: Human; gwen: Human; ana: Human; ben: Human }) {
   const { austin, gwen, ana, ben } = who;
   const isClient = (h: Human) => h._id === ana._id || h._id === ben._id;
   const folder = await ensureLettersFolder(project);
-  // Days run forward from four weeks back to yesterday, one step a letter.
+  // Days run forward from four weeks back to yesterday, one step a
+  // letter: TOTAL is how many letters the seed sends below.
   let sentSoFar = 0;
-  const TOTAL = 24;
+  const TOTAL = 21;
   const dayFor = (n: number) => new Date(Date.now() - (1 + Math.round(((TOTAL - n) * 27) / TOTAL)) * 86_400_000).toISOString().slice(0, 10);
 
   /** A draft, as the route makes one: the file, where it is going, and for
@@ -220,6 +280,7 @@ async function seedLetters(project: VaultFolder, sharing: { human: string; role:
   // A writer whose account is gone. On the project for her letter, then
   // off it, then deleted.
   const dee = (await getHumanByEmail(GONE.email)) ?? (await createHuman({ email: GONE.email, name: GONE.name, role: "Human" }))!;
+  const sharing = await getProjectSharing(project);
   await writeProjectSharing(project, [...sharing, { human: dee._id, role: GONE.role }]);
   await send(dee, await draft(dee, "Before I hand this over", "clients", "Gwen picks this up from Monday. Here is where everything is.", { purpose: "A handover the clients can keep." }));
   await writeProjectSharing(project, sharing);
@@ -253,6 +314,7 @@ async function seedLetters(project: VaultFolder, sharing: { human: string; role:
   await draft(gwen, "Back to Ana about the windows", "clients", "Gwen's, in progress.", { from: aboutWindows, purpose: "To answer the kitchen window." });
 
   await syncLettersProjection(project);
+  if (sentSoFar !== TOTAL) throw new Error(`The seed sent ${sentSoFar} letters and its days are laid out for ${TOTAL}; set TOTAL to match.`);
   console.log(`Seeded ${sentSoFar + 1} sent letters and 5 drafts.`);
 }
 

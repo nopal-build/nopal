@@ -49,7 +49,7 @@ export function Pack({
       onClick={onOpen}
       aria-label={description}
       data-pack
-      data-letter={letterWaiting ? "waiting" : "none"}
+      data-pack-state={letterWaiting ? "waiting" : "none"}
       {...rest}
       style={{
         display: "inline-flex",
