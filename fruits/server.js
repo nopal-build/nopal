@@ -114,6 +114,25 @@ function msUntilNextMidnight() {
   return next.getTime() - now.getTime();
 }
 
+/**
+ * `baseMs` plus a random `0`–`jitterMs` on top — applied to every cron's
+ * boot delay below so that two machines (this app runs 2, min_machines_
+ * running in fly.toml) that happen to boot at (near) the exact same
+ * wall-clock moment -- a coordinated restart, not just the usual staggered
+ * rolling deploy -- don't end up with their daily cron ticks permanently
+ * locked to that same moment too. Each `setInterval` below is anchored to
+ * its own machine's randomized start, so once two machines' starts land
+ * even a few seconds apart, they stay desynced on every subsequent tick --
+ * this only needs to act once, at boot, not re-randomize every run. See
+ * the `fruits-prune-cron-collision` incident: two machines restarted by
+ * the same DB migration both ran `performance/prune` at once, and
+ * SurrealDB threw repeated "Transaction conflict" errors as they raced
+ * each other deleting the same rows.
+ */
+function withJitter(baseMs, jitterMs = 5 * 60 * 1000) {
+  return baseMs + Math.floor(Math.random() * jitterMs);
+}
+
 httpServer.listen(3000, () => {
   console.log("App listening on http://localhost:3000");
 
@@ -141,7 +160,7 @@ httpServer.listen(3000, () => {
     setTimeout(() => {
       runArchiveCleanup();
       setInterval(runArchiveCleanup, 24 * 60 * 60 * 1000);
-    }, 30_000);
+    }, withJitter(30_000));
 
     // ── Trashed-project cleanup ────────────────────────────────────────────
     // Permanently deletes any project folder that's been sitting in
@@ -166,7 +185,7 @@ httpServer.listen(3000, () => {
     setTimeout(() => {
       runTrashCleanup();
       setInterval(runTrashCleanup, 24 * 60 * 60 * 1000);
-    }, 37_000);
+    }, withJitter(37_000));
 
     // ── Paused-plan check ───────────────────────────────────────────────
     // Emails a paused plan's clients at five months and its guide at six
@@ -190,7 +209,7 @@ httpServer.listen(3000, () => {
     setTimeout(() => {
       runPauseCheck();
       setInterval(runPauseCheck, 24 * 60 * 60 * 1000);
-    }, 43_000);
+    }, withJitter(43_000));
 
     // ── Performance-trace pruning ──────────────────────────────
     // Deletes traced server-request rows (and their fn/db events) past
@@ -212,7 +231,7 @@ httpServer.listen(3000, () => {
     setTimeout(() => {
       runPerfPrune();
       setInterval(runPerfPrune, 24 * 60 * 60 * 1000);
-    }, 44_000);
+    }, withJitter(44_000));
 
     // ── Daily-log sort ──────────────────────────────────────────────────────────────
     // Sorts every human's closed, not-yet-sorted daily logs (mentions →
@@ -245,7 +264,7 @@ httpServer.listen(3000, () => {
       setTimeout(() => {
         runDailyLogSort();
         setInterval(runDailyLogSort, 24 * 60 * 60 * 1000);
-      }, 45_000);
+      }, withJitter(45_000));
     }
 
     // ── GraphLog scheduled run ─────────────────────────────────────────────
@@ -270,9 +289,14 @@ httpServer.listen(3000, () => {
         console.error("[cron] graphlog/scheduled-run failed:", err);
       }
     };
+    // Unlike the crons above, both machines compute the same `msUntil
+    // NextMidnight()` independent of their own boot time, so they'd
+    // otherwise race every single night, not just after a coincidental
+    // simultaneous restart -- the jitter here is load-bearing every day,
+    // not just a defensive edge case.
     setTimeout(() => {
       runGraphLogSchedule();
       setInterval(runGraphLogSchedule, 24 * 60 * 60 * 1000);
-    }, msUntilNextMidnight());
+    }, withJitter(msUntilNextMidnight()));
   }
 });
