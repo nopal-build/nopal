@@ -1,0 +1,121 @@
+// packages/stamps/src/ledger.css.ts
+//
+// The ledger (`Ledger.tsx`): rows of a name and a few figures, typed,
+// with the figures lined up down the page and no rules between cells.
+// Figure columns have fixed widths counted in characters and sit against
+// the right edge, so rows at different indents (a line inside a group
+// that twirled down) still line up. On a phone the name takes its own
+// row and the figures sit under it: the ones with no label first (the
+// number itself), then the labelled ones on a line of their own, since
+// there is no room for columns and no header to read them by.
+import { createVar, style } from "@vanilla-extract/css";
+import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
+import { fonts, semanticColors } from "./tokens";
+
+const phone = "(max-width: 640px)";
+
+/** The figure columns' widths, set once on the ledger (`columns`). */
+export const columnsVar = createVar();
+
+export const ledger = style({
+  vars: { [columnsVar]: "11ch 11ch 11ch" },
+  fontFamily: fonts.mono,
+  fontSize: "0.875rem",
+  lineHeight: "1.4rem",
+  fontVariantNumeric: "tabular-nums",
+  // Every share (`LedgerShare`) is measured against the ledger's own
+  // width (`cqw`), so a row indented inside a twirl-down is drawn to the
+  // same scale as the row above it.
+  containerType: "inline-size",
+});
+
+/** A row, or a block of rows, with its share drawn behind it. */
+export const share = style({ position: "relative", isolation: "isolate" });
+
+/** How tall the curve into and out of a share is, in pixels. */
+const SHARE_CAP = 16;
+
+/** The drawing: against the right edge, where the figures are, as wide
+ * as the ledger, in the text's own colour let down to a tint, so it
+ * follows the scheme. One opacity for the whole layer: its three pieces
+ * overlap by a hair and no seam shows. */
+export const shareLayer = style({
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  right: 0,
+  width: "100cqw",
+  zIndex: -1,
+  pointerEvents: "none",
+  display: "flex",
+  flexDirection: "column",
+  color: semanticColors.textPrimary,
+  opacity: 0.07,
+});
+
+export const shareCap = style({ display: "block", flex: `0 1 ${SHARE_CAP}px`, width: "100%", minHeight: 0 });
+
+export const shareBody = style({ flex: "1 1 0", margin: "-0.5px 0 -0.5px auto", background: "currentColor" });
+
+export const row = recipe({
+  base: {
+    display: "grid",
+    gridTemplateColumns: `minmax(0, 1fr) ${columnsVar}`,
+    columnGap: 12,
+    alignItems: "baseline",
+    width: "100%",
+    "@media": {
+      [phone]: { display: "flex", flexWrap: "wrap", columnGap: 14, rowGap: 0 },
+    },
+  },
+  variants: {
+    tone: {
+      line: {},
+      group: { fontWeight: 600 },
+      total: { fontWeight: 600, paddingTop: 10, marginTop: 6, borderTop: `1px dashed ${semanticColors.surfaceBorder}` },
+      // The row keeps the ledger's type size: the columns are counted in
+      // characters, so a smaller row would be narrower columns that sit
+      // off the figures under them. Its cells are small (`headCell`).
+      head: {
+        color: semanticColors.textSubtle,
+        "@media": { [phone]: { display: "none" } },
+      },
+    },
+  },
+  defaultVariants: { tone: "line" },
+});
+export type LedgerRowVariants = NonNullable<RecipeVariants<typeof row>>;
+
+export const name = style({
+  minWidth: 0,
+  overflowWrap: "anywhere",
+  "@media": { [phone]: { flex: "1 0 100%" } },
+});
+
+export const figure = style({
+  textAlign: "right",
+  whiteSpace: "nowrap",
+  "@media": { [phone]: { textAlign: "left", fontSize: "0.8125rem", order: 1 } },
+});
+
+/** A head row's words: small, in columns as wide as every other row's. */
+export const headCell = style({ fontSize: "0.75rem" });
+
+/** A figure that carries a label: on a phone, on the line after the others. */
+export const figureLabelled = style({
+  "@media": { [phone]: { order: 3 } },
+});
+
+/** Ends the phone's first line of figures. Nothing on a wide screen. */
+export const phoneBreak = style({
+  display: "none",
+  "@media": { [phone]: { display: "block", flex: "1 0 100%", height: 0, order: 2 } },
+});
+
+/** A figure's label, read only where there is no header: on a phone. */
+export const figureLabel = style({
+  display: "none",
+  "@media": {
+    [phone]: { display: "inline", marginRight: 4, fontSize: "0.6875rem", fontWeight: 400, color: semanticColors.textSubtle },
+  },
+});

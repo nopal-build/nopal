@@ -12,7 +12,7 @@
 import type { FileFolder, ProjectFileRow } from "./fileFolders.server";
 import type { Feature } from "./features";
 
-export type ProjectTab = "efforts" | "letters" | "photos" | "files" | "sensorData" | "costs" | "logbook" | "suggestions";
+export type ProjectTab = "efforts" | "letters" | "photos" | "files" | "sensorData" | "budget" | "costs" | "logbook" | "suggestions";
 
 export const PROJECT_TAB_LABELS: Record<ProjectTab, string> = {
   efforts: "Efforts",
@@ -20,6 +20,7 @@ export const PROJECT_TAB_LABELS: Record<ProjectTab, string> = {
   photos: "Photos",
   files: "Files",
   sensorData: "Sensor Data",
+  budget: "Budget",
   costs: "Costs",
   logbook: "Logbook",
   suggestions: "Suggestions",
@@ -34,12 +35,30 @@ export const TAB_FOLDERS: Partial<Record<ProjectTab, FileFolder[]>> = {
 
 /** The tabs, in order. Each is a feature of the same name on the
  * features list (`features.ts`): a group sees the tabs it is given.
- * Suggestions is the one exception (`seesSuggestions`). */
-export const PROJECT_TABS: ProjectTab[] = ["efforts", "letters", "photos", "files", "sensorData", "costs", "logbook", "suggestions"];
+ * Two exceptions: Suggestions (`seesSuggestions`) and Budget
+ * (`seesBudgetTab`; the feature named `budget` is the write, not the
+ * tab). */
+export const PROJECT_TABS: ProjectTab[] = ["efforts", "letters", "photos", "files", "sensorData", "budget", "costs", "logbook", "suggestions"];
 
-/** The tabs a member with these features sees, in order. */
-export function tabsFor(features: readonly Feature[]): ProjectTab[] {
-  return PROJECT_TABS.filter((t) => (t === "suggestions" ? seesSuggestions(features) : features.includes(t)));
+/** The tabs a member with these features sees, in order. Without
+ * `project` it answers as if no budget was started: right for what a
+ * reader's file rows follow (the Budget tab holds no folder), wrong for
+ * drawing navigation, which must say whether one was. */
+export function tabsFor(features: readonly Feature[], project: { budgetStarted?: boolean } = {}): ProjectTab[] {
+  return PROJECT_TABS.filter((t) => {
+    if (t === "suggestions") return seesSuggestions(features);
+    if (t === "budget") return seesBudgetTab(features, !!project.budgetStarted);
+    return features.includes(t);
+  });
+}
+
+/** The Budget tab (ADR-033): its own tab, apart from Costs, so a Client
+ * is given the Budget and never the cost files. Whoever reads the sheet
+ * (`budgetSheet`) sees it once a budget has been started; before that
+ * only whoever writes it (`budget`) does, to start one. The tab holds no
+ * file folder, so it brings no file row with it (`TAB_FOLDERS`). */
+export function seesBudgetTab(features: readonly Feature[], budgetStarted: boolean): boolean {
+  return features.includes("budgetSheet") && (budgetStarted || features.includes("budget"));
 }
 
 /** The Suggestions tab: a Guide, to take or pass them, and someone whose

@@ -1,30 +1,70 @@
 /**
- * The Budget under Costs (2026-09-29): the estimate by line, how sure we
- * were, the range, the totals, in one view for guides. Behaves like the
- * sheet it was copied from (change a line, watch low, high and the
- * totals move) and looks like the rest of the project page: rows, not a
- * spreadsheet. Every saved change is kept with its date and author
- * (`budget.server.ts`); each line twirls down to its history.
+ * The Budget tab (ADR-033): every cost on one sheet, from the first
+ * vague guess to the last paid invoice. Each line is one cost and how
+ * sure we are of it; low and high ("yay!" and "oops", Austin's own words
+ * from the Sunny sheet) come from the two. Guides write it and everyone
+ * on the project reads the same sheet.
  *
- * Who decides what. Code: low, high, totals, what a valid number is. A
- * person: the start (the table pasted once), every change. The model:
- * nothing.
+ * Two modes (Austin's walk, 2026-12-02). Reading is what everyone gets:
+ * groups and their figures, nothing else on the page until a row is
+ * opened, and then its note, its documents and how it got here. Nothing
+ * in it writes. Editing is a guide's, behind one button, in a floating
+ * panel over the sheet: every line with its cost in a small box, hidden
+ * lines shown, and the rest of what a guide does to a line (paid
+ * directly, documents, hide) one step in. Each row saves on its own, or
+ * every touched cost at once from the foot of the panel (a payment and a
+ * split keep their own buttons), and the sheet behind follows. Closing
+ * the panel with something typed and unsaved asks first. That guard is
+ * for closing only: splitting a group, giving it one cost, or another
+ * guide's save arriving for the same row still replace what was typed
+ * there.
+ *
+ * It reads as a typed page, not a spreadsheet: the cost in the ink of
+ * what it is based on, a guide's note in the pen. All of it is Stamps
+ * (`Ledger`, `Disclosure`, `ink`, `Switch`); there is no stylesheet here.
+ *
+ * Who decides what. Code: low, high, every sum, the support, what is
+ * refused. A person: every cost, confidence, basis, note, link and
+ * mark. The model: nothing. Code never changes a cost a guide saved.
  */
-import { useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
 import { Input } from "stamps/Input";
+import { Select } from "stamps/Select";
+import { Chip } from "stamps/Chip";
+import { Switch } from "stamps/Switch";
 import { Disclosure } from "stamps/Disclosure";
+import { Modal } from "stamps/Modal";
+import { Ledger, LedgerRow, LedgerShare, type LedgerFigure } from "stamps/Ledger";
+import { ink, margin, pen } from "stamps/ink.css";
 import { button } from "stamps/button.css";
+import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { budgetTotals, lowHigh } from "robustness-core/data/budgetLines";
-import type { BudgetView as Budget } from "robustness-core/data/budget.server";
-import "./budgetView.css";
+import { BASES, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis } from "robustness-core/data/budgetLines";
+import {
+  groupIsShown,
+  groupSums,
+  paymentsTotal,
+  sheetSums,
+  shownLines,
+  supportFor,
+  type BudgetEntry,
+  type BudgetGroup,
+  type BudgetLine,
+  type BudgetPage,
+  type BudgetPayment,
+  type LinkedDocument,
+} from "robustness-core/data/budgetSheet";
 import { localDateString } from "./TodayLog";
 
 export type BudgetNames = Record<string, string>;
+
+const SWITCH_KEY = "nopal:budget:beyond-build";
+/** yay!, the number, its confidence, oops. */
+const COLUMNS = ["11ch", "11ch", "5ch", "11ch"];
 
 function dollars(n: number): string {
   return `$${Math.round(n).toLocaleString("en-US")}`;
@@ -34,203 +74,1056 @@ function percent(confidence: number): string {
   return `${Math.round(confidence * 100)}%`;
 }
 
-async function post(body: Record<string, unknown>): Promise<string | null> {
-  const res = await fetch("/api/budget", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (res.ok) return null;
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  return data.error ?? "That didn't save.";
+/** `Jul 14, 2026`, the same on the server and in the browser. */
+function day(date: string | null): string {
+  if (!date) return "";
+  const d = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
+
+const KIND_WORDS: Record<string, string> = { estimate: "estimates", bid: "bids", invoice: "invoices", receipt: "receipts" };
+
+const quiet = { color: semanticColors.textSubtle };
+/** A summary's chevron and its gap: a row with nothing to open sits here. */
+const CHEVRON = 20;
+/** The viewer's switch: the whole home, or only what we build. */
+const FULL = "Full cost of the home";
+/** A line's own mark, a guide's. */
+const BEYOND = "Beyond the build";
+
+type Ctx = {
+  projectFolderId: string;
+  page: BudgetPage;
+  names: BudgetNames;
+  showDirect: boolean;
+  /** The largest group's cost within the build: what every row's share is of. */
+  most: number;
+  act: (body: Record<string, unknown>) => Promise<string | null>;
+};
 
 export function BudgetView({
   projectFolderId,
   budget,
+  down,
+  canStart,
   names,
   onChanged,
 }: {
   projectFolderId: string;
-  /** Null until someone starts one. */
-  budget: Budget | null;
-  /** First names by human id, for the history rows. */
+  /** Null until a guide starts one. */
+  budget: BudgetPage | null;
+  /** The sheet couldn't be read just now. Not the same as none started. */
+  down?: boolean;
+  /** The reader may start one (`budget`). */
+  canStart: boolean;
+  /** First names by human id, for who saved what. */
   names: BudgetNames;
   onChanged: () => void;
 }) {
-  if (!budget) return <StartBudget projectFolderId={projectFolderId} onChanged={onChanged} />;
-  return <BudgetLines projectFolderId={projectFolderId} budget={budget} names={names} onChanged={onChanged} />;
+  // Each viewer's own switch, on their device, on until they turn it off.
+  const [showDirect, setShowDirect] = useState(true);
+  // Storage can be blocked (private windows, some webviews): the switch
+  // then works for the visit and isn't remembered.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SWITCH_KEY) === "off") setShowDirect(false);
+    } catch {}
+  }, []);
+  const flip = (on: boolean) => {
+    setShowDirect(on);
+    try {
+      window.localStorage.setItem(SWITCH_KEY, on ? "on" : "off");
+    } catch {}
+  };
+
+  const act = async (body: Record<string, unknown>): Promise<string | null> => {
+    // Dated the writer's own day, as a mark is, not the server's clock.
+    // A request that never arrives is an answer too, or the row that
+    // sent it waits forever with its button off.
+    const res = await fetch("/api/budget", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, projectFolderId, today: localDateString() }) }).catch(() => null);
+    if (!res) return "That didn't reach us. Check your connection and try again.";
+    if (res.ok) {
+      onChanged();
+      return null;
+    }
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    return data.error ?? "That didn't save.";
+  };
+
+  const [editing, setEditing] = useState(false);
+
+  if (down) return <Problem>The budget didn't load. Give it a moment and reload the page.</Problem>;
+  if (!budget) return canStart ? <StartBudget act={act} /> : null;
+
+  const opts = { beyondBuild: showDirect };
+  const total = sheetSums(budget.sheet, opts);
+  const groups = budget.sheet.groups.filter((g) => groupIsShown(g, opts));
+  const costs = groups.map((g) => groupCost(g, opts));
+  // Measured against the build: land or a loan would dwarf every trade.
+  // A row beyond the build that is larger fills the width and stops.
+  const most = Math.max(0, ...groups.map((g) => groupCost(g, { beyondBuild: false }))) || Math.max(0, ...costs);
+  const ctx: Ctx = { projectFolderId, page: budget, names, showDirect, most, act };
+  const shareAt = (i: number) => (i < 0 || i >= costs.length ? undefined : shareOf(costs[i], most));
+
+  return (
+    <Stack gap={4}>
+      <Cluster gap={4} align="center" className={textSize.sm} style={{ justifyContent: "space-between" }}>
+        <Legend />
+        <Cluster gap={4} align="center">
+          <Switch checked={showDirect} onChange={flip} label={FULL} />
+          {budget.canWrite && (
+            <button type="button" className={button({ variant: "outline", size: "compact" })} onClick={() => setEditing(true)}>
+              Edit
+            </button>
+          )}
+        </Cluster>
+      </Cluster>
+      <Ledger columns={COLUMNS} label="Budget">
+        <LedgerRow tone="head" name="" figures={[{ value: "yay!" }, { value: null }, { value: null }, { value: "oops" }]} />
+        {groups.map((g, i) => (
+          <LedgerShare key={g.id} share={shareAt(i) ?? 0} before={shareAt(i - 1)} after={shareAt(i + 1)} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, padding: "5px 0" }}>
+            {isOneLine(g) ? <LineRow ctx={ctx} line={g.lines[0]} top /> : <GroupRow ctx={ctx} group={g} />}
+          </LedgerShare>
+        ))}
+        <LedgerRow tone="total" name="Total" figures={figures(total.amount, null, total.low, total.high, null)} />
+      </Ledger>
+      {budget.canWrite && <EditPanel ctx={ctx} open={editing} onClose={() => setEditing(false)} />}
+    </Stack>
+  );
 }
 
-function StartBudget({ projectFolderId, onChanged }: { projectFolderId: string; onChanged: () => void }) {
+/** What is typed in the panel and not saved yet, by row. A row with a
+ * way to save itself gives it; a form that saves several things at once
+ * (a split, a payment) gives null and is only counted. */
+type Unsaved = { set: (id: string, save: (() => Promise<boolean>) | null) => void; drop: (id: string) => void };
+const UnsavedContext = createContext<Unsaved | null>(null);
+
+/** Counts this row as unsaved while `dirty`, and not after. */
+function useUnsaved(id: string, dirty: boolean, save?: () => Promise<boolean>) {
+  const unsaved = useContext(UnsavedContext);
+  const latest = useRef(save);
+  latest.current = save;
+  const saves = !!save;
+  useEffect(() => {
+    if (!dirty || !unsaved) return;
+    unsaved.set(id, saves ? () => latest.current!() : null);
+    return () => unsaved.drop(id);
+  }, [id, dirty, saves, unsaved]);
+}
+
+/** The floating panel a guide edits in. It keeps count of what is typed
+ * and not saved: the foot of the panel saves all of it at once, and
+ * closing with any left asks first (Austin, 2026-12-02: "we want to
+ * avoid an accidental loss"). */
+function EditPanel({ ctx, open, onClose }: { ctx: Ctx; open: boolean; onClose: () => void }) {
+  const rows = useRef(new Map<string, (() => Promise<boolean>) | null>());
+  const [count, setCount] = useState(0);
+  const [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const unsaved = useMemo<Unsaved>(
+    () => ({
+      set: (id, save) => {
+        rows.current.set(id, save);
+        setCount(rows.current.size);
+      },
+      drop: (id) => {
+        rows.current.delete(id);
+        setCount(rows.current.size);
+      },
+    }),
+    [],
+  );
+  // Nothing left to lose, however it got saved: the question is over.
+  useEffect(() => {
+    if (count === 0) setLeaving(false);
+  }, [count]);
+  const close = () => (rows.current.size > 0 ? setLeaving(true) : onClose());
+  const leave = () => {
+    setLeaving(false);
+    onClose();
+  };
+  const saveAll = async () => {
+    setBusy(true);
+    // Still unsaved after: a row that was refused (it says why on
+    // itself), or a payment or a split, which have their own buttons.
+    let left = 0;
+    try {
+      // One at a time, in the order they were touched.
+      for (const save of [...rows.current.values()]) {
+        if (!save || !(await save())) left += 1;
+      }
+    } finally {
+      setBusy(false);
+    }
+    if (leaving && left === 0) leave();
+  };
+  const some = `${count} ${count === 1 ? "change" : "changes"}`;
+  const canSaveAll = [...rows.current.values()].some(Boolean);
+  return (
+    <Modal open={open} onClose={close} title="Edit the budget" maxWidth={760}>
+      <UnsavedContext.Provider value={unsaved}>
+        <EditSheet ctx={ctx} />
+      </UnsavedContext.Provider>
+      {count > 0 && (
+        <Cluster gap={3} align="center" className={textSize.sm} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, paddingTop: 10, marginTop: 10, justifyContent: "flex-end" }}>
+          <span style={quiet}>
+            {some} not saved{canSaveAll ? "" : ": a payment or a split, saved with its own button"}
+            {leaving ? ". Close anyway?" : ""}
+          </span>
+          {canSaveAll && (
+            <button type="button" className={button({ variant: "primary", size: "compact" })} disabled={busy} onClick={saveAll}>
+              Save all
+            </button>
+          )}
+          {leaving && (
+            <>
+              <button type="button" className={link} onClick={leave}>
+                Close without saving
+              </button>
+              <button type="button" className={link} onClick={() => setLeaving(false)}>
+                Keep editing
+              </button>
+            </>
+          )}
+        </Cluster>
+      )}
+    </Modal>
+  );
+}
+
+/** The whole sheet to edit, in the floating panel: every group, its
+ * lines in small boxes, under one row of column words. It scrolls
+ * inside the panel. */
+function EditSheet({ ctx }: { ctx: Ctx }) {
+  return (
+    <div className={`${sprinkles({ fontFamily: "mono" })} ${textSize.sm}`} style={{ maxHeight: "70vh", overflowY: "auto", paddingRight: 6 }}>
+      <EditCells name={null} cost={<span className={margin}>cost</span>} sure={<span className={margin}>how sure</span>} basis={<span className={margin}>based on</span>} />
+      {ctx.page.sheet.groups.map((g) => (
+        <div key={g.id} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, padding: "10px 0" }}>
+          <EditGroup ctx={ctx} group={g} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One edit row's layout: room for a caret, a name, then the cost, how
+ * sure and the basis in columns that line up down the panel. On a
+ * narrow screen the name takes its own line. */
+function EditCells({ caret, name, cost, sure, basis }: { caret?: ReactNode; name: ReactNode; cost: ReactNode; sure: ReactNode; basis: ReactNode }) {
+  return (
+    <Cluster gap={2} align="center" style={{ padding: "2px 0" }}>
+      <Cluster gap={1} align="baseline" style={{ flex: "1 1 13rem", minWidth: 0, flexWrap: "nowrap" }}>
+        <span style={{ flex: `0 0 ${CHEVRON - 4}px` }}>{caret}</span>
+        <span style={{ minWidth: 0 }}>{name}</span>
+      </Cluster>
+      {/* The three boxes give a little on a narrow phone rather than run off the panel. */}
+      <Cluster gap={2} align="center" style={{ flexWrap: "nowrap", flex: "0 1 calc(18.25rem + 16px)", minWidth: 0, maxWidth: "100%" }}>
+        <span style={{ flex: "0 1 7rem", minWidth: 0 }}>{cost}</span>
+        <span style={{ flex: "0 1 4.5rem", minWidth: 0 }}>{sure}</span>
+        <span style={{ flex: "0 1 6.75rem", minWidth: 0 }}>{basis}</span>
+      </Cluster>
+    </Cluster>
+  );
+}
+
+/** The twirl-down's caret as a button of its own, for a row that holds
+ * boxes: a `Disclosure`'s whole row is its click, and a row you type in
+ * can't be that. Same drawing, same turn. */
+function Caret({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
+  return (
+    <button type="button" aria-expanded={open} aria-label={label} onClick={onToggle} style={{ background: "none", border: 0, padding: "2px 3px", cursor: "pointer", color: semanticColors.textSubtle, lineHeight: 0 }}>
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }}>
+        <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
+
+function StartBudget({ act }: { act: Ctx["act"] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  return (
+    <Stack gap={3}>
+      <p className={textSize.sm} style={quiet}>
+        No budget here yet. Starting one lays out the standard lines, empty, for you to fill in.
+      </p>
+      {error && <Problem>{error}</Problem>}
+      <div>
+        <button
+          type="button"
+          className={button({ variant: "primary" })}
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(await act({ act: "start" }));
+            setBusy(false);
+          }}
+        >
+          Start the budget
+        </button>
+      </div>
+    </Stack>
+  );
+}
+
+function Problem({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className={textSize.sm} style={{ color: semanticColors.textDanger, margin: 0 }}>
+      {children}
+    </p>
+  );
+}
+
+/** The four inks, named once, so colour is never the only way to tell. */
+function Legend() {
+  return (
+    <span className={sprinkles({ fontFamily: "mono" })} style={quiet}>
+      {BASES.map((b, i) => (
+        <span key={b}>
+          {i > 0 && " · "}
+          <span className={ink({ basis: b })}>{b}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** A row's four figures: yay!, the number in its ink, the confidence, oops. */
+function figures(amount: number | null, confidence: number | null, low: number, high: number, basis: Basis | null): LedgerFigure[] {
+  if (amount === null) return [{ value: null }, { value: <span style={quiet}>·</span> }, { value: null }, { value: null }];
+  return [
+    { label: "yay!", value: <span style={quiet}>{dollars(low)}</span> },
+    { value: <span className={basis ? ink({ basis }) : undefined}>{dollars(amount)}</span> },
+    { value: confidence === null ? null : <span style={quiet}>{percent(confidence)}</span> },
+    { label: "oops", value: <span style={quiet}>{dollars(high)}</span> },
+  ];
+}
+
+function entryFigures(entry: BudgetEntry | null): LedgerFigure[] {
+  if (!entry) return figures(null, null, 0, 0, null);
+  const { low, high } = lowHigh(entry);
+  return figures(entry.amount, entry.confidence, low, high, entry.basis);
+}
+
+/** What the linked documents add up to, one sum per kind, typed small.
+ * A tick when one of the sums is the guide's cost. */
+function SupportLine({ docs, amount }: { docs: LinkedDocument[]; amount: number | null }) {
+  const support = supportFor(docs);
+  const unconfirmed = docs.filter((d) => !d.confirmed).length;
+  if (support.length === 0 && unconfirmed === 0) return null;
+  // To the cent: sums of receipts with cents are not exact in floating point.
+  const agrees = amount !== null && support.some((s) => Math.round(s.total * 100) === Math.round(amount * 100));
+  return (
+    <p className={margin} style={{ margin: 0 }}>
+      {agrees && "✓ "}
+      {support.map((s) => `${KIND_WORDS[s.kind]} ${dollars(s.total)}`).join(" · ")}
+      {unconfirmed > 0 && `${support.length ? " · " : ""}${unconfirmed} not confirmed`}
+    </p>
+  );
+}
+
+/** The entry a note was first written on. An adjusted cost keeps the
+ * note that was showing, so the latest entry can carry words somebody
+ * else wrote earlier: the pen is signed by whoever wrote them, on the
+ * day they did. `entries` is newest first. */
+function noteOrigin(entry: BudgetEntry, entries: BudgetEntry[]): BudgetEntry {
+  let at = entries.findIndex((h) => h.id === entry.id);
+  if (at < 0) return entry;
+  while (at + 1 < entries.length && entries[at + 1].note === entry.note) at += 1;
+  return entries[at];
+}
+
+/** Every entry, newest first. A note is said once, on the entry it was
+ * first written on, and not at all when it is the one already written
+ * above in the pen (`current`'s). */
+function History({ entries, names, current }: { entries: BudgetEntry[]; names: BudgetNames; current?: BudgetEntry | null }) {
+  if (entries.length === 0) return null;
+  const above = current?.note ? noteOrigin(current, entries).id : null;
+  return (
+    <ul className={margin} style={{ listStyle: "none", padding: 0, margin: 0 }}>
+      {entries.map((h, i) => (
+        <li key={h.id}>
+          {day(h.date)} · {names[h.authorHumanId] ?? "someone"} · <span className={ink({ basis: h.basis })}>{dollars(h.amount)}</span> at {percent(h.confidence)} · {h.basis}
+          {h.note && h.note !== entries[i + 1]?.note && h.id !== above && <> · {h.note}</>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What opens under a row when it is read: the guide's note in the pen,
+ * the documents behind the cost, and how it got here. One quiet block,
+ * set off by a rule down its left side. */
+function Unpacked({ ctx, entry, history, docs, payments, children }: { ctx: Ctx; entry: BudgetEntry | null; history: BudgetEntry[]; docs?: LinkedDocument[]; payments?: BudgetPayment[]; children?: ReactNode }) {
+  const wrote = entry?.note ? noteOrigin(entry, history) : null;
+  return (
+    <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "2px 0 2px 12px", margin: "2px 0 8px" }}>
+      <Stack gap={2}>
+        {children}
+        {entry?.note && wrote && (
+          <div>
+            <p className={pen} style={{ margin: 0 }}>
+              {entry.note}
+            </p>
+            <p className={margin} style={{ margin: 0 }}>
+              {ctx.names[wrote.authorHumanId] ?? "someone"}, {day(wrote.date)}
+            </p>
+          </div>
+        )}
+        {payments && payments.length > 0 && <PaymentList payments={payments} />}
+        {docs && docs.length > 0 && (
+          <div>
+            <DocumentList ctx={ctx} docs={docs} />
+            <SupportLine docs={docs} amount={entry?.amount ?? null} />
+          </div>
+        )}
+        <History entries={history} names={ctx.names} current={entry} />
+      </Stack>
+    </div>
+  );
+}
+
+/** What the client paid on a line themselves, newest first. `onVoid`
+ * is a guide's, while editing. */
+function PaymentList({ payments, onVoid }: { payments: BudgetPayment[]; onVoid?: (id: string) => void }) {
+  return (
+    <Stack gap={1}>
+      {payments.map((p) => (
+        <Cluster key={p.id} gap={2} className={margin}>
+          <span>
+            client paid {dollars(p.amount)} · {day(p.date)}
+            {p.note && ` · ${p.note}`}
+          </span>
+          {onVoid && (
+            <button type="button" className={link} onClick={() => onVoid(p.id)}>
+              remove
+            </button>
+          )}
+        </Cluster>
+      ))}
+    </Stack>
+  );
+}
+
+/** What a line's marks say after its name. */
+function lineMarks(line: BudgetLine, docs: LinkedDocument[], withNote: boolean): (string | false)[] {
+  return [
+    line.beyondBuild && "beyond the build",
+    withNote && !!line.current?.note && "note",
+    line.payments.length > 0 && `client paid ${dollars(paymentsTotal(line))}`,
+    docs.length > 0 && `${docs.length} ${docs.length === 1 ? "document" : "documents"}`,
+  ];
+}
+
+/** The quiet words after a row's name: what there is to open it for. */
+function Marks({ words }: { words: (string | false | null | undefined)[] }) {
+  const said = words.filter(Boolean);
+  return said.length === 0 ? null : <span className={margin}> {said.join(" · ")}</span>;
+}
+
+/** A group the standard list gives one line, still holding only that
+ * line: drawn as the line. Asked of the list, not of how many lines
+ * arrived, because a reader who doesn't write is sent no hidden lines,
+ * and a group with all but one hidden must not turn into that line (and
+ * lose a cost the group carries). */
+function isOneLine(group: BudgetGroup): boolean {
+  return group.lines.length === 1 && budgetGroup(group.id)?.lines.length === 1;
+}
+
+/** A group's cost on the sheet as it shows: its one cost while it
+ * carries one, the sum of its lines after. */
+function groupCost(group: BudgetGroup, opts: { beyondBuild: boolean }): number {
+  return groupSums(group, opts).amount ?? 0;
+}
+
+/** A cost as a share of the build's largest group, for the drawing
+ * behind a row; never more than the whole width. */
+function shareOf(cost: number | null | undefined, most: number): number {
+  return most > 0 && cost && cost > 0 ? Math.min(1, cost / most) : 0;
+}
+
+/** A group, read: closed it is its name and its figures; open, its lines. */
+function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
+  const opts = { beyondBuild: ctx.showDirect };
+  const lines = shownLines(group, opts);
+  const drawn = lines.filter((l) => !l.hidden);
+  const lineShare = (i: number) => (i < 0 || i >= drawn.length ? undefined : shareOf(drawn[i].current?.amount, ctx.most));
+  const carrying = !!(group.carrying && group.own && groupIsShown(group, opts));
+  return (
+    <Disclosure
+      flush
+      summary={
+        <LedgerRow
+          tone="group"
+          name={
+            <>
+              {group.name}
+              {carrying && <Marks words={[group.own?.note && "note"]} />}
+            </>
+          }
+          figures={groupFigures(ctx, group)}
+        />
+      }
+    >
+      {carrying ? (
+        <Unpacked ctx={ctx} entry={group.own} history={group.ownHistory}>
+          <p className={margin} style={{ margin: 0 }}>
+            One cost for all of {group.name} so far: {lines.map((l) => l.name).join(" · ")}
+          </p>
+        </Unpacked>
+      ) : (
+        <>
+          {drawn.map((l, i) => (
+            <LedgerShare key={l.id} share={lineShare(i) ?? 0} before={lineShare(i - 1)} after={lineShare(i + 1)}>
+              <LineRow ctx={ctx} line={l} />
+            </LedgerShare>
+          ))}
+          {group.ownHistory.length > 0 && (
+            <div style={{ paddingLeft: CHEVRON }}>
+              <p className={margin} style={{ margin: 0 }}>
+                Before it was split{group.split ? `, ${day(group.split.date)}` : ""}:
+              </p>
+              <History entries={group.ownHistory} names={ctx.names} />
+            </div>
+          )}
+        </>
+      )}
+    </Disclosure>
+  );
+}
+
+/** A group's own row of figures: its one cost while it carries one, the
+ * sum of its lines after, nothing while every line is empty. */
+function groupFigures(ctx: Ctx, group: BudgetGroup): LedgerFigure[] {
+  const opts = { beyondBuild: ctx.showDirect };
+  if (group.carrying && group.own && groupIsShown(group, opts)) return entryFigures(group.own);
+  if (shownLines(group, opts).every((l) => !l.current)) return figures(null, null, 0, 0, null);
+  const sums = groupSums(group, opts);
+  return figures(sums.amount, null, sums.low, sums.high, null);
+}
+
+/** A line, read. It opens only when there is something under it. */
+function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group of one line, shown as the line. */ top?: boolean }) {
+  const docs = ctx.page.documents[line.id] ?? [];
+  if (line.hidden) return null;
+  const row = (
+    <LedgerRow
+      tone={top ? "group" : "line"}
+      name={
+        <>
+          {line.name}
+          <Marks words={lineMarks(line, docs, true)} />
+        </>
+      }
+      figures={entryFigures(line.current)}
+    />
+  );
+  if (line.history.length === 0 && docs.length === 0 && line.payments.length === 0) return <div style={{ padding: `5px 0 5px ${CHEVRON}px`, ...(line.current ? {} : quiet) }}>{row}</div>;
+  return (
+    <Disclosure flush summary={row}>
+      <Unpacked ctx={ctx} entry={line.current} history={line.history} docs={docs} payments={line.payments} />
+    </Disclosure>
+  );
+}
+
+function docWords(d: LinkedDocument): string {
+  return [d.vendor, d.kind, day(d.date), d.amount === null ? "" : dollars(d.amount)].filter(Boolean).join(" · ");
+}
+
+/** A line's linked documents, each opening the file. `onUnlink` is a
+ * guide's, while editing. */
+function DocumentList({ ctx, docs, onUnlink }: { ctx: Ctx; docs: LinkedDocument[]; onUnlink?: (fileId: string) => void }) {
+  return (
+    <Stack gap={1}>
+      {docs.map((d) => (
+        <Cluster key={d.fileId} gap={2} className={margin}>
+          {d.confirmed ? (
+            <a className={link} href={`/newspaper/${ctx.projectFolderId}/budget-file/${d.fileId}`} target="_blank" rel="noreferrer">
+              {docWords(d)}
+            </a>
+          ) : (
+            <span>{docWords(d)} · not confirmed</span>
+          )}
+          {onUnlink && (
+            <button type="button" className={link} onClick={() => onUnlink(d.fileId)}>
+              unlink
+            </button>
+          )}
+        </Cluster>
+      ))}
+    </Stack>
+  );
+}
+
+/** A group, edited: always open, every line's cost in a box. */
+function EditGroup({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
+  const [splitting, setSplitting] = useState(false);
+  const [guessing, setGuessing] = useState(false);
+  const one = group.lines.length === 1;
+  const lines = group.lines.filter((l) => !l.hidden);
+  const hidden = group.lines.filter((l) => l.hidden);
+  const carrying = !!(group.carrying && group.own);
+  // One cost for the whole group takes its lines off the page, so it is
+  // offered only while they hold nothing: no cost, payment or document.
+  const canGuess = !one && !group.split && !carrying && group.lines.every((l) => !l.current && l.payments.length === 0 && (ctx.page.documents[l.id] ?? []).length === 0);
+  const actions = <GroupActions ctx={ctx} group={group} hidden={hidden} canGuess={canGuess && !guessing} onGuess={() => setGuessing(true)} />;
+  return (
+    <Stack gap={2}>
+      {!one && <EditCells name={<strong>{group.name}</strong>} cost={<GroupSum ctx={ctx} group={group} />} sure={null} basis={null} />}
+      {carrying ? (
+        splitting ? (
+          <SplitForm ctx={ctx} group={group} lines={lines} onDone={() => setSplitting(false)} />
+        ) : (
+          <>
+            <EditRow key={group.own?.id} ctx={ctx} target={group.id} from={group.own} label={`All of ${group.name}`} />
+            <p className={margin} style={{ margin: 0 }}>
+              One cost for all of {group.name} so far: {lines.map((l) => l.name).join(" · ")}
+            </p>
+            <div>
+              <button type="button" className={button({ variant: "outline", size: "compact" })} onClick={() => setSplitting(true)}>
+                Split this across its lines
+              </button>
+            </div>
+          </>
+        )
+      ) : (
+        <>
+          {guessing && <EditRow ctx={ctx} target={group.id} from={null} label={`All of ${group.name}`} onCancel={() => setGuessing(false)} />}
+          {/* A group of one line has no row of its own: what a guide does to the group sits under the line's More. */}
+          {!guessing && lines.map((l) => <EditLine key={l.id} ctx={ctx} line={l} bold={one} more={one ? actions : undefined} />)}
+        </>
+      )}
+      {(!one || lines.length === 0) && actions}
+    </Stack>
+  );
+}
+
+/** What a group comes to, said quietly beside its name while editing. */
+function GroupSum({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
+  // The panel lists every line whatever the viewer's switch says, so the
+  // sum beside them counts every line too.
+  const sums = groupSums(group, { beyondBuild: true });
+  if (group.lines.every((l) => l.hidden || !l.current) && !group.own) return null;
+  return <span style={{ ...quiet, paddingLeft: "1.1rem" }}>{dollars(group.carrying && group.own ? group.own.amount : sums.amount)}</span>;
+}
+
+/** A line, edited: its cost in a box, and behind its caret the rest. */
+function EditLine({ ctx, line, bold, more: extra }: { ctx: Ctx; line: BudgetLine; bold?: boolean; more?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (open) setOpened(true);
+  }, [open]);
+  const docs = ctx.page.documents[line.id] ?? [];
+  return (
+    <div>
+      <EditRow
+        key={line.current?.id ?? "empty"}
+        ctx={ctx}
+        target={line.id}
+        from={line.current}
+        label={line.name}
+        bold={bold}
+        marks={<Marks words={lineMarks(line, docs, false)} />}
+        caret={<Caret open={open} onToggle={() => setOpen(!open)} label={`More on ${line.name}`} />}
+      />
+      {/* Drawn once opened and kept after, so closing the caret keeps a half-typed payment. */}
+      {(open || opened) && (
+        <div hidden={!open}>
+          <LineMore ctx={ctx} line={line} docs={docs} extra={extra} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Behind a line's caret: what the client paid on it themselves, the
+ * documents behind it, whether it is beyond the build, and taking it
+ * off this project's sheet. */
+function LineMore({ ctx, line, docs, extra }: { ctx: Ctx; line: BudgetLine; docs: LinkedDocument[]; extra?: ReactNode }) {
+  const [pick, setPick] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const { linkable } = ctx.page;
+  return (
+    <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: `4px 0 10px ${CHEVRON}px` }}>
+      <Stack gap={3}>
+        <Stack gap={1}>
+          <PaymentList payments={line.payments} onVoid={async (paymentId) => setError(await ctx.act({ act: "void-payment", paymentId }))} />
+          <PaymentForm ctx={ctx} line={line} />
+        </Stack>
+        <Stack gap={1}>
+          <DocumentList ctx={ctx} docs={docs} onUnlink={async (fileId) => setError(await ctx.act({ act: "unlink", fileId }))} />
+          {linkable.length > 0 && (
+            <Cluster gap={2}>
+              <Select
+                label={`A document for ${line.name}`}
+                hideLabel
+                name={`link-${line.id}`}
+                size="small"
+                value={pick}
+                placeholder="Link a document…"
+                options={linkable.map((d) => ({ value: d.fileId, label: docWords(d) }))}
+                onChange={(e) => setPick(e.target.value)}
+              />
+              {pick && (
+                <button
+                  type="button"
+                  className={button({ variant: "secondary", size: "compact" })}
+                  onClick={async () => {
+                    const err = await ctx.act({ act: "link", lineId: line.id, fileId: pick });
+                    setError(err);
+                    if (!err) setPick("");
+                  }}
+                >
+                  Link it
+                </button>
+              )}
+            </Cluster>
+          )}
+        </Stack>
+        <Cluster gap={4} align="center">
+          <Switch checked={line.beyondBuild} onChange={async (on) => setError(await ctx.act({ act: "mark", lineId: line.id, beyondBuild: on }))} label={BEYOND} />
+          <button type="button" className={link} onClick={async () => setError(await ctx.act({ act: "hide", lineId: line.id }))}>
+            Hide this line
+          </button>
+        </Cluster>
+        {extra}
+        {error && <Problem>{error}</Problem>}
+      </Stack>
+    </div>
+  );
+}
+
+/** A cost the client paid themselves, recorded on the line: how much,
+ * the day (today unless changed) and what it was. It is kept under the
+ * line's cost and changes no cost. */
+function PaymentForm({ ctx, line }: { ctx: Ctx; line: BudgetLine }) {
+  const blank = { amount: "", date: localDateString(), note: "" };
+  const [draft, setDraft] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useUnsaved(`payment:${line.id}`, draft.amount.trim() !== "" || draft.note.trim() !== "");
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        const form = new FormData(e.currentTarget);
+        const amount = parseDollars(draft.amount);
+        if (amount === null || amount <= 0) return setError("A payment is dollars, like 2,500.");
         setBusy(true);
-        setError(null);
-        const err = await post({ act: "start", projectFolderId, asOf: String(form.get("asOf") ?? ""), table: String(form.get("table") ?? "") });
+        const err = await ctx.act({ act: "payment", lineId: line.id, amount, date: draft.date, note: draft.note, paidBy: "client" });
         setBusy(false);
-        if (err) setError(err);
-        else onChanged();
+        setError(err);
+        if (!err) setDraft(blank);
       }}
     >
-      <Stack gap={3}>
-        <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
-          Paste the estimate's table once: a line, its estimate, its confidence. Its date is where the history starts.
-        </p>
-        <Input type="date" name="asOf" label="Dated" required />
-        <Input type="textarea" name="table" label="The table" placeholder="| line item | cost estimate | confidence |" required />
-        {error && (
-          <p className={textSize.sm} style={{ color: semanticColors.textDanger }}>
-            {error}
-          </p>
-        )}
-        <div>
-          <button type="submit" className={button({ variant: "primary" })} disabled={busy}>
-            Start the budget
-          </button>
-        </div>
+      <Stack gap={1}>
+        <Cluster gap={2} align="flex-end">
+          <div style={{ width: "8rem" }}>
+            <Input size="small" className={sprinkles({ textAlign: "right" })} label="The client paid" name={`paid-amount-${line.id}`} value={draft.amount} placeholder="2,500" onChange={(e) => setDraft({ ...draft, amount: e.target.value })} />
+          </div>
+          <Input size="small" type="date" label="Date" name={`paid-date-${line.id}`} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+          <div style={{ flex: "1 1 10rem" }}>
+            <Input size="small" label="What it was" name={`paid-note-${line.id}`} value={draft.note} placeholder="Air testing, paid to Kevin" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+          </div>
+          {draft.amount.trim() !== "" && (
+            <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={busy}>
+              Add it
+            </button>
+          )}
+        </Cluster>
+        {error && <Problem>{error}</Problem>}
       </Stack>
     </form>
   );
 }
 
-type Draft = { estimate: string; confidence: string };
+type Draft = { amount: string; confidence: string; basis: Basis; date: string; note: string };
 
-function BudgetLines({ projectFolderId, budget, names, onChanged }: { projectFolderId: string; budget: Budget; names: BudgetNames; onChanged: () => void }) {
-  const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
-    Object.fromEntries(budget.lines.map((l) => [l.key, { estimate: String(l.estimate), confidence: String(l.confidence) }])),
-  );
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  // Low, high and the totals follow what is typed, before anything is
-  // saved: the sheet's behaviour. A number that doesn't read stays at the
-  // line's current value until it does.
-  const live = useMemo(
-    () =>
-      budget.lines.map((l) => {
-        const d = drafts[l.key] ?? { estimate: String(l.estimate), confidence: String(l.confidence) };
-        const estimate = Number(d.estimate.replace(/[$,\s]/g, ""));
-        const confidence = Number(d.confidence);
-        const values = {
-          estimate: Number.isFinite(estimate) && estimate >= 0 ? estimate : l.estimate,
-          confidence: Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : l.confidence,
-        };
-        return { ...l, draft: values, ...lowHigh(values), dirty: values.estimate !== l.estimate || values.confidence !== l.confidence };
-      }),
-    [budget, drafts],
-  );
-  const totals = budgetTotals(live.map((l) => l.draft));
-
-  const save = async (key: string) => {
-    const line = live.find((l) => l.key === key);
-    if (!line) return;
-    setBusy(key);
-    setError(null);
-    // The change is dated the writer's own day, as a mark is, not the
-    // server's clock.
-    const err = await post({ act: "change", projectFolderId, key, estimate: line.draft.estimate, confidence: line.draft.confidence, date: localDateString() });
-    setBusy(null);
-    if (err) setError(err);
-    else onChanged();
+function draftFrom(entry: BudgetEntry | null): Draft {
+  return {
+    // As saved, not rounded: a row re-saved for its note alone must
+    // send back the figures it was given.
+    amount: entry ? entry.amount.toLocaleString("en-US", { maximumFractionDigits: 20 }) : "",
+    confidence: entry ? String(Number((entry.confidence * 100).toFixed(6))) : "",
+    basis: entry?.basis ?? "guess",
+    date: localDateString(),
+    // The note showing stays with an adjusted cost unless it is reworded.
+    note: entry?.note ?? "",
   };
+}
 
-  const cell = sprinkles({ fontFamily: "mono" });
+/** What a draft says, as the API takes it, or what is wrong with it. */
+function readDraft(d: Draft): { amount: number; confidence: number; basis: Basis; date: string; note: string } | string {
+  const amount = parseDollars(d.amount);
+  if (amount === null) return "A cost is dollars, like 41,000.";
+  const confidence = parsePercent(d.confidence);
+  if (confidence === null) return "How sure is a percentage from 0 to 100.";
+  return { amount, confidence, basis: d.basis, date: d.date, note: d.note };
+}
+
+function BasisChips({ value, onChange }: { value: Basis; onChange: (b: Basis) => void }) {
   return (
-    <Stack gap={4}>
-      <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
-        The estimate as of {budget.asOf}, by line: what each bucket is, how sure we were, the range. Change a number and the range moves; save it and the change is kept with today's date.
-      </p>
-      <div role="table" aria-label="Budget lines" className={sprinkles({ display: "flex", flexDirection: "column", gap: 2 })}>
-        <div role="row" className={`${textSize.xs} budget-row`} style={{ color: semanticColors.textSubtle }}>
-          <span>Line</span>
-          <span>Estimate</span>
-          <span>Confidence</span>
-          <span>Low</span>
-          <span>High</span>
-          <span />
-        </div>
-        {live.map((l) => (
-          <Disclosure
-            key={l.key}
-            summary={
-              <div
-                role="row"
-                className="budget-row"
-                // A click in a field or on Save must not twirl the row. The
-                // summary's toggle is a default action, so it is prevented
-                // for those targets (stopPropagation never reached it).
-                onClick={(e) => {
-                  const tag = (e.target as HTMLElement).tagName;
-                  if (tag === "INPUT" || tag === "BUTTON" || tag === "LABEL") e.preventDefault();
-                }}
-              >
-                <span role="cell">{l.name}</span>
-                <span role="cell">
-                  <Input
-                    type="number"
-                    name={`estimate-${l.key}`}
-                    label={`${l.name}, estimate`}
-                    hideLabel
-                    min={0}
-                    step={1000}
-                    value={drafts[l.key]?.estimate ?? String(l.estimate)}
-                    onChange={(e) => setDrafts((d) => ({ ...d, [l.key]: { ...(d[l.key] ?? { estimate: String(l.estimate), confidence: String(l.confidence) }), estimate: e.target.value } }))}
-                  />
-                </span>
-                <span role="cell">
-                  <Input
-                    type="number"
-                    name={`confidence-${l.key}`}
-                    label={`${l.name}, confidence`}
-                    hideLabel
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={drafts[l.key]?.confidence ?? String(l.confidence)}
-                    onChange={(e) => setDrafts((d) => ({ ...d, [l.key]: { ...(d[l.key] ?? { estimate: String(l.estimate), confidence: String(l.confidence) }), confidence: e.target.value } }))}
-                  />
-                </span>
-                <span role="cell" className={cell}>{dollars(l.low)}</span>
-                <span role="cell" className={cell}>{dollars(l.high)}</span>
-                <span role="cell">
-                  {l.dirty && (
-                    <button type="button" className={button({ variant: "secondary", size: "compact" })} disabled={busy === l.key} onClick={() => save(l.key)}>
-                      Save
-                    </button>
-                  )}
-                </span>
+    <Cluster gap={1} role="group" aria-label="Based on">
+      {BASES.map((b) => (
+        <Chip key={b} active={value === b} onClick={() => onChange(b)}>
+          {b}
+        </Chip>
+      ))}
+    </Cluster>
+  );
+}
+
+/** A cost for a line or a group, in boxes on its own row: the cost, how
+ * sure, what it is based on. Stepping into one opens the rest (a note, the
+ * date, which is today unless changed) and the way to save. */
+function EditRow({ ctx, target, from, label, bold, marks, caret, onCancel }: { ctx: Ctx; target: string; from: BudgetEntry | null; label: string; bold?: boolean; marks?: ReactNode; caret?: ReactNode; onCancel?: () => void }) {
+  const [start, setStart] = useState<Draft>(() => draftFrom(from));
+  const [draft, setDraft] = useState<Draft>(start);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = (Object.keys(start) as (keyof Draft)[]).some((k) => draft[k] !== start[k]);
+  // Stepping into a row opens its note and date, so a note can be
+  // reworded without touching a figure.
+  const [touched, setTouched] = useState(false);
+  const open = dirty || touched || !!onCancel;
+  const flight = useRef<Promise<boolean> | null>(null);
+  const read = readDraft(draft);
+  const band = typeof read === "string" ? null : lowHigh(read);
+  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  // A line shows its latest cost by day. One dated before the cost
+  // already there is kept, and does not replace it: say so before saving.
+  const behind = !!from && draft.date < from.date;
+  const send = async (): Promise<boolean> => {
+    if (typeof read === "string") {
+      setError(read);
+      return false;
+    }
+    setBusy(true);
+    const err = await ctx.act({ act: "entry", target, ...read });
+    setBusy(false);
+    setError(err);
+    if (err) return false;
+    // Saved, so no longer a change. A cost dated before the one showing
+    // went to the history and the row goes back to what the line says.
+    if (behind) setDraft(start);
+    else setStart(draft);
+    setTouched(false);
+    onCancel?.();
+    return true;
+  };
+  // One save in flight per row: the row's own button and Save all can be
+  // pressed in the same moment, and the table keeps every entry it gets.
+  const save = (): Promise<boolean> => (flight.current ??= send().finally(() => (flight.current = null)));
+  // Save all took its list before it started. A row saved or put back
+  // since has nothing to send.
+  useUnsaved(target, dirty, async () => (dirty ? save() : true));
+  return (
+    <form
+      onFocus={() => setTouched(true)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Stack gap={2}>
+        <EditCells
+          caret={caret}
+          name={
+            <span style={{ fontWeight: bold ? 600 : undefined }}>
+              {label}
+              {marks}
+            </span>
+          }
+          cost={
+            <Cluster gap={1} align="center" style={{ flexWrap: "nowrap" }}>
+              <span style={quiet}>$</span>
+              <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                <Input size="small" className={sprinkles({ textAlign: "right" })} label={`${label}, cost`} hideLabel name={`amount-${target}`} value={draft.amount} placeholder="cost" onChange={(e) => set({ amount: e.target.value })} />
               </div>
-            }
-          >
-            <ul className={textSize.xs} style={{ listStyle: "none", padding: 0, margin: 0, color: semanticColors.textSubtle }}>
-              {[...l.history].reverse().map((h) => (
-                <li key={h._id}>
-                  {h.date} · {names[h.author_human_id] ?? "someone"} · {dollars(h.estimate)} at {percent(h.confidence)}
-                  {h.kind === "start" ? " · the estimate as first written" : ""}
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        ))}
-        <div role="row" className={`budget-row ${sprinkles({ fontWeight: "semibold" })}`}>
-          <span role="cell">Total</span>
-          <span role="cell" className={cell}>{dollars(totals.estimate)}</span>
-          <span role="cell" />
-          <span role="cell" className={cell}>{dollars(totals.low)}</span>
-          <span role="cell" className={cell}>{dollars(totals.high)}</span>
-          <span role="cell" />
-        </div>
-      </div>
-      {error && (
-        <p className={textSize.sm} style={{ color: semanticColors.textDanger }}>
-          {error}
+            </Cluster>
+          }
+          sure={
+            <Cluster gap={1} align="center" style={{ flexWrap: "nowrap" }}>
+              <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                <Input size="small" className={sprinkles({ textAlign: "right" })} label={`${label}, how sure, in percent`} hideLabel name={`confidence-${target}`} value={draft.confidence} placeholder="80" onChange={(e) => set({ confidence: e.target.value })} />
+              </div>
+              <span style={quiet}>%</span>
+            </Cluster>
+          }
+          basis={<Select label={`${label}, based on`} hideLabel name={`basis-${target}`} size="small" value={draft.basis} options={BASES.map((b) => ({ value: b, label: b }))} onChange={(e) => set({ basis: e.target.value as Basis })} />}
+        />
+        {open && (
+          <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: `0 0 8px ${CHEVRON}px` }}>
+            <Stack gap={2}>
+              <Cluster gap={2} align="flex-end">
+                <div style={{ flex: "1 1 18rem" }}>
+                  <Input size="small" label="A note, if it helps" name={`note-${target}`} value={draft.note} placeholder="Next step: get a quote." onChange={(e) => set({ note: e.target.value })} />
+                </div>
+                <Input size="small" type="date" label="Date" name={`date-${target}`} value={draft.date} onChange={(e) => set({ date: e.target.value })} />
+              </Cluster>
+              {band && (
+                <p className={margin} style={{ margin: 0 }}>
+                  yay! {dollars(band.low)} · oops {dollars(band.high)}
+                </p>
+              )}
+              {behind && (
+                <p className={textSize.sm} style={{ ...quiet, margin: 0 }}>
+                  That date is before the cost showing now ({day(from!.date)}). It will be kept in the history, and the line stays as it is.
+                </p>
+              )}
+              {error && <Problem>{error}</Problem>}
+              <Cluster gap={2}>
+                <button type="submit" className={button({ variant: "primary", size: "compact" })} disabled={busy}>
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className={link}
+                  onClick={() => {
+                    setDraft(start);
+                    setTouched(false);
+                    setError(null);
+                    onCancel?.();
+                  }}
+                >
+                  Never mind
+                </button>
+              </Cluster>
+            </Stack>
+          </div>
+        )}
+      </Stack>
+    </form>
+  );
+}
+
+function SplitForm({ ctx, group, lines, onDone }: { ctx: Ctx; group: BudgetGroup; lines: BudgetLine[]; onDone: () => void }) {
+  const own = group.own!;
+  // A line starts at the group's own confidence and basis. Lines can
+  // arrive while this is open (one added, one brought back), so a draft
+  // is read through `draftOf`, never straight from the map.
+  const fresh: Draft = { ...draftFrom(null), note: "", confidence: String(Math.round(own.confidence * 100)), basis: own.basis };
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const draftOf = (id: string): Draft => drafts[id] ?? fresh;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? fresh), ...patch } }));
+  const filled = lines.filter((l) => draftOf(l.id).amount.trim() !== "");
+  const sum = filled.reduce((t, l) => t + (parseDollars(draftOf(l.id).amount) ?? 0), 0);
+  useUnsaved(`split:${group.id}`, filled.length > 0);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const out: Record<string, unknown>[] = [];
+        for (const l of filled) {
+          const read = readDraft(draftOf(l.id));
+          if (typeof read === "string") return setError(`${l.name}: ${read}`);
+          out.push({ lineId: l.id, amount: read.amount, confidence: read.confidence, basis: read.basis });
+        }
+        if (out.length === 0) return setError("Put a cost on at least one line.");
+        setBusy(true);
+        const err = await ctx.act({ act: "split", groupId: group.id, lines: out });
+        setBusy(false);
+        setError(err);
+        if (!err) onDone();
+      }}
+    >
+      <Stack gap={2}>
+        <p className={textSize.sm} style={{ ...quiet, margin: 0 }}>
+          {dollars(own.amount)} was the guess. The lines don't have to add up to it, and a line left empty counts as nothing.
         </p>
+        {lines.map((l) => (
+          <Cluster key={l.id} gap={2} align="flex-end">
+            <span className={textSize.sm} style={{ flex: "1 1 12rem" }}>
+              {l.name}
+            </span>
+            <Input label={`${l.name}, cost`} hideLabel name={`split-amount-${l.id}`} value={draftOf(l.id).amount} placeholder="Cost" onChange={(e) => set(l.id, { amount: e.target.value })} />
+            <Input label={`${l.name}, confidence`} hideLabel name={`split-confidence-${l.id}`} value={draftOf(l.id).confidence} placeholder="%" onChange={(e) => set(l.id, { confidence: e.target.value })} />
+            <BasisChips value={draftOf(l.id).basis} onChange={(basis) => set(l.id, { basis })} />
+          </Cluster>
+        ))}
+        <p className={margin} style={{ margin: 0 }}>
+          {filled.length} of {lines.length} lines · {dollars(sum)}
+        </p>
+        {error && <Problem>{error}</Problem>}
+        <Cluster gap={2}>
+          <button type="submit" className={button({ variant: "primary", size: "compact" })} disabled={busy}>
+            Split it
+          </button>
+          <button type="button" className={link} onClick={onDone}>
+            Never mind
+          </button>
+        </Cluster>
+      </Stack>
+    </form>
+  );
+}
+
+function HiddenLines({ ctx, hidden }: { ctx: Ctx; hidden: BudgetLine[] }) {
+  const [error, setError] = useState<string | null>(null);
+  if (hidden.length === 0) return null;
+  return (
+    <Stack gap={1}>
+      {hidden.map((l) => (
+        <Cluster key={l.id} gap={2} className={margin}>
+          <span>{l.name} is hidden on this project.</span>
+          <button type="button" className={link} onClick={async () => setError(await ctx.act({ act: "unhide", lineId: l.id }))}>
+            Bring it back
+          </button>
+        </Cluster>
+      ))}
+      {error && <Problem>{error}</Problem>}
+    </Stack>
+  );
+}
+
+/** What a guide does to a group itself: one cost for all of it before
+ * its lines carry any, a line of this project's own, hidden lines back. */
+function GroupActions({ ctx, group, hidden, canGuess, onGuess }: { ctx: Ctx; group: BudgetGroup; hidden: BudgetLine[]; canGuess: boolean; onGuess: () => void }) {
+  const [mode, setMode] = useState<"none" | "add">("none");
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Stack gap={2}>
+      <HiddenLines ctx={ctx} hidden={hidden} />
+      {mode === "add" && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const err = await ctx.act({ act: "add-line", groupId: group.id, name });
+            setError(err);
+            if (!err) {
+              setName("");
+              setMode("none");
+            }
+          }}
+        >
+          <Cluster gap={2} align="flex-end">
+            <Input label={`A line of your own in ${group.name}`} name={`add-${group.id}`} value={name} placeholder="Increase family room" onChange={(e) => setName(e.target.value)} autoFocus />
+            <button type="submit" className={button({ variant: "primary", size: "compact" })}>
+              Add it
+            </button>
+            <button type="button" className={link} onClick={() => setMode("none")}>
+              Never mind
+            </button>
+          </Cluster>
+        </form>
       )}
-      <Cluster gap={2} className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
-        <span>Low and high are the estimate with the uncertainty applied either way: $75,000 at 80% runs $60,000 to $90,000.</span>
-      </Cluster>
+      {mode === "none" && (
+        <Cluster gap={3} className={textSize.sm}>
+          {canGuess && (
+            <button type="button" className={link} onClick={onGuess}>
+              One cost for all of {group.name}
+            </button>
+          )}
+          <button type="button" className={link} onClick={() => setMode("add")}>
+            Add a line
+          </button>
+        </Cluster>
+      )}
+      {error && <Problem>{error}</Problem>}
     </Stack>
   );
 }

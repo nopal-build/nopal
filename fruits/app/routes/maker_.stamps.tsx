@@ -56,6 +56,9 @@ import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
+import { Ledger, LedgerRow, LedgerShare } from "stamps/Ledger";
+import { ink, margin as marginText, pen } from "stamps/ink.css";
+import { Switch } from "stamps/Switch";
 import { Select } from "stamps/Select";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
@@ -1493,6 +1496,15 @@ function FormInputsSection() {
             <Input label="Name" name="hide-label-demo" placeholder="Name" hideLabel />
           </div>
           <SpecimenCaption>{'<Input label="Name" hideLabel />'}</SpecimenCaption>
+          <Cluster gap={2} align="center">
+            <div style={{ width: "7rem" }}>
+              <Input label="Cost" name="small-input-demo" placeholder="41,000" size="small" hideLabel />
+            </div>
+            <div style={{ width: "7rem" }}>
+              <Select label="Based on" hideLabel name="small-input-demo-select" size="small" defaultValue="guess" options={[{ value: "guess", label: "guess" }, { value: "invoice", label: "invoice" }]} />
+            </div>
+          </Cluster>
+          <SpecimenCaption>{'<Input size="small" /> beside <Select size="small" />: a row of small fields, level with each other'}</SpecimenCaption>
         </Stack>
 
         <Stack gap={3}>
@@ -2093,6 +2105,11 @@ function SearchCollectionDemo() {
   );
 }
 
+function SwitchDemo() {
+  const [on, setOn] = useState(true);
+  return <Switch checked={on} onChange={setOn} label="Full cost of the home" />;
+}
+
 function CollectionsSection() {
   return (
     <Section id="collections" title="Collections">
@@ -2132,6 +2149,72 @@ function CollectionsSection() {
           </Disclosure>
         </Surface>
         <SpecimenCaption>{'<Disclosure summary={<span>Crouch Casita</span>}>…</Disclosure>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>Ledger</Code> and <Code>LedgerRow</Code> from{" "}
+          <Code>stamps/Ledger</Code>: a typed ledger. Rows of a name and a
+          few figures that line up down the page with no ruled cells. The
+          figure columns are counted in characters and sit against the right
+          edge, so a row inside a twirl-down still lines up; give the{" "}
+          <Code>Disclosure</Code> its <Code>flush</Code> prop there. On a
+          phone the name takes its own line and the labelled figures sit
+          under the number. <Code>ink</Code> from <Code>stamps/ink.css</Code>{" "}
+          colours a figure by what it is based on (guess, estimate, invoice,
+          paid), each with its night pair; <Code>pen</Code> is a person's
+          own handwriting and <Code>margin</Code> a small typed line code
+          worked out. Never put a worked-out figure in the pen.{" "}
+          <Code>LedgerShare</Code> wraps a row and draws its share of the
+          largest figure behind it, against the right edge; give it the
+          shares of the rows above and below and the ends curve into each
+          other.
+        </p>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "640px" }}>
+          <Ledger columns={["10ch", "10ch", "5ch", "10ch"]} label="A ledger">
+            <LedgerRow tone="head" name="" figures={[{ value: "yay!" }, { value: null }, { value: null }, { value: "oops" }]} />
+            <LedgerShare share={1} after={30 / 41}>
+            <Disclosure
+              flush
+              summary={
+                <LedgerRow tone="group" name="Site" figures={[{ label: "yay!", value: "$38,950" }, { value: "$41,000" }, { value: null }, { label: "oops", value: "$43,050" }]} />
+              }
+            >
+              <LedgerRow
+                name="Demo and remediation"
+                figures={[{ label: "yay!", value: "$38,950" }, { value: <span className={ink({ basis: "invoice" })}>$41,000</span> }, { value: "95%" }, { label: "oops", value: "$43,050" }]}
+              />
+              <p className={pen} style={{ margin: "0 0 2px 20px" }}>
+                Trent's final invoice. <span className={marginText}>Austin, Jul 14</span>
+              </p>
+              <p className={marginText} style={{ margin: "0 0 2px 20px" }}>
+                ✓ invoices $41,000
+              </p>
+            </Disclosure>
+            </LedgerShare>
+            <LedgerShare share={30 / 41} before={1}>
+            <LedgerRow
+              tone="group"
+              name="Taxes"
+              figures={[{ label: "yay!", value: "$24,000" }, { value: <span className={ink({ basis: "guess" })}>$30,000</span> }, { value: "80%" }, { label: "oops", value: "$36,000" }]}
+            />
+            </LedgerShare>
+            <LedgerRow tone="total" name="Total" figures={[{ label: "yay!", value: "$62,950" }, { value: "$71,000" }, { value: null }, { label: "oops", value: "$79,050" }]} />
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<Ledger columns={["10ch", "10ch", "5ch", "10ch"]}><LedgerRow name="Taxes" figures={[{ label: "yay!", value: "$24,000" }, …]} /></Ledger>'}</SpecimenCaption>
+        <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
+          {(["guess", "estimate", "invoice", "paid"] as const).map((basis) => (
+            <span key={basis} className={ink({ basis })}>
+              {basis}
+            </span>
+          ))}
+        </Cluster>
+        <SpecimenCaption>{'<span className={ink({ basis: "invoice" })}>$41,000</span>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
+          taking effect as it is flipped. A <Code>Checkbox</Code> is a choice
+          saved with a form; a row of <Code>Chip</Code>s picks one of several.
+        </p>
+        <SwitchDemo />
+        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Full cost of the home" />'}</SpecimenCaption>
       </Stack>
     </Section>
   );
