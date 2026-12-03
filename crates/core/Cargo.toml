@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Shared Nopal auth + Vault REST client — used by the `nopal` CLI and the native macOS app"
+license.workspace = true
 
 [dependencies]
 reqwest = { version = "0.12", features = ["blocking", "json", "multipart"] }

@@ -9,6 +9,9 @@
 members = ["cli", "api", "core", "app"]
 resolver = "2"
 
+[workspace.package]
+license = "AGPL-3.0-or-later"
+
 [workspace.dependencies]
 # reframed = { path = "crates/reframed" }
 
