@@ -45,3 +45,9 @@ export const chevron = style({
 export const body = style({
   padding: "4px 4px 14px 26px",
 });
+
+// `flush` (Budget round, 2026-12-02): rows nested in rows share one
+// right edge, and nothing is ruled between them.
+export const flushDetails = style({ borderBottom: "none" });
+export const flushSummary = style({ padding: "5px 0", alignItems: "baseline" });
+export const flushBody = style({ padding: "0 0 8px 20px" });

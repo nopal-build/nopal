@@ -21,6 +21,9 @@ export const label = recipe({
     fontWeight: 700,
   },
   variants: {
+    small: {
+      true: { fontWeight: 400, fontSize: "0.75rem", color: semanticColors.textSubtle },
+    },
     // Visually hides the label while keeping it in the DOM for screen
     // readers — the standard "sr-only" technique, since that's a
     // Tailwind utility class and this component shouldn't need Tailwind.
@@ -66,6 +69,16 @@ export const field = recipe({
       compact: {
         padding: 8,
         maxHeight: 42,
+      },
+      // A row of small fields (the Budget's edit rows, 2026-12-02): the
+      // height and type of `Select`'s `small`, so the two sit level.
+      small: {
+        padding: "2px 8px",
+        fontSize: "0.8rem",
+        borderRadius: 6,
+        // Fills the room it is given, as `Select` does, and no wider.
+        width: "100%",
+        minWidth: 0,
       },
     },
     multiline: {

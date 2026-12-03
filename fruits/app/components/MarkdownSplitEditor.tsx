@@ -18,6 +18,7 @@ import { LayoutFlipIcon } from "stamps/LayoutFlipIcon";
 import { useStickyPaneMaxHeight } from "stamps/useStickyPaneMaxHeight";
 import { insertAtSelection } from "../oxmarkdown/insertAtSelection";
 import { letterLengthLabel } from "./letterLength";
+import { useSourceScrollLink } from "./sourceScrollLink";
 import "../styles/vault.css";
 
 // ─── Markdown split editor (Markdown + Preview) ─────────────────────────
@@ -69,6 +70,9 @@ function useIsMobileWebsiteEditor(): boolean {
   return isMobile;
 }
 
+/** What a paper that picks pictures is handed (`previewPapers`). */
+export type PicturePapers = { insert: (markdown: string[]) => void; upload: () => void; asked: number; body: string };
+
 export function MarkdownSplitEditor({
   fileId,
   initialContent,
@@ -81,12 +85,35 @@ export function MarkdownSplitEditor({
   showScratchPadLink = false,
   onBodyChange,
   onInsertFiles,
-  renderPicturePicker,
   spellCheck = false,
   autosave = false,
   showLength = false,
   toolbarTools,
+  previewPapers,
+  expandable = true,
 }: {
+  /** The button that takes the editor over the whole window. On by
+   * default, for an editor that sits in a narrower page with things
+   * beside it (the Vault and its file tree). A page that already gives
+   * the editor the whole window turns it off (the letter desk; Austin,
+   * 2026-11-21: "the best of both modes in one default and removes a
+   * control option"). */
+  expandable?: boolean;
+  /** Papers kept at the top of the Preview side, to look at while
+   * writing: a `PaperPile` (or anything that sticks to the top of its
+   * column and lays itself over what is under it). `LetterSplitEditor`'s
+   * brief, talk-through and outline. Rendered first in the Preview
+   * column with no wrapper, so it sticks for the whole length of the
+   * page; on a phone it stays above whichever pane is showing; put away
+   * while reading.
+   *
+   * A function when one of the papers is where pictures are picked (the
+   * letter's Photos sheet): it is handed what a picker needs, and "Add
+   * photos" then raises that paper instead of opening the file picker.
+   * `insert` puts markdown at the cursor, `upload` opens the file
+   * picker, `asked` counts the presses of "Add photos" (0 until the
+   * first), and `body` is the text as it stands. */
+  previewPapers?: ReactNode | ((pictures: PicturePapers) => ReactNode);
   fileId: string;
   initialContent: string;
   editable: boolean;
@@ -115,11 +142,6 @@ export function MarkdownSplitEditor({
    * page and returns a standard image). Omitted by editors whose pages
    * take no pictures this way (a website page, a sync-api run). */
   onInsertFiles?: (files: File[]) => Promise<string[]>;
-  /** A panel for choosing pictures already on the project, opened by
-   * "Add picture" and rendered above the Markdown pane; `insert` puts
-   * markdown at the cursor, `upload` opens the file picker, `close` shuts
-   * the panel. Without it, "Add picture" opens the file picker directly. */
-  renderPicturePicker?: (ctx: { insert: (markdown: string[]) => void; upload: () => void; close: () => void }) => ReactNode;
   /** Rendered FIRST in the merged toolbar row -- the vault's own
    * breadcrumb (+ mobile folder-tree-drawer toggle + "Published"
    * public-link badge), built once by `VaultV2Page` and reused here
@@ -175,19 +197,36 @@ export function MarkdownSplitEditor({
   // (`insertAtSelection`). One status line while that runs; a failure says
   // so and inserts nothing.
   const [insertStatus, setInsertStatus] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  // Presses of "Add photos", for papers that pick pictures (`previewPapers`).
+  const [picturesAsked, setPicturesAsked] = useState(0);
+  const papersPickPictures = typeof previewPapers === "function";
   const pictureInputRef = useRef<HTMLInputElement | null>(null);
+  const cursorAfterInsert = useRef<number | null>(null);
   // Where the cursor is when the text arrives: the textarea's own
-  // selection, read at that moment (the picker panel may hold focus).
+  // selection, read at that moment (the Photos paper may hold focus).
   const insertTexts = useCallback(
     (texts: string[]) => {
       const el = textareaRef.current;
       const start = el?.selectionStart ?? body.length;
       const end = el?.selectionEnd ?? start;
-      setBody((prev) => insertAtSelection(prev, start, end, texts.join("\n\n")).body);
+      setBody((prev) => {
+        const placed = insertAtSelection(prev, start, end, texts.join("\n\n"));
+        cursorAfterInsert.current = placed.cursor;
+        return placed.body;
+      });
     },
     [body.length],
   );
+  // The cursor goes after what was put in. Without this the browser
+  // leaves it at the end of the text once the value changes under an
+  // unfocused textarea, and the next photo picked from a paper that
+  // stays up would land at the bottom of the letter.
+  useEffect(() => {
+    const at = cursorAfterInsert.current;
+    if (at == null) return;
+    cursorAfterInsert.current = null;
+    textareaRef.current?.setSelectionRange(at, at);
+  }, [body]);
   const insertFiles = useCallback(
     async (candidates: File[]) => {
       if (!onInsertFiles || !editable) return;
@@ -198,7 +237,6 @@ export function MarkdownSplitEditor({
         const texts = await onInsertFiles(files);
         insertTexts(texts);
         setInsertStatus(null);
-        setPickerOpen(false);
       } catch (err) {
         setInsertStatus(err instanceof Error && err.message ? err.message : "The picture didn't upload. Try again.");
       }
@@ -206,9 +244,10 @@ export function MarkdownSplitEditor({
     [onInsertFiles, editable, insertTexts],
   );
   const openAddPicture = useCallback(() => {
-    if (renderPicturePicker) setPickerOpen((open) => !open);
+    if (papersPickPictures) setPicturesAsked((n) => n + 1);
     else pictureInputRef.current?.click();
-  }, [renderPicturePicker]);
+  }, [papersPickPictures]);
+  const openFilePicker = useCallback(() => pictureInputRef.current?.click(), []);
 
   useEffect(() => {
     onBodyChange?.(body);
@@ -266,6 +305,10 @@ export function MarkdownSplitEditor({
   const [reading, setReading] = useState(false);
 
   const isMobile = useIsMobileWebsiteEditor();
+  // A phone showing the Markdown pane, with papers to keep in reach: the
+  // stylesheet hides the whole Preview column then, pile and all, so the
+  // column is shown and only its Preview surface hidden (inline, below).
+  const papersOverMarkdown = !!previewPapers && isMobile && mobileView === "markdown" && !reading;
   const markdownPaneRef = useRef<HTMLDivElement | null>(null);
   // A real `height` (below), not a `max-height` -- the pane should always
   // FILL the available space (per this feature's own "go full height"
@@ -295,6 +338,13 @@ export function MarkdownSplitEditor({
     el.style.height = `${el.scrollHeight}px`;
   }, [isMobile, mobileView, body]);
 
+  // Desktop: the Markdown and the Preview are kept in step
+  // (`sourceScrollLink.ts`): the Markdown scrolls with the page, and the
+  // block the cursor is in is marked in the Preview and brought into view. Exact where the preview marks its
+  // blocks with their source lines (a letter's does); by fraction of
+  // length where it doesn't.
+  const sourceMark = useSourceScrollLink({ textareaRef, previewRef: previewBodyRef, body, enabled: !isMobile && !reading, layoutKey: expanded });
+
   const handleSave = useCallback(() => {
     if (!editable || !isDirty) return;
     setIsSaving(true);
@@ -316,7 +366,7 @@ export function MarkdownSplitEditor({
     return () => clearTimeout(timer);
   }, [autosave, editable, isDirty, isSaving, body, handleSave]);
 
-  const expandButton = (
+  const expandButton = !expandable ? null : (
     <ActionBarButton
       onClick={() => setExpanded((v) => !v)}
       aria-label={expanded ? "Exit fullscreen" : "Expand"}
@@ -417,7 +467,10 @@ export function MarkdownSplitEditor({
         className="vault-website-editor-panes"
         data-mobile-view={reading ? "preview" : mobileView}
         style={{
-          flexDirection: mdSide === "left" ? "row" : "row-reverse",
+          // On a phone with papers, both columns can be on the page at
+          // once (the pile above the Markdown), so they stack, the
+          // Preview column and its pile first.
+          flexDirection: papersOverMarkdown ? "column-reverse" : mdSide === "left" ? "row" : "row-reverse",
           ...(reading && { flex: "1 1 auto", minHeight: 0, alignItems: "stretch" }),
         }}
       >
@@ -432,15 +485,6 @@ export function MarkdownSplitEditor({
             <span>Markdown</span>
             <span className="vault-website-editor-mobile-expand">{expandButton}</span>
           </div>
-          {pickerOpen &&
-            renderPicturePicker?.({
-              insert: (texts) => {
-                insertTexts(texts);
-                setPickerOpen(false);
-              },
-              upload: () => pictureInputRef.current?.click(),
-              close: () => setPickerOpen(false),
-            })}
           <textarea
             ref={textareaRef}
             className="vault-website-editor-textarea"
@@ -503,8 +547,8 @@ export function MarkdownSplitEditor({
                     void insertFiles(files);
                   }}
                 />
-                <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false} aria-expanded={pickerOpen}>
-                  Add picture
+                <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false}>
+                  Add photos
                 </button>
                 {insertStatus && (
                   <span className="text-xs font-mono" style={{ color: insertStatus.startsWith("Adding") ? "var(--color-text-subtle)" : "var(--color-text-danger)" }}>
@@ -516,10 +560,14 @@ export function MarkdownSplitEditor({
           </div>
         </div>
 
-        <div className="vault-website-editor-preview" style={reading ? { display: "flex", flexDirection: "column" } : undefined}>
+        <div
+          className="vault-website-editor-preview"
+          style={reading ? { display: "flex", flexDirection: "column" } : papersOverMarkdown ? { display: "block", alignSelf: "stretch" } : undefined}
+        >
+          {!reading && (typeof previewPapers === "function" ? previewPapers({ insert: insertTexts, upload: openFilePicker, asked: picturesAsked, body }) : previewPapers)}
           <Surface
             className="vault-website-editor-preview-surface"
-            style={reading ? { flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" } : undefined}
+            style={reading ? { flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" } : papersOverMarkdown ? { display: "none" } : undefined}
           >
             <div className="vault-website-editor-pane-label" style={reading ? { display: "none" } : undefined}>
               <span>Preview</span>
@@ -541,6 +589,8 @@ export function MarkdownSplitEditor({
               // at all in its own `renderPreview`, so this is simply inert
               // for it.
               style={{
+                // For the mark of the block being edited, below.
+                position: "relative",
                 background: "var(--website-bg-page)",
                 // `isolation`: Element Capture records only an element that
                 // makes its own stacking context.
@@ -548,6 +598,14 @@ export function MarkdownSplitEditor({
               }}
             >
               {renderPreview(body, previewScheme)}
+              {/* Which block the cursor in the Markdown is in. */}
+              {sourceMark && !reading && (
+                <div
+                  aria-hidden="true"
+                  data-source-mark
+                  style={{ position: "absolute", left: 0, top: sourceMark.top, height: sourceMark.height, width: 3, borderRadius: 2, background: semanticColors.textBrand, pointerEvents: "none", transition: "top 120ms ease, height 120ms ease" }}
+                />
+              )}
             </div>
           </Surface>
         </div>
@@ -578,8 +636,8 @@ export function MarkdownSplitEditor({
           </span>
         )}
         {onInsertFiles && editable && (
-          <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false} aria-expanded={pickerOpen}>
-            Add picture
+          <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false}>
+            Add photos
           </button>
         )}
         {!autosave && (

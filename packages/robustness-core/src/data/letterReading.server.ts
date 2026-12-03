@@ -63,9 +63,12 @@ export async function readLetter(
   file: FileRef,
   project: VaultFolder,
   viewer: (Pick<Human, "_id"> & { role?: string | null }) | null,
-  opts: { lowers: boolean; reflects?: boolean },
+  /** `role`: the viewer's place on the project, when the caller has
+   * already read it (the letter's page does, for its way back to the
+   * desk); looked up here otherwise. */
+  opts: { lowers: boolean; reflects?: boolean; role?: Awaited<ReturnType<typeof getProjectRole>> },
 ): Promise<LetterReading> {
-  const role = viewer ? await getProjectRole(project, viewer._id) : null;
+  const role = !viewer ? null : opts.role !== undefined ? opts.role : await getProjectRole(project, viewer._id);
   const house = role ? houseOf(role.role) : null;
   const reflects = !!viewer && !!role && opts.reflects && role.features.includes("dailyLog") && mayReflect(file, house, !!sentCopyOf(file));
   const reflection = reflects ? reflectionForPage(await getReflection(file._id, viewer._id)) : null;

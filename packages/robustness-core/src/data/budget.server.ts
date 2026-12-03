@@ -1,194 +1,253 @@
 /**
- * The Budget (2026-09-29): a project's estimate by line, each line an
- * estimate and a confidence, and every change kept with its date and who
- * made it, so a later round can slide back through time and see whether
- * a number moved because we were wrong or because the scope changed.
+ * The Budget's rows (ADR-033, amending ADR-028): every project's costs
+ * on one sheet, each line a number and a confidence, and everything a
+ * guide does to it kept with its date and who did it.
  *
- * One table, `budget_changes`, append-only: a row per line per change,
- * `kind: "start"` for the first values (dated the day the estimate was
- * made, 2026-04-22 for Campbell) and `kind: "change"` after. The current
- * value of a line is its latest row; the history is all of them. Nothing
- * is ever rewritten.
+ * One table, `budget_changes`, append-only: what a row is and how the
+ * sheet is worked out from the rows is `budgetSheet.ts`, which is pure.
+ * This file reads the rows and appends to them, and refuses what the
+ * sheet's rules refuse. Nothing is ever rewritten.
  *
  * Kept apart from everything that travels: not a file, not a mark, not a
- * node, never on the Efforts page. Who reads it is the features list's
- * `budget` (Guides), checked by the page and the API; nothing here checks
- * a role. A seed wipe (`seed.server.ts`) touches vault files and graph
- * days and never this table. Estimates are not costs: `confirmedCosts`
- * (ADR-020) is untouched and unread here.
+ * node, never on the Efforts page. Who reads and who writes is the
+ * features list's (`budgetSheet` reads, `budget` writes), checked by the
+ * page and the API; nothing here checks a role. A seed wipe
+ * (`seed.server.ts`) touches vault files and graph days and never this
+ * table. Linked documents are `budgetLinks.server.ts`.
+ *
+ * "While a group carries its number, its lines take no entries" is a
+ * read and then a write: two guides saving in the same moment could both
+ * pass the read. Accepted (2026-12-02); the split itself is one
+ * statement. Two guides splitting the same group in the same moment both
+ * pass too: the first split row stands and every entry from both is
+ * kept, so the lines can hold a mix of the two. Accepted the same way.
  */
 
 import { RecordId } from "surrealdb";
-import { defineTable, newRecordId, query, upsert } from "./generic.server";
-import { BUDGET_LINES, budgetLineName, budgetTotals, isValidConfidence, isValidEstimate, lowHigh } from "./budgetLines";
+import { defineTable, newRecordId, query } from "./generic.server";
+import { isBasis, type Basis } from "./budgetLines";
+import {
+  budgetFromChanges,
+  findGroup,
+  findLine,
+  refuseEntryTarget,
+  refuseEntryValues,
+  refuseHide,
+  refusePayment,
+  refuseSplit,
+  isCalendarDay,
+  PAID_BY,
+  type PaidBy,
+  type BudgetChange,
+  type BudgetChangeKind,
+  type BudgetSheet,
+  type SplitLineInput,
+} from "./budgetSheet";
 
 const TABLE = "budget_changes";
-
-export type BudgetChange = {
-  _id: string;
-  project_folder_id: string;
-  line_key: string;
-  estimate: number;
-  confidence: number;
-  author_human_id: string;
-  /** The day the values stand for: the estimate's own date on a start,
-   * the day of the change after. */
-  date: string;
-  created_at: string;
-  kind: "start" | "change";
-};
+const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void"];
+export const LINE_NAME_LIMIT = 80;
 
 let tableEnsured = false;
 async function ensureTable(): Promise<void> {
   if (tableEnsured) return;
   // Selecting from a table SurrealDB has never seen is an error, and the
-  // Costs tab reads this table before anyone has started a budget.
+  // project page reads this table before anyone has started a budget.
   await defineTable(TABLE);
   tableEnsured = true;
 }
 
-function formatChange(raw: Record<string, unknown>): BudgetChange {
+function formatChange(raw: Record<string, unknown>): BudgetChange | null {
   const id = raw.id as { id?: string } | string | undefined;
+  const kind = raw.kind as BudgetChangeKind;
+  // Rows from before 2026-12-02 (`kind: change`, a slug for a key) are
+  // not this sheet's; no production budget held any.
+  if (!KINDS.includes(kind)) return null;
+  if (kind === "start" && raw.line_key !== undefined) return null;
   return {
     _id: typeof id === "string" ? id : String(id?.id ?? raw._id ?? ""),
     project_folder_id: String(raw.project_folder_id),
-    line_key: String(raw.line_key),
-    estimate: Number(raw.estimate),
-    confidence: Number(raw.confidence),
     author_human_id: String(raw.author_human_id),
+    kind,
     date: String(raw.date),
     created_at: String(raw.created_at),
-    kind: raw.kind === "start" ? "start" : "change",
+    ...(typeof raw.target === "string" ? { target: raw.target } : {}),
+    ...(typeof raw.amount === "number" ? { amount: raw.amount } : {}),
+    ...(typeof raw.confidence === "number" ? { confidence: raw.confidence } : {}),
+    ...(isBasis(raw.basis) ? { basis: raw.basis } : {}),
+    ...(typeof raw.note === "string" ? { note: raw.note } : {}),
+    ...(typeof raw.beyond_build === "boolean" ? { beyond_build: raw.beyond_build } : {}),
+    ...(typeof raw.group_id === "string" ? { group_id: raw.group_id } : {}),
+    ...(typeof raw.name === "string" ? { name: raw.name } : {}),
+    ...(typeof raw.split_id === "string" ? { split_id: raw.split_id } : {}),
+    ...(PAID_BY.includes(raw.paid_by as PaidBy) ? { paid_by: raw.paid_by as PaidBy } : {}),
   };
 }
 
-/** Every change on a project, oldest first. */
+/** Every row on a project, oldest first. Throws when the read failed:
+ * `query` answers a failed query with an empty list, which here would
+ * read as "no budget started" (a guide offered Start, a client with no
+ * tab) on a project that has one. One statement always answers with one
+ * result, so no result is a failure and never an empty project. */
 export async function listBudgetChanges(projectFolderId: string): Promise<BudgetChange[]> {
   await ensureTable();
   const result = await query<[Record<string, unknown>[]]>(
     `SELECT * FROM ${TABLE} WHERE project_folder_id = $projectFolderId ORDER BY created_at ASC`,
     { projectFolderId },
   );
-  return (result?.[0] ?? []).map(formatChange);
+  if (!Array.isArray(result?.[0])) throw new Error("budget: the read failed");
+  return result[0].flatMap((r) => formatChange(r) ?? []);
 }
 
-async function appendChange(input: Omit<BudgetChange, "_id" | "created_at">): Promise<BudgetChange | null> {
-  await ensureTable();
-  const row = { ...input, created_at: new Date().toISOString() };
-  const result = await upsert(new RecordId(TABLE, newRecordId()), row);
-  const record = Array.isArray(result) ? result[0] : result;
-  return record ? formatChange(record as Record<string, unknown>) : null;
-}
-
-export type BudgetLineView = {
-  key: string;
-  name: string;
-  estimate: number;
-  confidence: number;
-  low: number;
-  high: number;
-  /** Oldest first: the start, then each change. */
-  history: BudgetChange[];
-};
-
-export type BudgetView = {
-  /** The estimate's own date, from the start rows. */
-  asOf: string;
-  lines: BudgetLineView[];
-  totals: { estimate: number; low: number; high: number };
-};
-
-/** The current budget from its rows: latest row per line, in the shared
- * list's order, with each line's history. Pure. */
-export function budgetFromChanges(changes: readonly BudgetChange[]): BudgetView | null {
-  if (changes.length === 0) return null;
-  const byKey = new Map<string, BudgetChange[]>();
-  for (const c of changes) byKey.set(c.line_key, [...(byKey.get(c.line_key) ?? []), c]);
-  const lines: BudgetLineView[] = [];
-  for (const def of BUDGET_LINES) {
-    const history = byKey.get(def.key);
-    if (!history) continue;
-    const latest = history[history.length - 1];
-    lines.push({ key: def.key, name: def.name, estimate: latest.estimate, confidence: latest.confidence, ...lowHigh(latest), history });
-  }
-  const starts = changes.filter((c) => c.kind === "start").map((c) => c.date).sort();
-  return { asOf: starts[0] ?? changes[0].date, lines, totals: budgetTotals(lines) };
-}
-
-export async function loadBudget(projectFolderId: string): Promise<BudgetView | null> {
+export async function loadBudget(projectFolderId: string): Promise<BudgetSheet | null> {
   return budgetFromChanges(await listBudgetChanges(projectFolderId));
 }
 
-export type StartBudgetResult = { ok: true; budget: BudgetView } | { ok: false; error: string; status: 400 | 409 };
+type NewRow = Omit<BudgetChange, "_id" | "created_at" | "project_folder_id" | "author_human_id">;
 
-/** The first values, dated the estimate's own day. Refused when the
- * project already has a budget: lines are changed one at a time after. */
-export async function startBudget(input: {
-  projectFolderId: string;
-  authorHumanId: string;
-  asOf: string;
-  lines: { key: string; estimate: number; confidence: number }[];
-}): Promise<StartBudgetResult> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOf)) return { ok: false, error: "The as-of date must be YYYY-MM-DD.", status: 400 };
-  if (input.lines.length === 0) return { ok: false, error: "No lines to start from.", status: 400 };
-  const seen = new Set<string>();
-  for (const l of input.lines) {
-    if (!budgetLineName(l.key) || seen.has(l.key)) return { ok: false, error: `"${l.key}" is not a line on the list.`, status: 400 };
-    if (!isValidEstimate(l.estimate) || !isValidConfidence(l.confidence)) return { ok: false, error: `"${l.key}" needs an estimate in dollars and a confidence from 0 to 1.`, status: 400 };
-    seen.add(l.key);
-  }
-  if ((await listBudgetChanges(input.projectFolderId)).length > 0) {
-    return { ok: false, error: "This project already has a budget.", status: 409 };
-  }
-  // All the start rows in one statement, so a failure halfway leaves no
-  // half budget that can never be started again (the 409 above).
+/** Appends rows in one statement, all saved at the same instant: a
+ * failure leaves none of them (SurrealDB's own guarantee for one
+ * statement; nothing here tests it).
+ *
+ * `query` sends a statement again when its answer was lost. If the first
+ * try went in, the second is refused (the ids exist) and reads as a
+ * failure, and the guide would save it twice. So a short answer is
+ * checked against the table before it is called a failure. */
+async function append(projectFolderId: string, authorHumanId: string, rows: NewRow[]): Promise<boolean> {
   await ensureTable();
   const now = new Date().toISOString();
-  const rows = input.lines.map((l) => ({
-    id: new RecordId(TABLE, newRecordId()),
-    project_folder_id: input.projectFolderId,
-    line_key: l.key,
-    estimate: l.estimate,
-    confidence: l.confidence,
-    author_human_id: input.authorHumanId,
-    date: input.asOf,
-    created_at: now,
-    kind: "start",
-  }));
-  await query(`INSERT INTO ${TABLE} $rows`, { rows });
-  const budget = await loadBudget(input.projectFolderId);
-  return budget ? { ok: true, budget } : { ok: false, error: "Couldn't start the budget.", status: 400 };
+  const records = rows.map((r) => ({ id: new RecordId(TABLE, newRecordId()), project_folder_id: projectFolderId, author_human_id: authorHumanId, created_at: now, ...r }));
+  const result = await query<[unknown[]]>(`INSERT INTO ${TABLE} $rows`, { rows: records });
+  if ((result?.[0]?.length ?? 0) === records.length) return true;
+  const there = await query<[unknown[]]>(`SELECT id FROM ${TABLE} WHERE id IN $ids`, { ids: records.map((r) => r.id) });
+  return (there?.[0]?.length ?? 0) === records.length;
 }
 
-export type ChangeBudgetLineResult = { ok: true; budget: BudgetView } | { ok: false; error: string; status: 400 | 404 };
+/** What an act came to. A refusal comes back as a value; a read of the
+ * sheet that fails is thrown (`listBudgetChanges`), and the route turns
+ * that into its own answer. */
+export type BudgetResult = { ok: true } | { ok: false; error: string; status: 400 | 404 | 409 | 500 };
 
-/** One line's new estimate and/or confidence, kept as a row dated today
- * with its author. A value left out keeps its current one. */
-export async function changeBudgetLine(input: {
-  projectFolderId: string;
-  authorHumanId: string;
-  key: string;
-  estimate?: number;
-  confidence?: number;
-  date: string;
-}): Promise<ChangeBudgetLineResult> {
-  const current = await loadBudget(input.projectFolderId);
-  const line = current?.lines.find((l) => l.key === input.key);
-  if (!current || !line) return { ok: false, error: "No such line on this budget.", status: 404 };
-  const estimate = input.estimate ?? line.estimate;
-  const confidence = input.confidence ?? line.confidence;
-  if (!isValidEstimate(estimate)) return { ok: false, error: "The estimate is a number of dollars, zero or more.", status: 400 };
-  if (!isValidConfidence(confidence)) return { ok: false, error: "Confidence runs from 0 to 1.", status: 400 };
-  if (estimate === line.estimate && confidence === line.confidence) return { ok: true, budget: current };
-  await appendChange({
-    project_folder_id: input.projectFolderId,
-    line_key: input.key,
-    estimate,
-    confidence,
-    author_human_id: input.authorHumanId,
-    date: input.date,
-    kind: "change",
-  });
-  const budget = await loadBudget(input.projectFolderId);
-  return budget ? { ok: true, budget } : { ok: false, error: "Couldn't save that.", status: 400 };
+function saved(wrote: boolean): BudgetResult {
+  return wrote ? { ok: true } : { ok: false, error: "That didn't save. Try again.", status: 500 };
+}
+
+const isDay = isCalendarDay;
+
+type Who = { projectFolderId: string; authorHumanId: string; /** The writer's own day. */ today: string };
+
+/** The budget exists from here, on the standard list, every line empty.
+ * Refused when the project already has one. */
+export async function startBudget(input: Who): Promise<BudgetResult> {
+  if (!isDay(input.today)) return { ok: false, error: "The day is a date.", status: 400 };
+  if (await loadBudget(input.projectFolderId)) return { ok: false, error: "This project already has a budget.", status: 409 };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "start", date: input.today }]));
+}
+
+async function sheetFor(projectFolderId: string): Promise<BudgetSheet | { ok: false; error: string; status: 404 }> {
+  return (await loadBudget(projectFolderId)) ?? { ok: false, error: "This project has no budget yet.", status: 404 };
+}
+
+/** A number on a line, or on a whole group before its lines carry any.
+ * The guide's own: nothing in code sets or changes it. */
+export async function saveEntry(input: Who & { target: string; amount: number; confidence: number; basis: Basis; note?: string; date?: string }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const values = { amount: input.amount, confidence: input.confidence, basis: input.basis, note: input.note, date: input.date ?? input.today };
+  const bad = refuseEntryValues(values, input.today) ?? refuseEntryTarget(sheet, input.target);
+  if (bad) return { ok: false, error: bad, status: 400 };
+  const note = (input.note ?? "").trim();
+  return saved(
+    await append(input.projectFolderId, input.authorHumanId, [
+      { kind: "entry", target: input.target, amount: input.amount, confidence: input.confidence, basis: input.basis, date: values.date, ...(note ? { note } : {}) },
+    ]),
+  );
+}
+
+/** A group's one number spread across its lines, in one act: the split
+ * row and every line's entry go in together, so the sheet never shows
+ * part of the lines with the rest of the guess lost. */
+export async function splitGroup(input: Who & { groupId: string; lines: SplitLineInput[]; date?: string }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const date = input.date ?? input.today;
+  if (!isDay(date) || date > input.today) return { ok: false, error: "The day can be today or earlier.", status: 400 };
+  const lines = input.lines.map((l) => ({ ...l, date: l.date || date }));
+  const bad = refuseSplit(sheet, input.groupId, lines, input.today);
+  if (bad) return { ok: false, error: bad, status: 400 };
+  const splitId = newRecordId();
+  const rows: NewRow[] = [
+    { kind: "split", target: input.groupId, date, split_id: splitId },
+    ...lines.map((l): NewRow => {
+      const note = typeof l.note === "string" ? l.note.trim() : "";
+      return { kind: "entry", target: l.lineId as string, amount: l.amount as number, confidence: l.confidence as number, basis: l.basis as Basis, date: l.date as string, split_id: splitId, ...(note ? { note } : {}) };
+    }),
+  ];
+  return saved(await append(input.projectFolderId, input.authorHumanId, rows));
+}
+
+/** A line is beyond the build (a cost of the whole home that is not
+ * our work), or no longer is. */
+export async function markBeyondBuild(input: Who & { lineId: string; beyondBuild: boolean }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.beyondBuild === input.beyondBuild) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "mark", target: line.id, beyond_build: input.beyondBuild, date: input.today }]));
+}
+
+/** A line off this project's sheet, or back on it. Hidden, it shows
+ * nothing and counts nothing; its history stays. `linkedCount` is how
+ * many documents are linked to it, read by the caller and required, so
+ * no caller hides a line without counting: a line holding documents is
+ * not hidden until they are unlinked. */
+export async function hideLine(input: Who & { lineId: string; hidden: boolean; linkedCount: number }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.hidden === input.hidden) return { ok: true };
+  const bad = input.hidden ? refuseHide(sheet, line.id, input.linkedCount) : null;
+  if (bad) return { ok: false, error: bad, status: 400 };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.hidden ? "hide" : "unhide", target: line.id, date: input.today }]));
+}
+
+/** A payment on a line: an amount somebody paid on a day (today, a cost
+ * the client paid themselves). Kept under the line's cost; it changes
+ * no cost and no total. */
+export async function addPayment(input: Who & { lineId: string; amount: number; date?: string; note?: string; paidBy: string }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const date = input.date ?? input.today;
+  const bad = refusePayment(sheet, input.lineId, { amount: input.amount, date, note: input.note, paidBy: input.paidBy }, input.today);
+  if (bad) return { ok: false, error: bad, status: 400 };
+  const note = (input.note ?? "").trim();
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "payment", target: input.lineId, amount: input.amount, date, paid_by: input.paidBy as PaidBy, ...(note ? { note } : {}) }]));
+}
+
+/** Takes a payment back. The row stays (the table is append-only) and a
+ * `void` row naming it is added; the sheet shows neither. */
+export async function voidPayment(input: Who & { paymentId: string }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const found = sheet.groups.some((g) => g.lines.some((l) => l.payments.some((p) => p.id === input.paymentId)));
+  if (!found) return { ok: false, error: "That payment isn't on this budget.", status: 404 };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "void", target: input.paymentId, date: input.today }]));
+}
+
+/** A line this project has and the standard list doesn't. It takes its
+ * words here and carries no CSI codes. */
+export async function addLine(input: Who & { groupId: string; name: string }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const group = findGroup(sheet, input.groupId);
+  if (!group) return { ok: false, error: "That group isn't on this budget.", status: 404 };
+  const name = input.name.replace(/\s+/g, " ").trim();
+  if (!name) return { ok: false, error: "Give the line a few words.", status: 400 };
+  if (name.length > LINE_NAME_LIMIT) return { ok: false, error: `Keep a line's words under ${LINE_NAME_LIMIT} characters.`, status: 400 };
+  if (group.lines.some((l) => l.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: `${group.name} already has that line.`, status: 400 };
+  // The dot keeps a line's id apart from every group's.
+  const id = `${group.id}.x-${newRecordId().slice(0, 10)}`;
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "add-line", target: id, group_id: group.id, name, date: input.today }]));
 }

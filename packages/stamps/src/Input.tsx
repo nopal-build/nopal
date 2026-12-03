@@ -1,5 +1,5 @@
 // packages/stamps/src/Input.tsx
-import type { FocusEventHandler } from "react";
+import { useId, type FocusEventHandler } from "react";
 import { field, label as labelRecipe, wrapper } from "./input.css";
 
 type InputProps = {
@@ -24,14 +24,22 @@ type InputProps = {
    * show a heading elsewhere) while keeping it in the DOM for screen readers.
    */
   hideLabel?: boolean;
+  /** `small` sits in a row of small fields, level with `Select`'s
+   * `small`; its label, when shown, is small and quiet too. */
+  size?: "normal" | "small";
 };
 
 export function Input(props: InputProps) {
   const { type = "text", name, defaultValue, value, placeholder } = props;
 
   const isCompact = type === "date" || type === "time" || type === "number";
+  // The label names the field by id (`name` repeats down a list of rows
+  // and was never an id): a hidden label is still what a screen reader
+  // says, and a shown one focuses its field when pressed.
+  const id = useId();
 
   const commonProps = {
+    id,
     defaultValue,
     value,
     name,
@@ -46,7 +54,7 @@ export function Input(props: InputProps) {
 
   return (
     <div className={wrapper}>
-      <label className={labelRecipe({ hidden: props.hideLabel })} htmlFor={name}>
+      <label className={labelRecipe({ hidden: props.hideLabel, small: props.size === "small" })} htmlFor={id}>
         {props.label}
       </label>
       {type == "textarea" ? (
@@ -56,7 +64,7 @@ export function Input(props: InputProps) {
         />
       ) : (
         <input
-          className={`${field({ density: isCompact ? "compact" : "normal" })} ${
+          className={`${field({ density: props.size === "small" ? "small" : isCompact ? "compact" : "normal" })} ${
             props.className ?? ""
           }`.trim()}
           type={type || "text"}

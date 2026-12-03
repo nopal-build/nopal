@@ -4,6 +4,10 @@ We are a company focused on building homes for humans. Everything we do is open 
 
 This repo houses all our software that helps us communicate, learn and share knowledge as well as provides us a space to build software tooling that can help us manage projects, cost estimates and define wall assemblies.
 
+## License
+Licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later), unless noted otherwise in a specific package (see `crates/cli`, which is MIT-licensed).
+Copyright (C) 2024 Nopal, LLC.
+
 ## Tech Stack
 Remix for our front-end.
 

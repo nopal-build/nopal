@@ -60,10 +60,18 @@ export const FEATURE_NAMES = [
   "feeds",
   /** Taking or passing what someone without `feeds` suggests. */
   "suggestions",
-  /** The Budget under Costs: the estimate by line with its confidence,
-   * low, high and totals, and changing a line (Austin, 2026-09-29: "only
-   * visible to the guide"). A project shows it only once a budget has
-   * been started on it. */
+  /** Reading the Budget: every line's cost, confidence, low and high,
+   * its notes and its linked documents (ADR-033; Austin, 2026-12-02:
+   * "the idea is for this to be open book"). Everyone on a project has
+   * it. It shows the Budget tab once a budget has been started
+   * (`seesBudgetTab`); a Client gets that tab and never Costs. The tab
+   * grants no cost file and no reading. What a Client does get of costs is on the sheet: each
+   * document a guide linked to a line, by its confirmed vendor, kind,
+   * date and amount, and the file itself through the sheet's own gate
+   * (`newspaper.$folderId_.budget-file.$fileId.tsx`). */
+  "budgetSheet",
+  /** Writing the Budget: starting one, entries, splits, links, marks,
+   * payments, added and hidden lines. Guides only. Reading it is `budgetSheet`. */
   "budget",
   /** Pressing "Print an update" on the Efforts page, once a week (Austin,
    * 2026-10-01). A Guide (`people`) prints any time. See
@@ -81,12 +89,13 @@ const READING: Feature[] = ["efforts", "letters", "photos", "files", "costs", "l
  * Client gets Efforts, Photos, Files, the pen for a note, their own tap
  * and their own log (Austin, 2026-09-28: "clients should be able to mark
  * with the annotation"; moving, filing and confirming stay `edit`; Files
- * added 2026-11-03: "they need access to that tab", without costs). */
+ * added 2026-11-03: "they need access to that tab", without costs; the
+ * Budget to read, 2026-12-02, still without `costs`). */
 export const GROUP_FEATURES: Record<Group, readonly Feature[]> = {
-  Guide: [...READING, "marks", "steepTap", "steepReadings", "dailyLog", "edit", "people", "feeds", "suggestions", "budget", "print"],
-  Crafter: [...READING, "marks", "steepTap", "dailyLog", "edit", "feeds", "print"],
-  Observer: [...READING, "marks", "steepTap", "dailyLog", "print"],
-  Client: ["efforts", "letters", "photos", "files", "marks", "steepTap", "dailyLog", "feeds", "print"],
+  Guide: [...READING, "marks", "steepTap", "steepReadings", "dailyLog", "edit", "people", "feeds", "suggestions", "budgetSheet", "budget", "print"],
+  Crafter: [...READING, "marks", "steepTap", "dailyLog", "edit", "feeds", "budgetSheet", "print"],
+  Observer: [...READING, "marks", "steepTap", "dailyLog", "budgetSheet", "print"],
+  Client: ["efforts", "letters", "photos", "files", "marks", "steepTap", "dailyLog", "feeds", "budgetSheet", "print"],
 };
 
 /** The groups someone may give: every group for an admin; a Guide who

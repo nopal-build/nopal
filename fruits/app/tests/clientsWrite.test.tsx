@@ -311,16 +311,16 @@ describe("starting a letter as a client", () => {
     expect(LETTER_TO_TEAM_NOTE).not.toMatch(/—|\bhouse\b/);
   });
 
-  it("a client's desk has New letter and not Upload; their own draft has Edit and Delete, a guide's letter to them has neither", () => {
-    const row = (over: Record<string, unknown>) => ({ fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null, sentDate: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: false, pdf: null, ...over });
+  it("a client's desk has New letter and not Upload; their own draft opens at the desk and has Keep writing and Shred, a guide's letter to them has neither", () => {
+    const row = (over: Record<string, unknown>) => ({ fileId: "x", name: "x.md", title: "X", updatedAt: "2026-11-05T08:00:00Z", size: 10, sharedAt: null, contentHash: "h", purpose: null, sentDate: null, firstSentAt: null, sentCount: 0, sentHash: null, editedSinceSent: false, houses: null, fromHumanId: null, toHouse: null, writes: false, pdf: null, ...over });
     const rows = [
       row({ fileId: "ad", title: "Mine", fromHumanId: "clientA", toHouse: "guides", writes: true }),
-      row({ fileId: "g2c", title: "Theirs", sentDate: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
+      row({ fileId: "g2c", title: "Theirs", sentDate: "2026-11-04", firstSentAt: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
     ];
     const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows as never} manage={false} writes asClient onChanged={() => {}} />);
     expect(html).toContain("New letter");
     expect(html).not.toMatch(/Upload a letter|>Replace<|Share link|Send it first/);
-    expect((html.match(/data-letter-edit/g) ?? []).length).toBe(1);
+    expect((html.match(/data-letter-write/g) ?? []).length).toBe(1);
     expect(html).toContain('href="/newspaper/p/letter/ad"');
     expect((html.match(/data-letter-delete/g) ?? []).length).toBe(1);
     expect(html).toContain('href="/public/letter/g2c"');
@@ -331,7 +331,7 @@ describe("starting a letter as a client", () => {
     const client = renderToStaticMarkup(<LetterBrief fileId="l1" initial={initial} hasPurpose={false} withBrief={false} openByDefault />);
     expect(client).toContain("data-letter-talk");
     expect(client).not.toMatch(/The brief|Write the brief|Say what it is for first/);
-    const guide = renderToStaticMarkup(<LetterBrief fileId="l1" initial={initial} hasPurpose={false} openByDefault />);
+    const guide = renderToStaticMarkup(<LetterBrief fileId="l1" initial={initial} hasPurpose={false} openByDefault startWith="brief" />);
     expect(guide).toContain("Write the brief");
     expect(app("components/LetterWriting.tsx")).toContain('withBrief={writer !== "client"}');
     expect(app("routes/newspaper.$folderId_.letter.$fileId.tsx")).toContain("writer: writing.writer");

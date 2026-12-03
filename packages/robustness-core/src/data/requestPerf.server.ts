@@ -43,7 +43,7 @@
  * `recordGraphLogUsage` already follow, for the same reason.
  */
 import { RecordId } from "surrealdb";
-import { query, remove, upsert, formatRecord, defineTable, newRecordId, type Data } from "./generic.server";
+import { query, upsert, formatRecord, defineTable, newRecordId, type Data } from "./generic.server";
 import { runWithRequestPerfContext, type RequestPerfEventDraft } from "./requestPerfContext.server";
 
 export type PerfApp = "fruits" | "webapp";
@@ -341,30 +341,39 @@ const DEFAULT_REQUEST_RETENTION_DAYS = 14;
 /** Deletes requests (and their events) older than `retentionDays` — same
  * retention-window shape as `pruneOldGraphLogRuns`, just a shorter
  * default window since ordinary page-load volume is far higher than
- * GraphLog run volume (see the garden seed's write-volume question). Not
- * yet wired to a cron route — safe to call on-demand until it is. */
+ * GraphLog run volume (see the garden seed's write-volume question).
+ *
+ * Two set-based `DELETE ... RETURN BEFORE` statements, not a per-row
+ * SELECT+DELETE loop — the latter used to issue up to several thousand
+ * individual transactions, which is both slow (slow enough to blow past
+ * `runPerfPrune`'s own self-fetch timeout in `server.js`) and racy: with
+ * `nopal-fruits` running 2 machines, each running this same cron 44s
+ * after ITS OWN boot, two machines that boot around the same moment (a
+ * coordinated restart, not just the usual staggered rolling deploy) would
+ * both prune the same rows at once, and SurrealDB would throw repeated
+ * "Transaction conflict" errors as they raced each other row-by-row. The
+ * first statement's own `RETURN BEFORE` doubles as "which requests did
+ * this delete", so the second statement needs no separate SELECT either —
+ * two DB round trips total, independent of backlog size. */
 export async function pruneOldPerfRequests(
   retentionDays: number = DEFAULT_REQUEST_RETENTION_DAYS,
 ): Promise<{ deletedRequests: number; deletedEvents: number }> {
   await ensureTables();
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-  const requestsResult = await query<[PerfRequest[]]>(`SELECT id FROM perf_requests WHERE started_at < $cutoff`, {
-    cutoff,
-  });
-  const requests = (requestsResult?.[0] ?? []).map(formatRecord);
 
-  let deletedEvents = 0;
-  for (const r of requests) {
-    const eventsResult = await query<[PerfRequestEvent[]]>(
-      `SELECT id FROM perf_request_events WHERE request_id = $requestId`,
-      { requestId: r._id },
-    );
-    const events = (eventsResult?.[0] ?? []).map(formatRecord);
-    for (const ev of events) {
-      await remove("perf_request_events", ev._id);
-      deletedEvents++;
-    }
-    await remove("perf_requests", r._id);
-  }
-  return { deletedRequests: requests.length, deletedEvents };
+  const deletedRequestsResult = await query<[PerfRequest[]]>(
+    `DELETE perf_requests WHERE started_at < $cutoff RETURN BEFORE`,
+    { cutoff },
+  );
+  const deletedRequests = (deletedRequestsResult?.[0] ?? []).map(formatRecord);
+  if (deletedRequests.length === 0) return { deletedRequests: 0, deletedEvents: 0 };
+
+  const requestIds = deletedRequests.map((r) => r._id);
+  const deletedEventsResult = await query<[PerfRequestEvent[]]>(
+    `DELETE perf_request_events WHERE request_id IN $requestIds RETURN BEFORE`,
+    { requestIds },
+  );
+  const deletedEvents = (deletedEventsResult?.[0] ?? []).length;
+
+  return { deletedRequests: deletedRequests.length, deletedEvents };
 }

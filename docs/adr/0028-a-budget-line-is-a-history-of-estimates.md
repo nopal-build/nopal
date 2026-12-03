@@ -1,6 +1,6 @@
 # ADR-028 — A budget line is a history of estimates, and it is the guides'.
 
-**Status:** Accepted, 2026-09-29. Builds on ADR-020 and ADR-024.
+**Status:** Accepted, 2026-09-29. Builds on ADR-020 and ADR-024. Amended by ADR-033 (2026-12-02), which replaces the slug keys, "only the `budget` feature reads or writes it" and "estimates are not costs"; the append-only history and the arithmetic stand.
 
 **Context.** Campbell's first build estimate (2026-04-22) is a Notion table: 17 lines, each an estimate and a confidence from 0.3 to 0.9, with low and high worked out from the two. Where it is headed (Austin): consistent line items, an estimate and a confidence for each, and a slider back through time to see whether a number moved because we were wrong or because the scope changed. The slider is later; what this round owes it is that every change to a line is kept with its date, starting from the April numbers dated 4/22.
 

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Nopal — native macOS app (login + Vault browsing, with syncing to follow)"
+license.workspace = true
 
 [[bin]]
 name = "Nopal"

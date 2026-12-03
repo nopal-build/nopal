@@ -28,7 +28,10 @@ import { getUser } from "../modules/auth/auth.server";
 import { AppLayout } from "../components/AppLayout";
 import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { PinnedCard, PinnedCardWall } from "../components/stamps-candidates/PinnedCard";
-import { Mailbox } from "../components/stamps-candidates/Mailbox";
+import { Pack } from "../components/stamps-candidates/Pack";
+import { Envelope } from "../components/stamps-candidates/Envelope";
+import { OpenSheet } from "../components/stamps-candidates/OpenSheet";
+import { PaperPile } from "../components/stamps-candidates/PaperPile";
 import { SlopeGauge } from "../components/stamps-candidates/SlopeGauge";
 import { useSchemePref } from "../hooks/useSchemePref";
 import { Surface } from "stamps/Surface";
@@ -53,6 +56,9 @@ import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
+import { Ledger, LedgerRow, LedgerShare } from "stamps/Ledger";
+import { ink, margin as marginText, pen } from "stamps/ink.css";
+import { Switch } from "stamps/Switch";
 import { Select } from "stamps/Select";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
@@ -1491,6 +1497,15 @@ function FormInputsSection() {
             <Input label="Name" name="hide-label-demo" placeholder="Name" hideLabel />
           </div>
           <SpecimenCaption>{'<Input label="Name" hideLabel />'}</SpecimenCaption>
+          <Cluster gap={2} align="center">
+            <div style={{ width: "7rem" }}>
+              <Input label="Cost" name="small-input-demo" placeholder="41,000" size="small" hideLabel />
+            </div>
+            <div style={{ width: "7rem" }}>
+              <Select label="Based on" hideLabel name="small-input-demo-select" size="small" defaultValue="guess" options={[{ value: "guess", label: "guess" }, { value: "invoice", label: "invoice" }]} />
+            </div>
+          </Cluster>
+          <SpecimenCaption>{'<Input size="small" /> beside <Select size="small" />: a row of small fields, level with each other'}</SpecimenCaption>
         </Stack>
 
         <Stack gap={3}>
@@ -2091,6 +2106,11 @@ function SearchCollectionDemo() {
   );
 }
 
+function SwitchDemo() {
+  const [on, setOn] = useState(true);
+  return <Switch checked={on} onChange={setOn} label="Full cost of the home" />;
+}
+
 function CollectionsSection() {
   return (
     <Section id="collections" title="Collections">
@@ -2130,6 +2150,72 @@ function CollectionsSection() {
           </Disclosure>
         </Surface>
         <SpecimenCaption>{'<Disclosure summary={<span>Crouch Casita</span>}>…</Disclosure>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>Ledger</Code> and <Code>LedgerRow</Code> from{" "}
+          <Code>stamps/Ledger</Code>: a typed ledger. Rows of a name and a
+          few figures that line up down the page with no ruled cells. The
+          figure columns are counted in characters and sit against the right
+          edge, so a row inside a twirl-down still lines up; give the{" "}
+          <Code>Disclosure</Code> its <Code>flush</Code> prop there. On a
+          phone the name takes its own line and the labelled figures sit
+          under the number. <Code>ink</Code> from <Code>stamps/ink.css</Code>{" "}
+          colours a figure by what it is based on (guess, estimate, invoice,
+          paid), each with its night pair; <Code>pen</Code> is a person's
+          own handwriting and <Code>margin</Code> a small typed line code
+          worked out. Never put a worked-out figure in the pen.{" "}
+          <Code>LedgerShare</Code> wraps a row and draws its share of the
+          largest figure behind it, against the right edge; give it the
+          shares of the rows above and below and the ends curve into each
+          other.
+        </p>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "640px" }}>
+          <Ledger columns={["10ch", "10ch", "5ch", "10ch"]} label="A ledger">
+            <LedgerRow tone="head" name="" figures={[{ value: "yay!" }, { value: null }, { value: null }, { value: "oops" }]} />
+            <LedgerShare share={1} after={30 / 41}>
+            <Disclosure
+              flush
+              summary={
+                <LedgerRow tone="group" name="Site" figures={[{ label: "yay!", value: "$38,950" }, { value: "$41,000" }, { value: null }, { label: "oops", value: "$43,050" }]} />
+              }
+            >
+              <LedgerRow
+                name="Demo and remediation"
+                figures={[{ label: "yay!", value: "$38,950" }, { value: <span className={ink({ basis: "invoice" })}>$41,000</span> }, { value: "95%" }, { label: "oops", value: "$43,050" }]}
+              />
+              <p className={pen} style={{ margin: "0 0 2px 20px" }}>
+                Trent's final invoice. <span className={marginText}>Austin, Jul 14</span>
+              </p>
+              <p className={marginText} style={{ margin: "0 0 2px 20px" }}>
+                ✓ invoices $41,000
+              </p>
+            </Disclosure>
+            </LedgerShare>
+            <LedgerShare share={30 / 41} before={1}>
+            <LedgerRow
+              tone="group"
+              name="Taxes"
+              figures={[{ label: "yay!", value: "$24,000" }, { value: <span className={ink({ basis: "guess" })}>$30,000</span> }, { value: "80%" }, { label: "oops", value: "$36,000" }]}
+            />
+            </LedgerShare>
+            <LedgerRow tone="total" name="Total" figures={[{ label: "yay!", value: "$62,950" }, { value: "$71,000" }, { value: null }, { label: "oops", value: "$79,050" }]} />
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<Ledger columns={["10ch", "10ch", "5ch", "10ch"]}><LedgerRow name="Taxes" figures={[{ label: "yay!", value: "$24,000" }, …]} /></Ledger>'}</SpecimenCaption>
+        <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
+          {(["guess", "estimate", "invoice", "paid"] as const).map((basis) => (
+            <span key={basis} className={ink({ basis })}>
+              {basis}
+            </span>
+          ))}
+        </Cluster>
+        <SpecimenCaption>{'<span className={ink({ basis: "invoice" })}>$41,000</span>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
+          taking effect as it is flipped. A <Code>Checkbox</Code> is a choice
+          saved with a form; a row of <Code>Chip</Code>s picks one of several.
+        </p>
+        <SwitchDemo />
+        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Full cost of the home" />'}</SpecimenCaption>
       </Stack>
     </Section>
   );
@@ -2155,6 +2241,7 @@ function CandidatesSection() {
   const [full, setFull] = useState<DemoSlopeKey | null>(null);
   const [compact, setCompact] = useState<DemoSlopeKey | null>("uphill");
   const [flagUp, setFlagUp] = useState(false);
+  const [paper, setPaper] = useState<string | null>(null);
   const [params] = useSearchParams();
   const requested = params.get("demoTab");
   const tab = DEMO_TABS.find((t) => t === requested) ?? "efforts";
@@ -2184,19 +2271,34 @@ function CandidatesSection() {
 
         <Stack gap={3}>
           <SpecimenCaption>
-            Mailbox: always drawn, a flag that stands up filled when there is mail, never a number (the project page's letters). One ink,
-            a 3 unit line with round ends, the way SlopeGauge and the postage stamps are drawn. The third one toggles.
+            Pack: always drawn, a letter set in the top of it, filled, when one is waiting; never a number, and nothing that shows weight (the
+            project page's letters; it took the mailbox's place on 2026-11-30). One ink, a 3 unit line with round ends, the way SlopeGauge is
+            drawn. The third one toggles.
           </SpecimenCaption>
           <Cluster gap={10} align="flex-end">
-            <Mailbox flagUp={false} onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Mail. Nothing new." />
-            <Mailbox flagUp onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Mail. There is a letter you haven't opened." />
-            <Mailbox
-              flagUp={flagUp}
+            <Pack letterWaiting={false} onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. No letter waiting." />
+            <Pack letterWaiting onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. Someone left you a letter." />
+            <Pack
+              letterWaiting={flagUp}
               onOpen={() => setFlagUp((up) => !up)}
               label={<span className={textSize.xs}>Tap me</span>}
-              description="A mailbox whose flag toggles"
+              description="A pack whose letter comes and goes"
               height={160}
             />
+          </Cluster>
+        </Stack>
+
+        <Stack gap={3}>
+          <SpecimenCaption>
+            Envelope and OpenSheet: the Letters desk's paper. A sent letter is a sealed envelope, address side up: who it is from where a
+            return address goes, who it went to and its title where the address goes, a stamp, and the day it was sent as the postmark.
+            Your own has its stamp filled. A draft is a sheet lying open, with its folds and writing that stops partway. Both take a slight
+            lean and put whatever they are handed under the paper. Compared against PinnedCard, which is taped to a wall.
+          </SpecimenCaption>
+          <Cluster gap={6} align="flex-start">
+            <Envelope from="From Lucas" to="To the clients" title="Where the framing stands" href="#" sent="Sent Nov 12, 2026" tilt={-0.8} />
+            <Envelope from="From you" to="To the team" title="About the windows" href="#" sent="Sent Nov 14, 2026, updated" own tilt={0.6} />
+            <OpenSheet title="Notes for the walkthrough" href="#" to="To the clients" tilt={-0.5} />
           </Cluster>
         </Stack>
 
@@ -2228,6 +2330,26 @@ function CandidatesSection() {
               <p className={textSize.sm}>The sheet metal shop sent the invoice for the eave flashing and drip edge today. Net 30.</p>
             </PinnedCard>
           </PinnedCardWall>
+        </Stack>
+
+        <Stack gap={3}>
+          <SpecimenCaption>PaperPile: papers to look at while doing something else (the letter desk's brief, talk and outline). The first slip is what is under the pile, and shows unless a paper is up</SpecimenCaption>
+          <div style={{ minHeight: 320, maxWidth: 560 }}>
+            <PaperPile
+              aria-label="Demo papers"
+              under="Preview"
+              up={paper}
+              onUp={setPaper}
+              sheets={[
+                { key: "brief", label: "The brief", content: <p className={textSize.sm}>What the record says, to read before writing.</p> },
+                { key: "talk", label: "Talk it through", status: "writing…", content: <p className={textSize.sm}>The writer's own words.</p> },
+                { key: "outline", label: "The outline", content: <p className={textSize.sm}>The order the letter goes in.</p> },
+              ]}
+            />
+            <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
+              Whatever is here is covered while a sheet is up.
+            </p>
+          </div>
         </Stack>
       </Stack>
     </Section>
