@@ -32,6 +32,8 @@ import { loadProjectFiles, type ProjectFileRow } from "robustness-core/data/file
 import { FILING_KINDS } from "robustness-core/data/syncFiling.server";
 import { pageLogs, projectLogbook } from "robustness-core/data/citedLogs.server";
 import { loadBudget } from "robustness-core/data/budget.server";
+import { listBudgetLinks } from "robustness-core/data/budgetLinks.server";
+import { budgetPageFor, type BudgetPage } from "robustness-core/data/budgetSheet";
 import { currentSeedRound, listPacketFiles, listSeedQuestions } from "robustness-core/data/seedPackets.server";
 import { SeedPacket, SeedRoundQuiet, type SeedingForPage } from "../components/SeedPacket";
 import { BudgetView, type BudgetNames } from "../components/BudgetView";
@@ -137,7 +139,19 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // of `allowed` entirely rather than shown empty.
   const loadCellFolder = features.includes("sensorData") ? await findLoadCellAnalysisFolder(folder) : null;
   const boxHardwareFolder = features.includes("sensorData") ? await findBoxHardwareAnalysisFolder(folder) : null;
-  const allowed = tabsFor(features).filter((t) => t !== "sensorData" || !!loadCellFolder || !!boxHardwareFolder);
+  // The Budget is its own tab (ADR-033): everyone who reads the sheet
+  // gets it once a budget has been started; before that only whoever
+  // writes it, to start one. The sheet is one query, read here to know
+  // whether the tab exists.
+  // A read that failed is not "no budget": the tab stays and says so.
+  let budgetDown = false;
+  const sheet = features.includes("budgetSheet")
+    ? await loadBudget(folder._id).catch(() => {
+        budgetDown = true;
+        return null;
+      })
+    : null;
+  const allowed = tabsFor(features, { budgetStarted: !!sheet || budgetDown }).filter((t) => t !== "sensorData" || !!loadCellFolder || !!boxHardwareFolder);
   const tab = resolveProjectTab(new URL(request.url).searchParams.get("tab"), allowed);
   if (!tab) throw new Response("Not found", { status: 404 });
   const base = `/newspaper/${folder._id}`;
@@ -149,8 +163,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   // Only the open tab's data: the files are about ten queries.
   const tabFolders = TAB_FOLDERS[tab] ?? null;
-  const files: ProjectFileRow[] | null =
-    tabFolders && folder.folder_type === "project-n02" ? rowsForReader(await loadProjectFiles(folder), features) : null;
+  const allFiles = tabFolders && folder.folder_type === "project-n02" ? await loadProjectFiles(folder) : null;
+  const files: ProjectFileRow[] | null = allFiles ? rowsForReader(allFiles, features) : null;
   const logbook = tab === "logbook" ? await projectLogbook(folder) : null;
   // The Letters tab (`letters.server.ts`): the list for
   // everyone with the tab; upload, replace and the share switch for a
@@ -249,9 +263,6 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     }
   }
 
-  // The Budget: a view under Costs for the `budget` feature (Guides).
-  // A typed URL without the feature is refused like a tab; the link only
-  // shows once a budget has been started (features.ts, `budget`).
   const sensorData: SensorDataTab | null =
     tab === "sensorData" && loadCellFolder
       ? await loadSensorDataTab(loadCellFolder, new URL(request.url).searchParams.get("run"))
@@ -261,12 +272,22 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       ? await loadBoxHardwareDataTab(boxHardwareFolder, new URL(request.url).searchParams.get("boxRun"))
       : null;
 
-  const budgetView = tab === "costs" && new URL(request.url).searchParams.get("view") === "budget";
-  if (budgetView && !features.includes("budget")) throw new Response("Not found", { status: 404 });
-  const budget = tab === "costs" && features.includes("budget") ? await loadBudget(folder._id) : null;
+  // The Budget tab's page. A reader without `costs` is sent no cost
+  // file row here either: `budgetPageFor` narrows what a linked document
+  // says to them.
+  const canBudget = features.includes("budget");
+  let budget: BudgetPage | null = null;
   const budgetNames: BudgetNames = {};
-  if (budget) {
-    const ids = [...new Set(budget.lines.flatMap((l) => l.history.map((h) => h.author_human_id)))];
+  const links = sheet && tab === "budget" ? await listBudgetLinks(folder._id).catch(() => null) : [];
+  // The sheet without its documents is not the sheet: say it didn't load.
+  if (links === null) budgetDown = true;
+  if (sheet && links && tab === "budget") {
+    // The cost rows are about ten queries: read only when a document is
+    // linked, or for the guide's list to pick from.
+    const costRows = (links.length > 0 || canBudget) && folder.folder_type === "project-n02" ? await loadProjectFiles(folder) : [];
+    budget = budgetPageFor({ sheet, links, rows: costRows, features });
+    // From the page as this reader gets it: no name for a hidden line's history.
+    const ids = [...new Set(budget.sheet.groups.flatMap((g) => [...g.ownHistory, ...g.lines.flatMap((l) => l.history)].map((h) => h.authorHumanId)))];
     for (const h of await getHumansById(ids)) budgetNames[h._id] = firstName(h);
   }
   // Only a role on the list marks: /api/graphlog/marks refuses a share
@@ -384,11 +405,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     sensorData,
     boxHardwareData,
     seeding,
-    budgetView,
     budget,
+    budgetDown,
     budgetNames,
     print,
-    canBudget: features.includes("budget"),
+    canBudget,
     // Sharing the Efforts page by link: Admin/Super only, on a project
     // (`newspaperShare.server.ts`). Null hides the control.
     share: isStaff(user) && (await isProjectFolder(folder)) ? { sharedAt: folder.newspaper_shared_at ?? null } : null,
@@ -568,7 +589,7 @@ function Logbook({
 }
 
 export default function NewspaperRoute() {
-  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterStartFrom, mail, openBills, sensorData, boxHardwareData, seeding, budgetView, budget, budgetNames, canBudget, print } =
+  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterStartFrom, mail, openBills, sensorData, boxHardwareData, seeding, budget, budgetDown, budgetNames, canBudget, print } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const { manifest, body, galleryFolders, loadCellGraphs } = project;
@@ -799,21 +820,10 @@ export default function NewspaperRoute() {
           {tab === "efforts" && (
             <ProjectView body={body} galleryFolders={galleryFolders} loadCellGraphs={loadCellGraphs} annotations={annotations} />
           )}
-          {tab === "costs" && canBudget && (
-            <p className={textSize.sm} style={{ marginBottom: 12 }}>
-              {budgetView ? (
-                <Link to={`/newspaper/${folder._id}?tab=costs`}>Receipts</Link>
-              ) : budget ? (
-                <Link to={`/newspaper/${folder._id}?tab=costs&view=budget`}>Budget</Link>
-              ) : (
-                <Link to={`/newspaper/${folder._id}?tab=costs&view=budget`}>Start a budget</Link>
-              )}
-            </p>
+          {tab === "budget" && (
+            <BudgetView projectFolderId={folder._id} budget={budget} down={budgetDown} canStart={canBudget} names={budgetNames} onChanged={() => revalidator.revalidate()} />
           )}
-          {budgetView && (
-            <BudgetView projectFolderId={folder._id} budget={budget} names={budgetNames} onChanged={() => revalidator.revalidate()} />
-          )}
-          {files && tabFolders && !budgetView && (
+          {files && tabFolders && (
             <ProjectFilesView
               projectFolderId={folder._id}
               rows={files}

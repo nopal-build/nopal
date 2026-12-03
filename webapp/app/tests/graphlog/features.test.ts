@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { GROUPS, GROUP_FEATURES, featuresOf, groupOf, type Feature, type Group } from "robustness-core/data/features";
 import { changedHumans, promotionRefusal, resolveRole } from "robustness-core/data/projectSharing.server";
-import { isReachablePhoto, resolveProjectTab, rowsForReader, seesSuggestions, servedFileIds, tabsFor } from "robustness-core/data/projectView.server";
+import { isReachablePhoto, resolveProjectTab, rowsForReader, seesBudgetTab, seesSuggestions, servedFileIds, tabsFor } from "robustness-core/data/projectView.server";
 import type { ProjectFileRow } from "robustness-core/data/fileFolders.server";
 
 const row = (id: string, folders: ProjectFileRow["folders"], cost: ProjectFileRow["cost"] = null): ProjectFileRow =>
@@ -39,7 +39,7 @@ describe("the groups", () => {
   it("test 9: a Guide reaches what an Owner did, a Crafter what a Crafter did", () => {
     const guide = resolveRole("Owner");
     expect(guide).toMatchObject({ isOwner: true, guiding: true });
-    expect(tabsFor(guide.features)).toEqual(["efforts", "letters", "photos", "files", "sensorData", "costs", "logbook", "suggestions"]);
+    expect(tabsFor(guide.features)).toEqual(["efforts", "letters", "photos", "files", "sensorData", "budget", "costs", "logbook", "suggestions"]);
     expect(guide.features).toEqual(expect.arrayContaining(["marks", "steepTap", "steepReadings", "dailyLog"]));
 
     const crafter = resolveRole("Crafter");
@@ -58,9 +58,36 @@ describe("the groups", () => {
     for (const f of ["edit", "feeds", "suggestions"] as Feature[]) expect(observer.features).not.toContain(f);
   });
 
-  it("only a Guide reaches the Budget (2026-09-29), and it is a view under Costs, not a tab", () => {
+  it("only a Guide writes the Budget; everyone on a project reads it (ADR-033)", () => {
     expect(GROUPS.filter((g) => featuresOf(g).includes("budget"))).toEqual(["Guide"]);
-    expect(tabsFor(featuresOf("Guide"))).not.toContain("budget");
+    expect(GROUPS.filter((g) => featuresOf(g).includes("budgetSheet"))).toEqual([...GROUPS]);
+  });
+
+  it("the Budget is its own tab: everyone once one is started, only a Guide before, to start it", () => {
+    for (const g of GROUPS) {
+      expect(tabsFor(featuresOf(g), { budgetStarted: true })).toContain("budget");
+      expect(seesBudgetTab(featuresOf(g), false)).toBe(g === "Guide");
+      expect(tabsFor(featuresOf(g)).includes("budget")).toBe(g === "Guide");
+      // A typed URL is refused like any tab that isn't given.
+      if (g !== "Guide") expect(resolveProjectTab("budget", tabsFor(featuresOf(g)))).toBeNull();
+    }
+    // It sits before Costs, and reading without `budgetSheet` gives no tab.
+    expect(tabsFor(featuresOf("Crafter"), { budgetStarted: true })).toEqual(["efforts", "letters", "photos", "files", "sensorData", "budget", "costs", "logbook"]);
+    expect(seesBudgetTab(["budget"], true)).toBe(false);
+  });
+
+  it("a Client gets the Budget tab and never Costs, and the tab brings no cost file with it", () => {
+    const client = featuresOf("Client");
+    expect(client).not.toContain("costs");
+    expect(tabsFor(client, { budgetStarted: true })).toEqual(["efforts", "letters", "photos", "files", "budget"]);
+    expect(resolveProjectTab("costs", tabsFor(client, { budgetStarted: true }))).toBeNull();
+    // The rows a Client is sent, and the ids the file gates serve, hold
+    // no cost file and nothing Unsorted, budget or no budget.
+    const sent = rowsForReader(rows, client);
+    expect(sent.some((r) => r.folders.includes("costs") || r.folders.includes("unsorted"))).toBe(false);
+    expect(sent.every((r) => r.cost === null)).toBe(true);
+    expect(Object.keys(servedFileIds(rows, client))).toEqual(sent.map((r) => r.fileId));
+    for (const r of rows.filter((x) => x.folders.includes("costs"))) expect(isReachablePhoto(r, client)).toBe(false);
   });
 
   it("only a Guide takes suggestions; everyone but an Observer feeds the project", () => {

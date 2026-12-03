@@ -43,6 +43,7 @@ import { getHumanByEmail } from "robustness-core/data/humans.server";
 import { getProjectSharing, guidesAny, listProjectsFor } from "robustness-core/data/projectSharing.server";
 import { ensureVaultRootFolders } from "robustness-core/data/vault.server";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
+import { loadBudget } from "robustness-core/data/budget.server";
 import { getDailyLogCards, listCardsForProject } from "robustness-core/data/dailyLog.server";
 import { listSuggestionMarks, listUnreadMarks, pageMarkUnits } from "robustness-core/data/graphLogMarks.server";
 import { pageHash } from "robustness-core/data/pageBody.server";
@@ -425,18 +426,24 @@ if (creator !== guide.id) {
 // An admin wipes; a guide and a crafter cannot.
 await hit(guide.cookie, "seed: the push route is gone, even for a guide", "POST", "/api/graphlog/seed", 404, { projectFolderId: ownId, days: [] });
 
-// ── The Budget (2026-09-29): a view under Costs for Guides alone ────────
-// The project may already have a budget (a start is refused twice), so
-// the walk asserts the doors and never writes a line.
-await hit(guide.cookie, "budget: the guide opens the view", "GET", `/newspaper/${ownId}?tab=costs&view=budget`, 200);
+// ── The Budget (2026-09-29; ADR-033, 2026-12-02): guides write it, and
+// everyone on the project reads it once one has been started ───────────
+// The project may or may not have a budget, so the walk asserts the
+// doors that hold either way and never writes a line. The sheet's own
+// walk, on a project seeded for it, is `budget-walk.ts --check`.
+await hit(guide.cookie, "budget: the guide opens the tab", "GET", `/newspaper/${ownId}?tab=budget`, 200);
+const started = (await loadBudget(ownId)) !== null;
 for (const [who, label] of [[crafter, "a crafter"], [client, "a client"]] as const) {
-  await hit(who.cookie, `budget: ${label} typing the URL`, "GET", `/newspaper/${ownId}?tab=costs&view=budget`, 404);
+  // Before a budget is started only a guide sees a way to start one.
+  await hit(who.cookie, `budget: ${label} typing the URL, ${started ? "started" : "not started"}`, "GET", `/newspaper/${ownId}?tab=budget`, started ? 200 : 404);
   // Both are on the project, so the API says 403, not 404 (a 404 is for
   // someone with no role at all).
-  await hit(who.cookie, `budget: ${label} on the API`, "POST", "/api/budget", 403, { act: "change", projectFolderId: ownId, key: "hvac", estimate: 1 });
+  for (const act of ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "link", "unlink"]) {
+    await hit(who.cookie, `budget: ${label} can't ${act}`, "POST", "/api/budget", 403, { act, projectFolderId: ownId, target: "systems.hvac", lineId: "systems.hvac", groupId: "systems", amount: 1, confidence: 1, basis: "guess" });
+  }
 }
-await hit(guide.cookie, "budget: a line nobody started", "POST", "/api/budget", 404, { act: "change", projectFolderId: ownId, key: "no-such-line", estimate: 1 });
-await hit(guide.cookie, "budget: a table that doesn't fit is refused", "POST", "/api/budget", 400, { act: "start", projectFolderId: ownId, asOf: "2026-04-22", table: "| line item | cost estimate | confidence |\n|---|---|---|\n| solar | $1 | 0.5 |\n" });
+await hit(guide.cookie, "budget: a line that isn't on the list", "POST", "/api/budget", 0, { act: "entry", projectFolderId: ownId, target: "no-such-line", amount: 1, confidence: 1, basis: "guess" });
+await hit(guide.cookie, "budget: an act nobody knows", "POST", "/api/budget", 400, { act: "change", projectFolderId: ownId });
 
 // ── Seed packets (2026-09-30): a packet is its owner's and the Guides' ───
 // The guide opens a round; the client adds a file; nobody but the client
