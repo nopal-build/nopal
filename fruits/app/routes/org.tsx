@@ -296,8 +296,10 @@ function HolidayRow({ holiday }: { holiday: OrganizationHoliday }) {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
   return (
-    <Cluster gap={3} align="center" style={{ justifyContent: "space-between" }}>
-      <span className={textSize.sm}>
+    // One line, on the text's baseline: a long holiday wraps inside its own
+    // span rather than pushing "Remove" onto a line of its own.
+    <Cluster gap={3} align="baseline" wrap={false} style={{ justifyContent: "space-between" }}>
+      <span className={textSize.sm} style={{ minWidth: 0 }}>
         {formatHolidayRange(holiday)} — {holiday.name}
       </span>
       <fetcher.Form method="post">
@@ -324,16 +326,23 @@ function AddHolidayForm() {
   return (
     <fetcher.Form method="post" ref={formRef}>
       <input type="hidden" name="intent" value="add-holiday" />
-      <Cluster gap={2} align="center">
-        <Input type="date" label="Date" name="date" required />
-        <span className={textSize.sm} style={subtle}>
-          to
-        </span>
-        <Input type="date" label="End date (optional)" name="endDate" />
+      {/* A row of `small` fields beside a `compact` button. Aligned from
+          the top, with the button dropped to the bottom, rather than the
+          usual `flex-end`: a stamps date field is 2px taller than a text
+          field, so `flex-end` would step the "Holiday" label down 2px
+          from the other two. */}
+      <Cluster gap={2} align="flex-start">
+        <Input size="small" type="date" label="Date" name="date" required />
+        <Input size="small" type="date" label="End date (optional)" name="endDate" />
         <div style={{ flex: "1 1 160px" }}>
-          <Input label="Holiday" name="name" placeholder="e.g. New Year's Day" required />
+          <Input size="small" label="Holiday" name="name" placeholder="e.g. New Year's Day" required />
         </div>
-        <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={pending}>
+        <button
+          type="submit"
+          className={button({ variant: "secondary", size: "compact" })}
+          style={{ alignSelf: "flex-end" }}
+          disabled={pending}
+        >
           Add holiday
         </button>
       </Cluster>
