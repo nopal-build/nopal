@@ -407,8 +407,9 @@ function AddSchedulerMemberForm({ schedulerId, options }: { schedulerId: string;
 }
 
 /** One scheduler, drawn as a unit inside the Meeting schedulers box: a
- * bordered card whose title row carries its name and "Delete scheduler",
- * ruled off from its people and the "Add a person" row underneath. The
+ * bordered card whose title row carries its name, a link to its public
+ * page and "Delete scheduler", ruled off from its people and the "Add a
+ * person" row underneath. The
  * title row sits on `fieldBg`: white in light mode, and the card's own
  * colour in dark mode. Not `surfaceInset`: in dark mode the quiet
  * "Delete scheduler" link drops to 1.5:1 against it. */
@@ -423,10 +424,10 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
   return (
     // `overflow: hidden` keeps the title row's white inside the rounded corners.
     <div className={surfaceBorderOnly} style={{ overflow: "hidden" }}>
+      {/* Wraps: on a phone the two links drop under the name. */}
       <Cluster
         gap={3}
         align="baseline"
-        wrap={false}
         className={sprinkles({ px: 4, py: 2 })}
         style={{
           justifyContent: "space-between",
@@ -435,22 +436,33 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
         }}
       >
         <h3 className={`${textSize.base} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>{scheduler.name}</h3>
-        <fetcher.Form
-          method="post"
-          onSubmit={(e) => {
-            if (!window.confirm(`Delete the "${scheduler.name}" scheduler? This can't be undone.`)) e.preventDefault();
-          }}
-        >
-          <input type="hidden" name="intent" value="delete-scheduler" />
-          <input type="hidden" name="id" value={scheduler.id} />
-          <button
-            type="submit"
+        <Cluster gap={3} align="baseline" wrap={false}>
+          {/* The page anyone can open, no login (`public.scheduler.$schedulerId.tsx`). */}
+          <a
+            href={`/public/scheduler/${scheduler.id}`}
+            target="_blank"
+            rel="noreferrer"
             className={`${button({ variant: "quiet" })} ${textSize.xs} ${sprinkles({ whiteSpace: "nowrap" })}`}
-            disabled={pending}
           >
-            Delete scheduler
-          </button>
-        </fetcher.Form>
+            Public page
+          </a>
+          <fetcher.Form
+            method="post"
+            onSubmit={(e) => {
+              if (!window.confirm(`Delete the "${scheduler.name}" scheduler? This can't be undone.`)) e.preventDefault();
+            }}
+          >
+            <input type="hidden" name="intent" value="delete-scheduler" />
+            <input type="hidden" name="id" value={scheduler.id} />
+            <button
+              type="submit"
+              className={`${button({ variant: "quiet" })} ${textSize.xs} ${sprinkles({ whiteSpace: "nowrap" })}`}
+              disabled={pending}
+            >
+              Delete scheduler
+            </button>
+          </fetcher.Form>
+        </Cluster>
       </Cluster>
       <Stack gap={3} className={sprinkles({ p: 4 })}>
         <Stack gap={2}>

@@ -69,6 +69,7 @@
     "./data/graphStructure.server": "./src/data/graphStructure.server.ts",
     "./data/humans.server": "./src/data/humans.server.ts",
     "./data/organizations.server": "./src/data/organizations.server.ts",
+    "./data/schedulerSlots": "./src/data/schedulerSlots.ts",
     "./data/steepReadings.server": "./src/data/steepReadings.server.ts",
     "./data/seed.server": "./src/data/seed.server.ts",
     "./data/sow.server": "./src/data/sow.server.ts",
