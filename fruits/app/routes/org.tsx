@@ -43,6 +43,7 @@ import type { Group } from "robustness-core/data/features";
 import { navFor } from "../data/nav.server";
 import { AppLayout } from "../components/AppLayout";
 import { NameAndEmail } from "../components/ProjectPeople";
+import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { CenterContent } from "stamps/CenterContent";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
@@ -75,6 +76,16 @@ async function requireOrgAccess(request: Request) {
 }
 
 type OrgMember = { id: string; name: string; email: string; role: Group };
+
+// The Members box's two cards (`?tab=`). Clients is the default, so it
+// lives at the bare `/org`; anything unrecognised falls back to it.
+type MembersTab = "clients" | "guides";
+const MEMBERS_TABS: { key: MembersTab; label: string; to: string }[] = [
+  { key: "clients", label: "Clients", to: "/org" },
+  { key: "guides", label: "Guides", to: "/org?tab=guides" },
+];
+// Tall enough for about ten rows before the box scrolls.
+const MEMBERS_BOX_MAX_HEIGHT = 360;
 type SchedulerView = { id: string; name: string; members: OrgMember[] };
 
 function asOrgMember(human: Human, role: Group): OrgMember {
@@ -84,6 +95,7 @@ function asOrgMember(human: Human, role: Group): OrgMember {
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await requireOrgAccess(request);
   const url = new URL(request.url);
+  const tab: MembersTab = url.searchParams.get("tab") === "guides" ? "guides" : "clients";
   return withRequestPerf(
     { app: "fruits", route: url.pathname, method: request.method, humanId: user._id },
     async () => {
@@ -114,6 +126,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
       // booking purposes, so they're never offered there.
       const guides = members.filter((m) => m.role === "Guide");
       const guideIds = new Set(guides.map((g) => g.id));
+      // The Clients tab is everyone who isn't a Guide, so a Crafter or
+      // Observer still shows up somewhere (their `Badge` says which).
+      const clients = members.filter((m) => m.role !== "Guide");
       const addGuideCandidates: SelectOption[] = allHumans
         .filter((h) => !guideIds.has(h._id))
         .map((h) => ({ value: h._id, label: h.name ? `${h.name} (${h.email})` : h.email }))
@@ -134,7 +149,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
         organizationName: organization?.name ?? DEFAULT_TITLE_NAME,
         isAdmin: isStaff(user),
         holidays,
-        members,
+        tab,
+        clients,
         guides,
         addGuideCandidates,
         schedulers,
@@ -421,11 +437,11 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
   );
 }
 
-/** One row of the combined Organization members list: name/email, their
- * role as a `Badge`, and — for an admin viewing a current Guide — a
- * "Remove as Guide" action right there inline, rather than a second,
- * separate Guides-only list. `action`'s own `remove-guide` re-checks
- * `isStaff` regardless of whether this button is even rendered. */
+/** One row of the Members box: name/email, their role as a `Badge`, and
+ * — for an admin viewing a current Guide (the Guides tab) — a "Remove as
+ * Guide" action right there inline. `action`'s own `remove-guide`
+ * re-checks `isStaff` regardless of whether this button is even
+ * rendered. */
 function MemberRow({ member, isAdmin }: { member: OrgMember; isAdmin: boolean }) {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
@@ -453,11 +469,12 @@ function MemberRow({ member, isAdmin }: { member: OrgMember; isAdmin: boolean })
   );
 }
 
-/** Every current org member, combined into one listing — directly
- * answers "it's not clear who is currently a part of an organization",
- * and (for an admin) doubles as where a Guide gets removed; adding one
- * happens from the page header's "Add a Guide" button/modal instead,
- * since it can name someone not on this list at all yet. */
+/** One tab's worth of current org members (Clients or Guides) — between
+ * them they directly answer "it's not clear who is currently a part of
+ * an organization", and (for an admin) the Guides tab doubles as where a
+ * Guide gets removed; adding one happens from the page header's "Add a
+ * Guide" button/modal instead, since it can name someone not on either
+ * list at all yet. */
 function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: boolean }) {
   if (members.length === 0) {
     return (
@@ -558,7 +575,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, holidays, members, guides, addGuideCandidates, schedulers } =
+  const { organizationName, isAdmin, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -590,9 +607,9 @@ export default function Org() {
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Members</h2>
-            <Surface className={sprinkles({ p: 5 })}>
-              <MembersList members={members} isAdmin={isAdmin} />
-            </Surface>
+            <CardTabs tabs={MEMBERS_TABS} active={tab} label="Members" maxHeight={MEMBERS_BOX_MAX_HEIGHT}>
+              <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+            </CardTabs>
           </Stack>
 
           <Stack gap={3}>
