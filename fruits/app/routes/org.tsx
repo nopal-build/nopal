@@ -48,6 +48,7 @@ import { CenterContent } from "stamps/CenterContent";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
 import { Surface } from "stamps/Surface";
+import { surfaceBorderOnly } from "stamps/surface.css";
 import { Input } from "stamps/Input";
 import { Select, type SelectOption } from "stamps/Select";
 import { Badge } from "stamps/Badge";
@@ -359,7 +360,7 @@ function SchedulerMemberRow({ schedulerId, member }: { schedulerId: string; memb
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
   return (
-    <Cluster gap={3} align="center" style={{ justifyContent: "space-between" }}>
+    <Cluster gap={3} align="baseline" wrap={false} style={{ justifyContent: "space-between" }}>
       <NameAndEmail name={member.name} email={member.email} />
       <fetcher.Form method="post">
         <input type="hidden" name="intent" value="remove-scheduler-member" />
@@ -405,6 +406,12 @@ function AddSchedulerMemberForm({ schedulerId, options }: { schedulerId: string;
   );
 }
 
+/** One scheduler, drawn as a unit inside the Meeting schedulers box: a
+ * bordered card whose title row carries its name and "Delete scheduler",
+ * ruled off from its people and the "Add a person" row underneath. The
+ * title row sits on `fieldBg`: white in light mode, and the card's own
+ * colour in dark mode. Not `surfaceInset`: in dark mode the quiet
+ * "Delete scheduler" link drops to 1.5:1 against it. */
 function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides: OrgMember[] }) {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
@@ -414,23 +421,38 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
     .map((m) => ({ value: m.id, label: m.name }));
 
   return (
-    <Surface className={sprinkles({ p: 5 })}>
-      <Stack gap={3}>
-        <Cluster gap={3} align="center" style={{ justifyContent: "space-between" }}>
-          <span className={`${textSize.base} ${sprinkles({ fontWeight: "bold" })}`}>{scheduler.name}</span>
-          <fetcher.Form
-            method="post"
-            onSubmit={(e) => {
-              if (!window.confirm(`Delete the "${scheduler.name}" scheduler? This can't be undone.`)) e.preventDefault();
-            }}
+    // `overflow: hidden` keeps the title row's white inside the rounded corners.
+    <div className={surfaceBorderOnly} style={{ overflow: "hidden" }}>
+      <Cluster
+        gap={3}
+        align="baseline"
+        wrap={false}
+        className={sprinkles({ px: 4, py: 2 })}
+        style={{
+          justifyContent: "space-between",
+          background: semanticColors.fieldBg,
+          borderBottom: `1px solid ${semanticColors.surfaceBorder}`,
+        }}
+      >
+        <h3 className={`${textSize.base} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>{scheduler.name}</h3>
+        <fetcher.Form
+          method="post"
+          onSubmit={(e) => {
+            if (!window.confirm(`Delete the "${scheduler.name}" scheduler? This can't be undone.`)) e.preventDefault();
+          }}
+        >
+          <input type="hidden" name="intent" value="delete-scheduler" />
+          <input type="hidden" name="id" value={scheduler.id} />
+          <button
+            type="submit"
+            className={`${button({ variant: "quiet" })} ${textSize.xs} ${sprinkles({ whiteSpace: "nowrap" })}`}
+            disabled={pending}
           >
-            <input type="hidden" name="intent" value="delete-scheduler" />
-            <input type="hidden" name="id" value={scheduler.id} />
-            <button type="submit" className={`${button({ variant: "quiet" })} ${textSize.xs}`} disabled={pending}>
-              Delete scheduler
-            </button>
-          </fetcher.Form>
-        </Cluster>
+            Delete scheduler
+          </button>
+        </fetcher.Form>
+      </Cluster>
+      <Stack gap={3} className={sprinkles({ p: 4 })}>
         <Stack gap={2}>
           {scheduler.members.length === 0 ? (
             <p className={subtleText} style={subtle}>
@@ -442,7 +464,7 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
         </Stack>
         <AddSchedulerMemberForm schedulerId={scheduler.id} options={options} />
       </Stack>
-    </Surface>
+    </div>
   );
 }
 
@@ -481,9 +503,9 @@ function MemberRow({ member, isAdmin }: { member: OrgMember; isAdmin: boolean })
 /** One tab's worth of current org members (Clients or Guides) — between
  * them they directly answer "it's not clear who is currently a part of
  * an organization", and (for an admin) the Guides tab doubles as where a
- * Guide gets removed; adding one happens from the page header's "Add a
- * Guide" button/modal instead, since it can name someone not on either
- * list at all yet. */
+ * Guide gets removed; adding one happens from the "Add a Guide" link
+ * under the Guides list (a modal), since it can name someone not on
+ * either list at all yet. */
 function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: boolean }) {
   if (members.length === 0) {
     return (
@@ -501,7 +523,8 @@ function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: bool
   );
 }
 
-/** The page header's "Add a Guide" modal content — every Human not
+/** The "Add a Guide" modal's content (opened from the link under the
+ * Guides tab's list) — every Human not
  * already a Guide (including someone not an org member at all yet;
  * `setOrganizationMemberRole` adds them on the spot), picked from a
  * `Select` since the roster is small. Closes its own modal via `onAdded`
@@ -568,7 +591,7 @@ function CreateSchedulerForm() {
       <input type="hidden" name="intent" value="create-scheduler" />
       <Cluster gap={2} align="center">
         <div style={{ flex: "1 1 220px" }}>
-          <Input label="Scheduler name" hideLabel name="name" placeholder="e.g. Potential Lead" required />
+          <Input size="small" label="Scheduler name" hideLabel name="name" placeholder="e.g. Potential Lead" required />
         </div>
         <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={pending}>
           New scheduler
@@ -593,16 +616,9 @@ export default function Org() {
     <AppLayout>
       <CenterContent maxWidth={680}>
         <Stack gap={8}>
-          <Cluster gap={4} align="flex-start" style={{ justifyContent: "space-between" }}>
-              <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>
-                {organizationName} {ORG_TERM}
-              </h1>
-            {isAdmin && (
-              <button type="button" className={button({ variant: "secondary" })} onClick={() => setAddGuideOpen(true)}>
-                Add a Guide
-              </button>
-            )}
-          </Cluster>
+          <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>
+            {organizationName} {ORG_TERM}
+          </h1>
 
           <Modal open={addGuideOpen} onClose={() => setAddGuideOpen(false)} title="Add a Guide">
             <Stack gap={3}>
@@ -617,7 +633,20 @@ export default function Org() {
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Members</h2>
             <CardTabs tabs={MEMBERS_TABS} active={tab} label="Members" maxHeight={MEMBERS_BOX_MAX_HEIGHT}>
-              <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+              <Stack gap={4}>
+                <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+                {/* A link, not a header button: adding a Guide is rare. */}
+                {tab === "guides" && isAdmin && (
+                  <button
+                    type="button"
+                    className={`${button({ variant: "quiet" })} ${textSize.sm}`}
+                    style={{ alignSelf: "flex-start" }}
+                    onClick={() => setAddGuideOpen(true)}
+                  >
+                    Add a Guide
+                  </button>
+                )}
+              </Stack>
             </CardTabs>
           </Stack>
 
@@ -641,12 +670,22 @@ export default function Org() {
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Meeting schedulers</h2>
-            <Stack gap={3}>
-              {schedulers.map((s) => (
-                <SchedulerCard key={s.id} scheduler={s} guides={guides} />
-              ))}
-              <CreateSchedulerForm />
-            </Stack>
+            <Surface className={sprinkles({ p: 5 })}>
+              <Stack gap={4}>
+                {schedulers.length === 0 ? (
+                  <p className={subtleText} style={subtle}>
+                    None yet.
+                  </p>
+                ) : (
+                  <Stack gap={3}>
+                    {schedulers.map((s) => (
+                      <SchedulerCard key={s.id} scheduler={s} guides={guides} />
+                    ))}
+                  </Stack>
+                )}
+                <CreateSchedulerForm />
+              </Stack>
+            </Surface>
           </Stack>
         </Stack>
       </CenterContent>
