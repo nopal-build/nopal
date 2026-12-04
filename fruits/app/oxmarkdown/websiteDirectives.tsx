@@ -5,6 +5,15 @@
  * First real consumer here: the Stamps guide's `scratch` playground
  * (`/maker/stamps/scratch`, `routes/maker_.stamps_.scratch.tsx`).
  *
+ * NOT A VARIANT OF ITS OWN (2026-12-03). These directives began on the
+ * `/v2` website and are now one part of the single Nopal vocabulary every
+ * Nopal surface renders -- see `nopalDirectives.tsx` and
+ * `oxmarkdown-core`'s `variants.ts`. A page, route or component never
+ * calls `buildWebsiteDirectiveRegistry` itself; it calls
+ * `buildNopalDirectiveRegistry`, which builds on this. The "website-page-
+ * only" wording below is the history of where each one was first needed,
+ * not a rule about where it may be written.
+ *
  * `/v2` website-page-only directives, registered via `OxRenderer`'s
  * existing caller-supplied `DirectiveRegistry` mechanism
  * (`directiveRegistry.ts`) — none of these need raw mdast children (unlike
@@ -714,6 +723,11 @@ export function buildWebsiteDirectiveRegistry(opts: {
    * by the Vault website editor's / `/maker/stamps/scratch` guide's own
    * preview toggle; leave undefined for the real public `/v2` page. */
   forcedScheme?: "light" | "dark";
+  /** The rest of the Nopal vocabulary (`nopalDirectives.tsx`), folded into
+   * this same registry object so a file drawn through `::include-ox{...}`
+   * or a Card drawn through `::daily-log{...}` knows every name the page
+   * around it does. An entry here never replaces one of this file's own. */
+  extend?: DirectiveRegistry;
 }): DirectiveRegistry {
   const includes = opts.includes ?? {};
   // Real cycle detection -- `chain` is every `file` already an ancestor
@@ -753,6 +767,8 @@ export function buildWebsiteDirectiveRegistry(opts: {
   // (only ever INVOKED later at render time), can close over this SAME
   // object to spread into each nested call's own registry.
   const registry: DirectiveRegistry = {
+    ...opts.extend,
+
     section({ attrs, children, resolveSwatchRole }) {
       const surface = resolveSwatchRole({ role: "surface", explicit: attrs.surface, palette: attrs.palette });
       return (
@@ -1090,7 +1106,10 @@ export function buildWebsiteDirectiveRegistry(opts: {
             <span className="website-daily-log-embed-project">{entry.projectName}</span>
             <span className="website-daily-log-embed-date">{entry.date}</span>
           </div>
-          <OxRenderer markdown={entry.content} />
+          {/* The Card is Nopal markdown like the page around it, so it
+              gets this same registry -- less `daily-log` itself: a Card
+              that embeds its own day would draw itself without end. */}
+          <OxRenderer markdown={entry.content} directives={{ ...registry, "daily-log": () => null }} />
         </div>
       );
     },

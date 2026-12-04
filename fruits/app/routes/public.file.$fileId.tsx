@@ -13,6 +13,7 @@ import { isVaultRootFolder } from "robustness-core/data/vault.types";
 import { VAULT_ROOTS, isVaultRootKey } from "robustness-core/data/vaultRoots";
 import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import { fileIcon, formatSize, isMarkdownFile } from "../util/publicVaultDisplay";
 import { semanticColors } from "stamps/tokens";
 import "../styles/vault.css";
@@ -185,7 +186,7 @@ export default function PublicFilePage() {
 
       {isMarkdownFile(file) ? (
         <div className="vault-readme-section">
-          <OxRenderer markdown={file.content ?? ""} />
+          <OxRenderer markdown={file.content ?? ""} directives={NOPAL_DIRECTIVES} />
         </div>
       ) : file.content_type.startsWith("image/") ? (
         <img

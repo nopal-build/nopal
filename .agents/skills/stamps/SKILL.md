@@ -111,7 +111,8 @@ this component intentionally renders outside it.
   pane **exactly** like the real public site
   (`webapp/app/components/WebsitePageView.tsx`, plain `OxRenderer`, zero
   extra classNames) — build the same directive registry
-  (`buildWebsiteDirectiveRegistry({ dailyLogEntries: {} })`) rather than
+  (`buildNopalDirectiveRegistry()`, the one registry every Nopal surface
+  uses — see the `oxmarkdown` skill's "Two variants") rather than
   approximating the styling. Any preview CSS change must be checked against
   that real render, not assumed.
 - Uses `LayoutFlipIcon` (persist the `mdSide` choice to

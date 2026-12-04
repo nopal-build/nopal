@@ -27,10 +27,11 @@
 //     one-pad-per-scratch invariant is enforced.
 //
 // Convention for future edits: add a new `TRACING_PAPERS` item whenever a
-// new website directive is added, or extend an existing one's own
+// new directive is added, or extend an existing one's own
 // `attributes`/`buildMarkdown` when its render implementation changes --
-// keep this in sync with the real `buildWebsiteDirectiveRegistry`
-// vocabulary, don't let it drift into its own separate list.
+// keep this in sync with the real `buildNopalDirectiveRegistry`
+// vocabulary (`oxmarkdown/nopalDirectives.tsx`, the one registry every
+// Nopal surface renders), don't let it drift into its own separate list.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useFetcher, useLoaderData, useRouteError, useSearchParams, isRouteErrorResponse } from "react-router";
@@ -59,7 +60,7 @@ import { textSize } from "stamps/typography.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import OxRenderer from "../components/OxRenderer";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
+import { NOPAL_DIRECTIVES, buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 import { WEBSITE_ICON_FILE_NAMES, WEBSITE_ICON_ONE_COLOR_NAMES, WEBSITE_ICON_TWO_COLOR_NAMES } from "../oxmarkdown/websiteIcons";
 import { WEBSITE_STAMP_NAMES } from "../oxmarkdown/websiteStamps";
 import {
@@ -1184,7 +1185,7 @@ function PreviewBox({
    * the guide's own toggle preview either one on demand. */
   previewScheme: "light" | "dark";
 }) {
-  const registry = buildWebsiteDirectiveRegistry({ dailyLogEntries: {}, forcedScheme: previewScheme });
+  const registry = buildNopalDirectiveRegistry({ forcedScheme: previewScheme });
   return (
     <div
       className={previewScheme === "dark" ? "website-preview-force-dark" : "website-preview-force-light"}
@@ -1640,8 +1641,7 @@ function SvgToPointsTool() {
  * preview markdown, just without any expectation of block-level directives
  * actually appearing in it. */
 function InfoText({ markdown }: { markdown: string }) {
-  const registry = buildWebsiteDirectiveRegistry({ dailyLogEntries: {} });
-  return <OxRenderer markdown={markdown} directives={registry} className="ox-no-dots" />;
+  return <OxRenderer markdown={markdown} directives={NOPAL_DIRECTIVES} className="ox-no-dots" />;
 }
 
 /** Auto-grows a textarea to EXACTLY fit its own content -- including

@@ -23,6 +23,56 @@ non-interactive renderer (replaces `MdxRenderer` for public/SSR pages).
 components — because Editing is a strict superset of Interacting, there's
 no reason for them to be different components.
 
+## Two variants, and only two (2026-12-03)
+
+The directive vocabulary comes in exactly two variants. The names live
+in one place, `oxmarkdown-core/src/variants.ts`:
+
+- **base** — what `OxRenderer`/`OxEditor` draw with no `directives`
+  registry: `file`, `card`, `ref`, `toggle`, `grid`/`col`, `gallery`,
+  `video`, `swatch`, `palette`. Only the guide page that shows the bare
+  mechanism (`maker_.stamps_.oxmarkdown.tsx`) renders it.
+- **nopal** — base plus one registry, `buildNopalDirectiveRegistry`
+  (`oxmarkdown/nopalDirectives.tsx`, a copy in `fruits` and in `webapp`):
+  the directives that began on the website (`websiteDirectives.tsx`) and
+  `LoadCellGraph`. **Every Nopal surface passes it**: the Daily Log
+  (today and past days), Cards, letters, website pages and their
+  previews, every Vault markdown view, project pages, public pages.
+
+Why: the website, the Daily Log and project pages had each grown their
+own registry (or none), so a directive worked in one place and drew
+"Unknown block" in the next.
+
+Rules that keep it at two:
+
+- A surface never builds its own registry, and never calls
+  `buildWebsiteDirectiveRegistry`/`buildLoadCellGraphDirectiveRegistry`
+  itself; those are parts of the Nopal registry. With nothing to resolve,
+  pass the shared `NOPAL_DIRECTIVES` object (stable identity, safe for
+  `OxEditor`).
+- Surfaces differ in **data**, never in names. `dailyLogEntries`,
+  `includes`, `loadCellGraphs`, `resolveGalleryFolder`, `resolveCard` are
+  what a surface can load; a directive without its data draws nothing.
+  `webapp` registers `LoadCellGraph` as always-empty for this reason.
+- A new directive goes into `variants.ts` and the matching renderer, and
+  gets an entry in `NOPAL_SYNTAX.md`. `tests/oxVariants.test.tsx` (both
+  apps) fails if the registry, the name lists and that reference drift,
+  or if a surface reaches for a part instead of the whole.
+- A nested renderer (a Card, a caption, `::include-ox`, `::daily-log`)
+  inherits the registry of the document around it.
+
+**`NOPAL_SYNTAX.md` (beside this file) is the writing reference for the
+Nopal variant** — every directive and its attributes, for someone
+writing markdown rather than building the renderer. It is what `nopal
+skills show oxmarkdown` prints (`crates/cli/src/skills.rs`); this file is
+the design doc and is not shipped in the CLI. `oxmarkdown-cli`'s `lint`
+checks names against the Nopal variant by default (`--variant=base` for
+the other).
+
+Known gaps, none of them a third vocabulary: swatch colors resolve only
+in the static renderer (not Interacting/Editing); the `/` menu's "Note"
+command still inserts `::note`, which is in neither variant.
+
 ## Why replace MdxEditor
 
 Not because it's broken — its core parser has real structural limits:
@@ -1177,6 +1227,10 @@ Interacting mode first, without needing that decision resolved.
       because a gallery has no single stable id to reference). An optional
       `title="..."` attribute overrides the embed's heading (defaults to
       the run's own name).
+    - **Since 2026-12-03 part of the one Nopal registry**
+      (`nopalDirectives.tsx`, see "Two variants" above), so every
+      surface knows the name; `ProjectView` no longer passes a registry
+      of its own. What follows is why it is a registry entry at all.
     - **A CALLER-REGISTERED directive, deliberately NOT a new
       `OxRenderer.tsx`/`oxmarkdown-core` built-in** like `::gallery`/
       `::video` — unlike those, this is `robustness-core`-specific domain

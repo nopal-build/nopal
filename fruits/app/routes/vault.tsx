@@ -106,7 +106,7 @@ import { CopyLinkButton } from "../components/CopyLinkButton";
 import { LetterWriting } from "../components/LetterWriting";
 import { MarkdownSplitEditor } from "../components/MarkdownSplitEditor";
 import { ProjectView } from "../components/ProjectView";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
+import { NOPAL_DIRECTIVES, buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 import { useVaultEvents, markOwnMutation } from "../hooks/useVaultEvents";
 import { permissions } from "../hooks/useUser";
 import "../styles/vault.css";
@@ -1509,8 +1509,8 @@ function SiteSettingsModal({
 // A page inside a `website` project (see the `vault` skill's "website
 // projects" section) -- thin wrapper around `MarkdownSplitEditor` above,
 // supplying the website-specific publish toggle and a preview pane that
-// renders through the real website directive registry
-// (`buildWebsiteDirectiveRegistry`) wrapped in `WebsitePageContent`, so it
+// renders through the same Nopal directive registry the published page
+// does (`buildNopalDirectiveRegistry`) wrapped in `WebsitePageContent`, so it
 // stays visually and functionally identical to the real published `/v2`
 // page (`WebsitePageView`).
 function WebsitePageSplitEditor({
@@ -1603,7 +1603,7 @@ function WebsitePageSplitEditor({
         <WebsitePageContent>
           <OxRenderer
             markdown={body}
-            directives={buildWebsiteDirectiveRegistry({ dailyLogEntries: {}, includes, forcedScheme: previewScheme })}
+            directives={buildNopalDirectiveRegistry({ includes, forcedScheme: previewScheme })}
             className="ox-no-dots ox-no-heading-marks website-page-ox"
           />
         </WebsitePageContent>
@@ -1617,10 +1617,10 @@ function WebsitePageSplitEditor({
 // sibling `<run>.csv`, rendered read-only by `CsvTableView`) -- same
 // `MarkdownSplitEditor` chrome as a website page, minus anything
 // website-specific: no publish toggle (a run has no draft/published
-// concept), a plain `OxRenderer` preview with no website directive
-// registry (the same bare rendering every other non-website markdown file
-// in the vault gets), and no "Scratch pad" link (that references website
-// directive syntax, not relevant to a run's own notes).
+// concept), a preview with none of a website page's own chrome (the same
+// dot-grid rendering, with the one Nopal directive registry, every other
+// markdown file in the vault gets), and no "Scratch pad" link (a run's
+// own notes rarely need a directive).
 function SyncApiRunEditor({
   fileId,
   initialContent,
@@ -1644,7 +1644,7 @@ function SyncApiRunEditor({
       onSave={onSave}
       headerLeft={headerLeft}
       toolbarRight={toolbarRight}
-      renderPreview={(body) => <OxRenderer markdown={body} />}
+      renderPreview={(body) => <OxRenderer markdown={body} directives={NOPAL_DIRECTIVES} />}
     />
   );
 }
@@ -1698,6 +1698,7 @@ function SkillFileEditor({
       mode={editable ? "editing" : "interacting"}
       markdown={content}
       onChange={handleChange}
+      directives={NOPAL_DIRECTIVES}
       placeholder="Write instructions for this stage..."
     />
   );
@@ -3855,7 +3856,7 @@ export default function VaultV2Page() {
                       loadCellGraphs={current.projectManifest.loadCellGraphs}
                     />
                   ) : (
-                    <OxRenderer markdown={current.readme.content ?? ""} />
+                    <OxRenderer markdown={current.readme.content ?? ""} directives={NOPAL_DIRECTIVES} />
                   )}
                 </div>
               )}
@@ -3944,7 +3945,7 @@ export default function VaultV2Page() {
                   // `graphlog` skill) are GraphLog-managed, read-only
                   // (`writable: "system"`) OxMarkdown documents — plain
                   // `OxRenderer`, never `OxEditor`.
-                  <OxRenderer markdown={current.file.content ?? ""} />
+                  <OxRenderer markdown={current.file.content ?? ""} directives={NOPAL_DIRECTIVES} />
                 ) : current.projectManifest ? (
                   // Project anchor README files only (see
                   // `isProjectAnchor` above) — `ProjectView` gives the
@@ -3956,7 +3957,7 @@ export default function VaultV2Page() {
                     loadCellGraphs={current.projectManifest.loadCellGraphs}
                   />
                 ) : (
-                  <OxRenderer markdown={current.file.content ?? ""} />
+                  <OxRenderer markdown={current.file.content ?? ""} directives={NOPAL_DIRECTIVES} />
                 )}
               </div>
             ) : isCsvFile(current.file) && current.file.content != null ? (

@@ -15,6 +15,7 @@ import { getUser } from "../modules/auth/auth.server";
 import { AppLayout } from "../components/AppLayout";
 import { DayContainer, DayTitle } from "../components/DailyLogDay";
 import OxEditor from "../components/OxEditor";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import {
   TodayLog,
   buildCardResolver,
@@ -321,6 +322,7 @@ function PastLogEntry({
           mode="interacting"
           markdown={content}
           onChange={handleChange}
+          directives={NOPAL_DIRECTIVES}
           resolveCard={resolveCard}
           className="ox-card-host"
         />

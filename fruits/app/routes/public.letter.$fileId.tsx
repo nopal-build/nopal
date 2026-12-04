@@ -63,8 +63,7 @@ import { deskPath, letterDeskPath } from "../components/letterPaths";
 import { DESK_BACK } from "../components/letterWords";
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import { link } from "stamps/link.css";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
-import { buildLoadCellGraphDirectiveRegistry } from "../oxmarkdown/loadCellGraphDirective";
+import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 import { WebsitePageContent } from "stamps/WebsitePageContent";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
@@ -165,10 +164,10 @@ export default function PublicLetterPage() {
   // uses -- works for a guide's preview because the Guide already has
   // real vault access to their own project's files; a client's letter
   // holds no graph.
-  const loadCellDirectives = buildLoadCellGraphDirectiveRegistry(
+  const directives = buildNopalDirectiveRegistry({
     loadCellGraphs,
-    preview ? undefined : { downloadUrl: (id) => `${downloadUrl}/${id}` },
-  );
+    loadCellDownloadUrl: preview ? undefined : (id) => `${downloadUrl}/${id}`,
+  });
   return (
     <AuthShell maxWidth={beside ? "1240px" : "820px"}>
       {/* The letter in its reading column, and the reader's box after it
@@ -232,7 +231,7 @@ export default function PublicLetterPage() {
       </header>
         <OxRenderer
           markdown={body}
-          directives={{ ...buildWebsiteDirectiveRegistry({ dailyLogEntries: {} }), ...loadCellDirectives }}
+          directives={directives}
           servedFileIds={{}}
           videoViewUrl={videoViewUrlBase ? (id) => `${videoViewUrlBase}/${id}` : undefined}
           className="ox-no-dots ox-no-heading-marks website-page-ox"

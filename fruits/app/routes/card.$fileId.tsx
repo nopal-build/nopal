@@ -7,6 +7,7 @@ import { getFileRefById } from "robustness-core/data/vault.server";
 import type { FileRef } from "robustness-core/data/vault.types";
 import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import "../styles/vault.css";
 
 export async function loader({ params }: LoaderFunctionArgs) {
@@ -27,7 +28,7 @@ export default function PublicCardPage() {
   return (
     <AuthShell title={file.name.replace(/\.md$/i, "")} maxWidth="760px">
       <div className="vault-readme-section">
-        <OxRenderer markdown={file.content ?? ""} />
+        <OxRenderer markdown={file.content ?? ""} directives={NOPAL_DIRECTIVES} />
       </div>
     </AuthShell>
   );

@@ -8,7 +8,7 @@ import { link } from "stamps/link.css";
 import { textSize } from "stamps/typography.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import type { WebsiteLinkItem, ResolvedWebsiteDailyLogEntry } from "robustness-core/data/website.server";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
+import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 
 const navLinkFontClass = `${textSize.sm} ${sprinkles({ fontFamily: "mono" })}`;
 
@@ -119,7 +119,7 @@ export function WebsitePageView({
    * vault/DB access). Optional for the same reason. */
   includes?: Record<string, string>;
 }) {
-  const directives = buildWebsiteDirectiveRegistry({ dailyLogEntries, includes });
+  const directives = buildNopalDirectiveRegistry({ dailyLogEntries, includes });
   return (
     <WebsitePageContent>
       {isDraftPreview && (

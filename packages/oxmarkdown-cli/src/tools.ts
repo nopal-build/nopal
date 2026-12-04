@@ -10,12 +10,14 @@ import {
   appendCardDirectiveMarkdown,
   buildRefDirectiveMarkdown,
   directiveAttrs,
+  directiveNamesForVariant,
   isDirectiveNode,
   parseOxDocument,
   parseRefAttrs,
   removeCardDirectiveMarkdown,
   serializeOxDocument,
   type DirectiveNode,
+  type OxVariant,
   type RefAttrs,
 } from "oxmarkdown-core";
 import { stripPositions, walk } from "./walk";
@@ -104,31 +106,21 @@ export interface LintIssue {
   line: number | null;
 }
 
-/** Built-in interactable directive names `OxRenderer`/`OxEditor` know how
- * to render specially (see the oxmarkdown skill's "Build status"). Not
- * exhaustive of every directive a CALLER might register into its own
- * `DirectiveRegistry` (e.g. `csv-key`) — an unrecognized name is only ever
- * flagged as a warning, never an error, since it may simply be one of
- * those caller-registered kinds this tool has no way to know about. */
-const KNOWN_BUILTIN_DIRECTIVES = new Set([
-  "file",
-  "card",
-  "gallery",
-  "grid",
-  "col",
-  "toggle",
-  "ref",
-  "embed",
-  "csv-key",
-]);
-
 /** Heuristic, non-exhaustive structural checks — not a full validator
  * against every rendering rule in the oxmarkdown skill, just the mistakes
  * most likely to silently degrade to "unknown directive"/plain text at
- * render time instead of erroring loudly. */
-export function lintMarkdown(markdown: string): LintIssue[] {
+ * render time instead of erroring loudly.
+ *
+ * `variant` picks which of OxMarkdown's two directive vocabularies a name
+ * is checked against (`oxmarkdown-core`'s `variants.ts` — the same lists
+ * the renderers are pinned to, so this can't keep a third list of its
+ * own). Defaults to `nopal`, what every Nopal surface renders; `base` is
+ * the bare renderer with no registry. A name outside the variant is a
+ * warning, never an error: it draws as an "unknown directive" marker. */
+export function lintMarkdown(markdown: string, variant: OxVariant = "nopal"): LintIssue[] {
   const doc = parseOxDocument(markdown);
   const issues: LintIssue[] = [];
+  const knownDirectives = new Set(directiveNamesForVariant(variant));
 
   walk(doc, (node) => {
     if (!isDirectiveNode(node)) return;
@@ -167,10 +159,10 @@ export function lintMarkdown(markdown: string): LintIssue[] {
       return;
     }
 
-    if (!KNOWN_BUILTIN_DIRECTIVES.has(node.name)) {
+    if (!knownDirectives.has(node.name)) {
       issues.push({
         severity: "warning",
-        message: `Unrecognized directive name ":${node.name}" — fine if some caller registers this via its own DirectiveRegistry, otherwise it renders as "unknown directive"`,
+        message: `Unrecognized directive name ":${node.name}" — not part of the ${variant} variant, so it renders as "unknown directive"`,
         line,
       });
     }

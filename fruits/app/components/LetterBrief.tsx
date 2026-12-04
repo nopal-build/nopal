@@ -46,6 +46,7 @@ import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import OxRenderer from "./OxRenderer";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import { DictatedTextBox } from "./DictateButton";
 import { PaperPile, type PaperSheet } from "./stamps-candidates/PaperPile";
 
@@ -133,7 +134,7 @@ function BriefReference({ markdown }: { markdown: string }) {
       </span>
       {open && (
         <div data-brief-reference-body style={{ marginTop: 8 }}>
-          <OxRenderer markdown={markdown} className="ox-no-dots ox-no-heading-marks" />
+          <OxRenderer markdown={markdown} directives={NOPAL_DIRECTIVES} className="ox-no-dots ox-no-heading-marks" />
         </div>
       )}
     </div>
@@ -399,7 +400,7 @@ export function LetterBrief({
                   </p>
                 )}
                 <div data-brief-body>
-                  <OxRenderer markdown={halves.first} className="ox-no-dots ox-no-heading-marks" />
+                  <OxRenderer markdown={halves.first} directives={NOPAL_DIRECTIVES} className="ox-no-dots ox-no-heading-marks" />
                 </div>
                 {halves.reference && <BriefReference markdown={halves.reference} />}
               </Stack>
@@ -490,7 +491,7 @@ export function LetterBrief({
             </p>
           )}
           <div data-outline-body>
-            <OxRenderer markdown={state.outline.content} className="ox-no-dots ox-no-heading-marks" />
+            <OxRenderer markdown={state.outline.content} directives={NOPAL_DIRECTIVES} className="ox-no-dots ox-no-heading-marks" />
           </div>
         </Stack>
       )}

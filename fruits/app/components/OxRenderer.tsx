@@ -355,9 +355,10 @@ export interface OxTreeRendererProps {
  * can't import this file): plainly, with no pen of its own. A person's
  * words keep the dot grid (2026-09-28); the gutter goes, since in a box
  * this narrow it pushed the Card a full cell off the label above it
- * (2026-10-02). */
-const renderCardInPen = (markdown: string, servedFileIds?: Record<string, string>) => (
-  <OxRenderer markdown={markdown} servedFileIds={servedFileIds} className="ox-no-gutter" />
+ * (2026-10-02). With the page's own `directives`, so a Card read here
+ * knows the same names as the page that cites it. */
+const renderCardInPen = (markdown: string, servedFileIds?: Record<string, string>, directives?: DirectiveRegistry) => (
+  <OxRenderer markdown={markdown} servedFileIds={servedFileIds} directives={directives} className="ox-no-gutter" />
 );
 
 /** The actual tree walk, factored out of `OxRenderer` so `OxEditor` can
@@ -366,8 +367,11 @@ export function OxTreeRenderer({ doc, directives, interactive, resolveCard, reso
   const definitions = useMemo(() => collectDefinitions(doc), [doc]);
   const ambiguousRefFirstNames = useMemo(() => collectAmbiguousRefFirstNames(doc), [doc]);
   const annotationCtx = useMemo(
-    () => (annotations ? buildAnnotationCtx(doc, annotations, renderCardInPen) : undefined),
-    [doc, annotations],
+    () =>
+      annotations
+        ? buildAnnotationCtx(doc, annotations, (markdown, servedFileIds) => renderCardInPen(markdown, servedFileIds, directives))
+        : undefined,
+    [doc, annotations, directives],
   );
   return (
     <>

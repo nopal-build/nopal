@@ -8,9 +8,11 @@
  * `loadCellGraphs` the same way (see
  * `oxmarkdown-core/loadCellGraphDirective.ts` and
  * `oxmarkdown/loadCellGraphDirective.tsx`'s registry entry) — unlike
- * gallery, this one is a caller-registered `directives` entry rather than
- * an `OxRenderer.tsx` built-in, since it's project/vault-specific domain
- * knowledge, not a generic markdown-rendering concern.
+ * gallery, this one is not an `OxRenderer.tsx` built-in but part of the
+ * Nopal registry (`oxmarkdown/nopalDirectives.tsx`), since it's
+ * project/vault-specific domain knowledge, not a generic
+ * markdown-rendering concern. The page is drawn with that whole registry,
+ * the same one every other Nopal surface uses.
  *
  * Used to also resolve `::csv-table{...}`/`::svg{...}`/`:::note{...}`
  * directives (the old `MdxEditorView`/`nopalDirectives.ts` extension
@@ -24,10 +26,11 @@
  * built-in once it was noticed PhyLog's capture stage still writes it.
  */
 
+import { useMemo } from "react";
 import type { ResolvedGalleryImage, ResolvedLoadCellGraph } from "oxmarkdown-core";
 import OxRenderer from "./OxRenderer";
 import type { OxAnnotations } from "../oxmarkdown/marks";
-import { buildLoadCellGraphDirectiveRegistry } from "../oxmarkdown/loadCellGraphDirective";
+import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 
 export interface ProjectViewProps {
   /** The README body (front matter already stripped). */
@@ -55,6 +58,9 @@ export interface ProjectViewProps {
 }
 
 export function ProjectView({ body, galleryFolders, loadCellGraphs, annotations, servedFileIds, videoViewUrl }: ProjectViewProps) {
+  // One object for as long as the graphs are the same: the pen's context
+  // (`OxTreeRenderer`) is rebuilt whenever `directives` changes.
+  const directives = useMemo(() => buildNopalDirectiveRegistry({ loadCellGraphs }), [loadCellGraphs]);
   return (
     <OxRenderer
       markdown={body}
@@ -66,7 +72,7 @@ export function ProjectView({ body, galleryFolders, loadCellGraphs, annotations,
       resolveGalleryFolder={
         galleryFolders ? (folderName) => galleryFolders[folderName] : undefined
       }
-      directives={loadCellGraphs ? buildLoadCellGraphDirectiveRegistry(loadCellGraphs) : undefined}
+      directives={directives}
     />
   );
 }

@@ -19,6 +19,7 @@ import { textSize } from "stamps/typography.css";
 import { fonts, semanticColors } from "stamps/tokens";
 import { DayContainer, DayTitle } from "./DailyLogDay";
 import OxEditor from "./OxEditor";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import type { MentionItem, MentionSearch } from "oxmarkdown-core";
 import type { UploadedFileInfo, UploadFileFn } from "../oxmarkdown/fileDirective";
 import type { CardResolver } from "oxmarkdown-core";
@@ -202,6 +203,7 @@ function TodayLogEntry({
           mode="editing"
           markdown={content}
           onChange={onChange}
+          directives={NOPAL_DIRECTIVES}
           mentionSearch={dailyLogMentionSearch}
           onMentionSelect={recordMentionSelected}
           allowFileAttachments

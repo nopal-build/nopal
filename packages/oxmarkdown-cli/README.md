@@ -43,7 +43,7 @@ composes with ordinary shell piping.
 | `format <path\|-> [--write]` | Normalize markdown formatting |
 | `directives <path\|->` | List `:name{...}` directives as JSON |
 | `mentions <path\|->` | List `@mentions` as JSON |
-| `lint <path\|->` | Heuristic structural checks (JSON); exits 1 if any issue is an error |
+| `lint <path\|-> [--variant=nopal\|base]` | Heuristic structural checks (JSON); exits 1 if any issue is an error. Directive names are checked against the Nopal variant (what every Nopal surface renders) unless `--variant=base` |
 | `ref --name= --datetime= --location= [--human-id=] [--verbose]` | Build a `:ref{...}` directive |
 | `card-add <path\|-> --file= --project-folder-id= [--write]` | Append a `::card{...}` directive |
 | `card-remove <path\|-> --file= [--write]` | Remove a `::card{...}` directive |

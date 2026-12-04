@@ -7,6 +7,12 @@
 //! content shipped with it — no server round-trip for what is fundamentally
 //! static reference material. If a skill changes, a new CLI release (`nopal
 //! update`) picks it up.
+//!
+//! `oxmarkdown` is the one that isn't the skill's own `SKILL.md`. That file
+//! is the design doc for building the renderer and covers only the base
+//! syntax; what someone writing in Nopal needs is the Nopal variant — the
+//! one directive vocabulary every Nopal surface reads — so this ships the
+//! skill's `NOPAL_SYNTAX.md`, the writing reference for it, instead.
 
 use std::error::Error;
 
@@ -18,7 +24,7 @@ struct Skill {
 const SKILLS: &[Skill] = &[
     Skill {
         id: "oxmarkdown",
-        source: include_str!("../../../.agents/skills/oxmarkdown/SKILL.md"),
+        source: include_str!("../../../.agents/skills/oxmarkdown/NOPAL_SYNTAX.md"),
     },
     Skill {
         id: "vault",

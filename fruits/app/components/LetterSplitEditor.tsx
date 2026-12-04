@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { WebsitePageContent } from "stamps/WebsitePageContent";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
+import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 import OxRenderer from "./OxRenderer";
 import { rewriteViewUrls } from "robustness-core/data/publicBody";
 import { LetterRecorder } from "./LetterRecorder";
@@ -113,9 +113,10 @@ export function LetterSplitEditor({
   );
 
   // Simpler than the website editor on purpose (Austin, 2026-10-21): the
-  // same design language, fewer ways to go wrong. No scratch pad link;
-  // which directives a letter gets, against what stays website-only,
-  // is a later, deliberate pass. Light/Dark stays: the public link follows
+  // same design language, fewer ways to go wrong. No scratch pad link.
+  // Which directives a letter gets is settled (2026-12-03): the one Nopal
+  // vocabulary, the same as every other surface
+  // (`oxmarkdown/nopalDirectives.tsx`). Light/Dark stays: the public link follows
   // the reader's scheme, only the PDF is pinned to light.
   // The purpose line sits under the breadcrumb in the toolbar's left
   // slot, so the toolbar keeps its two sides and the sentence wraps on
@@ -178,7 +179,7 @@ export function LetterSplitEditor({
               `/api/vault/view/`; only what is drawn changes. */}
           <OxRenderer
             markdown={rewriteViewUrls(body, (id) => `/api/letter/${fileId}/view/${id}`)}
-            directives={buildWebsiteDirectiveRegistry({ dailyLogEntries: {}, forcedScheme: previewScheme })}
+            directives={buildNopalDirectiveRegistry({ forcedScheme: previewScheme })}
             // So the editor can line the Markdown up with the page
             // (`sourceScrollLink.ts`). `rewriteViewUrls` changes no line.
             sourceAnchors
