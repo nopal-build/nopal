@@ -20,6 +20,14 @@ install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
 
+# dist 0.32.0 still asks for `macos-14` for Apple Silicon builds, an image
+# GitHub retired on 2026-11-02 (the job is cancelled at once with "The
+# configuration 'macos-14-arm64-us-default' is not supported"). Pinned to a
+# version rather than `macos-latest` so the build image only changes when
+# this line does. Drop this once a dist release defaults to a live image.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+
 # Not present on GitHub's Linux runners by default:
 # - libdbus-1-dev + pkg-config: keyring's secret-service backend
 # - libudev-dev: serialport's Linux backend (used by record-load-cell)
