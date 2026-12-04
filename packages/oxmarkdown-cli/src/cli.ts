@@ -12,6 +12,7 @@
  * invoke on demand, at zero cost until it's actually run."
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { isOxVariant } from "oxmarkdown-core";
 import {
   buildRefDirective,
   formatMarkdown,
@@ -89,8 +90,10 @@ Commands:
   format <path|-> [--write]            Normalize markdown formatting
   directives <path|->                  List :name{...} directives as JSON
   mentions <path|->                    List @mentions as JSON
-  lint <path|->                        Heuristic structural checks (JSON);
-                                        exits 1 if any issue is an error
+  lint <path|-> [--variant=nopal|base] Heuristic structural checks (JSON);
+                                        exits 1 if any issue is an error.
+                                        Directive names are checked against
+                                        the Nopal variant unless --variant=base
   ref --name= --datetime= --location= [--human-id=] [--verbose]
                                         Build a :ref{...} directive
   card-add <path|-> --file= --project-folder-id= [--write]
@@ -125,7 +128,12 @@ function main(): void {
       return;
 
     case "lint": {
-      const issues = lintMarkdown(readInput(path));
+      const variant = flags.get("variant") ?? "nopal";
+      if (typeof variant !== "string" || !isOxVariant(variant)) {
+        console.error("--variant must be nopal or base");
+        process.exit(1);
+      }
+      const issues = lintMarkdown(readInput(path), variant);
       printJson(issues);
       if (issues.some((issue) => issue.severity === "error")) process.exit(1);
       return;

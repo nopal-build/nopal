@@ -7,13 +7,13 @@
 // `::include-ox{file="./_footer.md"}`, just invoked directly since these
 // pages have no body of their own for that directive to live in.
 import OxRenderer from "./OxRenderer";
-import { buildWebsiteDirectiveRegistry } from "../oxmarkdown/websiteDirectives";
+import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
 import { WebsitePageContent } from "stamps/WebsitePageContent";
 import type { LoadedWebsiteFooter } from "../modules/website/loadWebsiteFooter.server";
 
 export function WebsiteToolFooter({ footer }: { footer: LoadedWebsiteFooter }) {
   if (!footer.body) return null;
-  const directives = buildWebsiteDirectiveRegistry({ dailyLogEntries: footer.dailyLogEntries });
+  const directives = buildNopalDirectiveRegistry({ dailyLogEntries: footer.dailyLogEntries });
   return (
     <WebsitePageContent>
       <OxRenderer

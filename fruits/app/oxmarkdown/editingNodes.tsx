@@ -244,6 +244,9 @@ function OxDirectiveDecorator({
               mode="editing"
               markdown={attrs.caption ?? ""}
               onChange={(value) => interactive.editDirectiveAttr(mdastNode, "caption", value)}
+              // The outer document's own registry, so a caption knows the
+              // same directives the page around it does.
+              directives={directives}
               // Starts at 1 row and simply grows — a caption doesn't need
               // (or want) a whole 4-row canvas reserved up front.
               minRows={1}
@@ -296,6 +299,10 @@ function OxDirectiveDecorator({
               mode="editing"
               markdown={resolved.markdown}
               onChange={resolved.onChange}
+              // The outer document's own registry: a Card is drawn with
+              // the same directives as the day it sits in, as it already
+              // is in Interacting mode (`CardDirectiveStatic`).
+              directives={directives}
               allowFileAttachments
               showAddFileLink
               onUploadFile={onUploadFile}

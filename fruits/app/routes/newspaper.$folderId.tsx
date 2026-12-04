@@ -75,6 +75,7 @@ import { AppLayout } from "../components/AppLayout";
 import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { PinnedCard, PinnedCardWall } from "../components/stamps-candidates/PinnedCard";
 import OxRenderer from "../components/OxRenderer";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import { ProjectFilesView } from "../components/ProjectFilesView";
 import { LettersView } from "../components/LettersView";
 import { ShareLinkControl } from "../components/ShareLinkControl";
@@ -484,7 +485,7 @@ function SuggestionsView({
                 {s.context}
               </p>
             )}
-            {s.kind === "card" ? <OxRenderer markdown={s.text} /> : <p className={textSize.sm}>{s.text}</p>}
+            {s.kind === "card" ? <OxRenderer markdown={s.text} directives={NOPAL_DIRECTIVES} /> : <p className={textSize.sm}>{s.text}</p>}
             {decides && s.status === "pending" && s.kind === "question" ? (
               // A question from sowing: the sentence above it asks, and
               // each answer says what it does (`seedQuestionMeaning`).
@@ -581,7 +582,7 @@ function Logbook({
       {cards.map((c) => (
         <PinnedCard key={c.fileId} title={c.who} label={c.seeded ? `${longDate(c.date)} · seeded history` : longDate(c.date)} data-logbook-card data-seeded={c.seeded || undefined}>
           {/* A seed day is the project's own file: it names no one's originals. */}
-          {c.seeded ? <OxRenderer markdown={seedDayBody(c.content)} /> : <OxRenderer markdown={c.content} servedFileIds={fileIds} />}
+          {c.seeded ? <OxRenderer markdown={seedDayBody(c.content)} directives={NOPAL_DIRECTIVES} /> : <OxRenderer markdown={c.content} directives={NOPAL_DIRECTIVES} servedFileIds={fileIds} />}
         </PinnedCard>
       ))}
     </PinnedCardWall>

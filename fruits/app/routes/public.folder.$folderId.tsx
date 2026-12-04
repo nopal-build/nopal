@@ -16,6 +16,7 @@ import { isVaultRootFolder } from "robustness-core/data/vault.types";
 import { VAULT_ROOTS, isVaultRootKey } from "robustness-core/data/vaultRoots";
 import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import {
   fileIcon,
   formatDate,
@@ -335,7 +336,7 @@ export default function PublicFolderPage() {
 
       {readme && (
         <div className="vault-readme-section" style={{ marginTop: "16px" }}>
-          <OxRenderer markdown={readme.content ?? ""} />
+          <OxRenderer markdown={readme.content ?? ""} directives={NOPAL_DIRECTIVES} />
         </div>
       )}
     </AuthShell>
