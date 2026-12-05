@@ -132,6 +132,57 @@ describe("availableSlots", () => {
     ]);
   });
 
+  describe("with meetings already booked", () => {
+    // Monday 2026-12-07, 09:00 to 12:00 in Phoenix is 16:00 to 19:00 UTC.
+    const morning = phoenix([{ day: "Mon", start: "09:00", end: "12:00" }]);
+    const window = { earliest: sunday, latest: days(7) };
+    const at = (slots: { start: string; minutes: number }[]) => slots.map((s) => `${s.start.slice(11, 16)}/${s.minutes}`);
+    const booked = (from: string, to: string) => ({ startsAt: `2026-12-07T${from}:00.000Z`, endsAt: `2026-12-07T${to}:00.000Z` });
+
+    it("takes the booked time off, and stops the room before it where the meeting begins", () => {
+      // 10:00 to 11:00 Phoenix is taken.
+      expect(at(availableSlots(morning, { ...window, busy: [booked("17:00", "18:00")] }))).toEqual([
+        "16:00/60",
+        "16:30/30",
+        "18:00/60",
+        "18:30/30",
+      ]);
+    });
+
+    it("offers the time a meeting ends at, and the time right up to where one starts", () => {
+      const slots = availableSlots(morning, { ...window, busy: [booked("16:30", "17:00")] });
+      expect(at(slots).slice(0, 2)).toEqual(["16:00/30", "17:00/120"]);
+    });
+
+    it("leaves out a start whose room before the next meeting is shorter than the shortest length", () => {
+      // Free 16:00 to 16:20 only: no 30 minutes there.
+      const slots = availableSlots(morning, { ...window, busy: [booked("16:20", "17:00")] });
+      expect(at(slots)[0]).toBe("17:00/120");
+      // And with an hour as the shortest, the hour before a 17:00 meeting is the last that fits.
+      expect(at(availableSlots(morning, { ...window, minMinutes: 60, busy: [booked("17:00", "19:00")] }))).toEqual(["16:00/60"]);
+    });
+
+    it("takes off a meeting that only partly covers the hours, whatever order they come in", () => {
+      const busy = [booked("18:30", "20:00"), booked("15:00", "16:30")];
+      expect(at(availableSlots(morning, { ...window, busy }))).toEqual(["16:30/120", "17:00/90", "17:30/60", "18:00/30"]);
+    });
+
+    it("takes off a meeting that doesn't sit on the half hours", () => {
+      // 17:10 to 17:40: both 17:00 (too little room) and 17:30 (inside it) go.
+      expect(at(availableSlots(morning, { ...window, busy: [booked("17:10", "17:40")] }))).toEqual([
+        "16:00/70",
+        "16:30/40",
+        "18:00/60",
+        "18:30/30",
+      ]);
+    });
+
+    it("ignores a meeting on another day, and one with no length", () => {
+      const other = { startsAt: "2026-12-08T16:00:00.000Z", endsAt: "2026-12-08T19:00:00.000Z" };
+      expect(availableSlots(morning, { ...window, busy: [other, booked("17:00", "17:00")] })).toEqual(availableSlots(morning, window));
+    });
+  });
+
   it("is empty for someone who hasn't set hours, a timezone, or a real timezone", () => {
     const window = { earliest: sunday, latest: days(14) };
     const block = [{ day: "Mon" as const, start: "09:00", end: "10:00" }];

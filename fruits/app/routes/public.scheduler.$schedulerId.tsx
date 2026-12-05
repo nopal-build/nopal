@@ -8,10 +8,11 @@
 // What a visitor can do so far: choose a meeting length (always listed,
 // even when the scheduler offers only one), pick a time, and see it
 // named back.
-// There is no booking yet, and this module exports no action: nothing is
-// written, sent or reserved, so a time never gets used up. Open times
-// come from each Guide's own weekly hours and timezone (their Profile's
-// Availability section) minus the Organization's holidays, between the
+// There is no booking from this page yet, and this module exports no
+// action: nothing is written, sent or reserved here. Open times come from
+// each Guide's own weekly hours and timezone (their Profile's
+// Availability section) minus the Organization's holidays and the
+// meetings they are already in (`bookings.server.ts`), between the
 // scheduler's minimum notice and how far ahead it books
 // (`schedulerSlots.ts`); nobody's real calendar is consulted.
 //
@@ -29,6 +30,7 @@ import {
   NOPAL_ORGANIZATION_ID,
 } from "robustness-core/data/organizations.server";
 import { availableSlots, durationLabel, schedulerSettings } from "robustness-core/data/schedulerSlots";
+import { listBusy } from "robustness-core/data/bookings.server";
 import { AuthShell } from "../components/AuthShell";
 import { button } from "stamps/button.css";
 import { Checkbox } from "stamps/Checkbox";
@@ -66,6 +68,13 @@ export async function loader({ params }: LoaderFunctionArgs) {
   const now = Date.now();
   const earliest = new Date(now + minNoticeDays * DAY_MS);
   const latest = new Date(now + maxDaysAhead * DAY_MS);
+  // A failed read throws rather than offering a booked time again.
+  const busy = await listBusy(
+    guides.map((g) => g._id),
+    earliest,
+    // A meeting that starts after the last bookable start can still cut short the room before it.
+    new Date(latest.getTime() + DAY_MS),
+  );
 
   // The whole of what leaves the server.
   return {
@@ -87,6 +96,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
         latest,
         minMinutes: durations[0],
         isClosed: (date) => isOrganizationHoliday(organization, date),
+        busy: busy.get(g._id),
       }),
     })),
   };

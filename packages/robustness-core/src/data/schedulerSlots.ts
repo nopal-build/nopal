@@ -6,9 +6,10 @@
  * bookable day, each returned as a UTC instant so the page can show it in
  * the visitor's own zone.
  *
- * What this does NOT know about yet: bookings (nothing is ever taken, so
- * a start time never disappears), anyone's real calendar, or gaps between
- * meetings. See `public.scheduler.$schedulerId.tsx`.
+ * Meetings already booked come off it: the caller passes each person's
+ * busy times (`bookings.server.ts`'s `listBusy`). What this does NOT
+ * know about yet: anyone's real calendar, or gaps between meetings. See
+ * `public.scheduler.$schedulerId.tsx`.
  *
  * Plain module (no `.server`): pure, the screen imports the names and
  * labels, and no clock is read — the caller passes every instant.
@@ -148,8 +149,9 @@ function openRanges(availability: AvailabilityBlock[], weekday: string): [number
 export type OpenSlot = {
   /** When the meeting would start: an ISO UTC instant. */
   start: string;
-  /** How long the person stays free from `start`, by their own clock: a
-   * meeting of up to this many minutes fits. */
+  /** How long the person stays free from `start` (to the end of their
+   * hours, or their next meeting if that comes first): a meeting of up
+   * to this many minutes fits. */
   minutes: number;
 };
 
@@ -159,6 +161,10 @@ export type OpenSlot = {
  * room for a meeting of at least `minMinutes`. `isClosed` is asked about
  * each local calendar date ("YYYY-MM-DD", in the person's own zone) —
  * pass the Organization's holidays through it (`isOrganizationHoliday`).
+ * `busy` is the meetings they are already in (ISO UTC instants): no
+ * start time falls inside one, and the room after a start stops where
+ * the next one begins. A meeting that ends at a start time doesn't take
+ * it.
  *
  * Empty when they haven't set a timezone or any hours yet.
  */
@@ -170,11 +176,24 @@ export function availableSlots(
     stepMinutes?: number;
     minMinutes?: number;
     isClosed?: (date: string) => boolean;
+    busy?: { startsAt: string; endsAt: string }[];
   },
 ): OpenSlot[] {
   const { timezone, availability } = person;
   const { earliest, latest, stepMinutes = SCHEDULER_STEP_MINUTES, minMinutes = stepMinutes, isClosed } = options;
   if (!timezone || !availability || availability.length === 0 || stepMinutes <= 0) return [];
+
+  const busy = (options.busy ?? [])
+    .map((b) => [Date.parse(b.startsAt), Date.parse(b.endsAt)] as const)
+    .filter(([from, to]) => to > from);
+  /** The minutes free from `ms`, at most `room`; 0 when `ms` is inside a meeting. */
+  const freeFrom = (ms: number, room: number): number => {
+    for (const [from, to] of busy) {
+      if (from <= ms && ms < to) return 0;
+      if (from > ms) room = Math.min(room, Math.floor((from - ms) / 60_000));
+    }
+    return room;
+  };
 
   const earliestMs = earliest.getTime();
   const latestMs = latest.getTime();
@@ -199,7 +218,9 @@ export function availableSlots(
     for (const [start, end] of openRanges(availability, WEEKDAYS[day.getUTCDay()])) {
       for (let m = start; m + minMinutes <= end; m += stepMinutes) {
         const ms = zonedToUtcMs(timezone, dayMs + m * 60_000);
-        if (ms !== null && ms >= earliestMs && ms <= latestMs) slots.push({ ms, minutes: end - m });
+        if (ms === null || ms < earliestMs || ms > latestMs) continue;
+        const minutes = freeFrom(ms, end - m);
+        if (minutes >= minMinutes) slots.push({ ms, minutes });
       }
     }
   }
