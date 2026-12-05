@@ -1,21 +1,79 @@
 /**
- * The open times a public scheduler page shows (first pass, 2026-12-04):
- * one person's weekly "professor's hours" (`humans.server.ts`'s
- * `availability`, in their own `timezone`) cut into fixed-length slots
- * over the next few days, each returned as a UTC instant so the page can
- * show it in the visitor's own zone.
+ * A meeting scheduler's settings, and the open times its public page
+ * shows (first pass, 2026-12-04): one person's weekly "professor's hours"
+ * (`humans.server.ts`'s `availability`, in their own `timezone`) cut into
+ * start times between the scheduler's minimum notice and its furthest
+ * bookable day, each returned as a UTC instant so the page can show it in
+ * the visitor's own zone.
  *
  * What this does NOT know about yet: bookings (nothing is ever taken, so
- * a slot never disappears), anyone's real calendar, a minimum notice, or
- * gaps between meetings. See `public.scheduler.$schedulerId.tsx`.
+ * a start time never disappears), anyone's real calendar, or gaps between
+ * meetings. See `public.scheduler.$schedulerId.tsx`.
  *
- * Plain module (no `.server`): pure, and no clock is read — the caller
- * passes `from`.
+ * Plain module (no `.server`): pure, the screen imports the names and
+ * labels, and no clock is read — the caller passes every instant.
  */
 import type { AvailabilityBlock } from "./humans.server";
+import type { MeetingScheduler } from "./organizations.server";
 
-export const SCHEDULER_SLOT_MINUTES = 30;
-export const SCHEDULER_DAYS_AHEAD = 14;
+/** The meeting lengths a scheduler can offer, in minutes. */
+export const SCHEDULER_DURATIONS = [30, 60, 90, 120, 180] as const;
+/** How far apart offered start times are, whatever the meeting's length. */
+export const SCHEDULER_STEP_MINUTES = 30;
+
+export type SchedulerSettings = {
+  /** A meeting can't start sooner than this many days (24 hours each) from now. */
+  minNoticeDays: number;
+  /** Nor later than this many days from now. */
+  maxDaysAhead: number;
+  /** The lengths a visitor chooses between, in minutes, ascending. Never empty. */
+  durations: number[];
+};
+
+/** What a scheduler that has never had its settings saved uses. */
+export const SCHEDULER_DEFAULTS: SchedulerSettings = { minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
+
+export const SCHEDULER_LIMITS = { minNoticeDays: { min: 0, max: 60 }, maxDaysAhead: { min: 1, max: 365 } } as const;
+
+const isOffered = (minutes: number) => (SCHEDULER_DURATIONS as readonly number[]).includes(minutes);
+
+/** A stored scheduler's settings with the defaults filled in. Tolerant:
+ * a scheduler made before these fields existed has none of them. */
+export function schedulerSettings(
+  scheduler: Pick<MeetingScheduler, "minNoticeDays" | "maxDaysAhead" | "durations">,
+): SchedulerSettings {
+  const durations = [...new Set((scheduler.durations ?? []).filter(isOffered))].sort((a, b) => a - b);
+  return {
+    minNoticeDays: scheduler.minNoticeDays ?? SCHEDULER_DEFAULTS.minNoticeDays,
+    maxDaysAhead: scheduler.maxDaysAhead ?? SCHEDULER_DEFAULTS.maxDaysAhead,
+    durations: durations.length > 0 ? durations : [...SCHEDULER_DEFAULTS.durations],
+  };
+}
+
+/** Why these settings can't be saved, in words for the person saving
+ * them, or `null` when they can. */
+export function schedulerSettingsError(settings: SchedulerSettings): string | null {
+  const { minNoticeDays, maxDaysAhead, durations } = settings;
+  const notice = SCHEDULER_LIMITS.minNoticeDays;
+  const ahead = SCHEDULER_LIMITS.maxDaysAhead;
+  if (!Number.isInteger(minNoticeDays) || minNoticeDays < notice.min || minNoticeDays > notice.max) {
+    return `Minimum notice must be a whole number of days from ${notice.min} to ${notice.max}`;
+  }
+  if (!Number.isInteger(maxDaysAhead) || maxDaysAhead < ahead.min || maxDaysAhead > ahead.max) {
+    return `How far ahead must be a whole number of days from ${ahead.min} to ${ahead.max}`;
+  }
+  if (maxDaysAhead <= minNoticeDays) return "How far ahead must be more days than the minimum notice, or nothing can be booked";
+  if (durations.length === 0) return "Pick at least one meeting length";
+  if (!durations.every(isOffered)) return "That isn't a meeting length a scheduler can offer";
+  return null;
+}
+
+/** "30 min", "1 hour", "1.5 hours". */
+export function durationLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = minutes / 60;
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
 
 // `Date#getUTCDay` order, in `AvailabilityDay`'s own spelling.
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -67,51 +125,83 @@ function minutesOf(clock: string): number | null {
   return minutes <= 24 * 60 ? minutes : null;
 }
 
+/** One weekday's blocks as minute ranges, sorted, with any that overlap
+ * or touch joined: 10:00-12:00 and 12:00-14:00 are four hours in a row. */
+function openRanges(availability: AvailabilityBlock[], weekday: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const block of availability) {
+    if (block.day !== weekday) continue;
+    const start = minutesOf(block.start);
+    const end = minutesOf(block.end);
+    if (start !== null && end !== null && end > start) ranges.push([start, end]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const joined: [number, number][] = [];
+  for (const range of ranges) {
+    const last = joined[joined.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else joined.push([...range]);
+  }
+  return joined;
+}
+
+export type OpenSlot = {
+  /** When the meeting would start: an ISO UTC instant. */
+  start: string;
+  /** How long the person stays free from `start`, by their own clock: a
+   * meeting of up to this many minutes fits. */
+  minutes: number;
+};
+
 /**
- * Every slot start (ISO UTC, ascending) inside this person's weekly
- * availability, from `from` through the end of their `days`-th local day
- * (today counts as the first). A slot has to fit whole inside a block and
- * start after `from`. `isClosed` is asked about each local calendar date
- * ("YYYY-MM-DD", in the person's own zone) — pass the Organization's
- * holidays through it (`isOrganizationHoliday`).
+ * Every start time (ascending) inside this person's weekly availability
+ * that begins from `earliest` through `latest`, `stepMinutes` apart, with
+ * room for a meeting of at least `minMinutes`. `isClosed` is asked about
+ * each local calendar date ("YYYY-MM-DD", in the person's own zone) —
+ * pass the Organization's holidays through it (`isOrganizationHoliday`).
  *
  * Empty when they haven't set a timezone or any hours yet.
  */
-export function availableSlotStarts(
+export function availableSlots(
   person: { timezone?: string | null; availability?: AvailabilityBlock[] | null },
-  options: { from: Date; days?: number; slotMinutes?: number; isClosed?: (date: string) => boolean },
-): string[] {
+  options: {
+    earliest: Date;
+    latest: Date;
+    stepMinutes?: number;
+    minMinutes?: number;
+    isClosed?: (date: string) => boolean;
+  },
+): OpenSlot[] {
   const { timezone, availability } = person;
-  const { from, days = SCHEDULER_DAYS_AHEAD, slotMinutes = SCHEDULER_SLOT_MINUTES, isClosed } = options;
-  if (!timezone || !availability || availability.length === 0 || slotMinutes <= 0) return [];
+  const { earliest, latest, stepMinutes = SCHEDULER_STEP_MINUTES, minMinutes = stepMinutes, isClosed } = options;
+  if (!timezone || !availability || availability.length === 0 || stepMinutes <= 0) return [];
 
-  const fromMs = from.getTime();
-  let todayMs: number;
+  const earliestMs = earliest.getTime();
+  const latestMs = latest.getTime();
+  let firstDayMs: number;
+  let lastDayMs: number;
   try {
-    const nowWall = wallClockMs(timezone, fromMs);
-    todayMs = nowWall - (nowWall % DAY_MS);
+    const startOfDay = (utcMs: number) => {
+      const wall = wallClockMs(timezone, utcMs);
+      return wall - (wall % DAY_MS);
+    };
+    firstDayMs = startOfDay(earliestMs);
+    lastDayMs = startOfDay(latestMs);
   } catch {
     // A timezone `Intl` rejects: the same as not having set one.
     return [];
   }
 
-  const starts = new Set<number>();
-  for (let i = 0; i < days; i++) {
-    const dayMs = todayMs + i * DAY_MS;
+  const slots: { ms: number; minutes: number }[] = [];
+  for (let dayMs = firstDayMs; dayMs <= lastDayMs; dayMs += DAY_MS) {
     const day = new Date(dayMs);
-    const weekday = WEEKDAYS[day.getUTCDay()];
     if (isClosed?.(day.toISOString().slice(0, 10))) continue;
-
-    for (const block of availability) {
-      if (block.day !== weekday) continue;
-      const start = minutesOf(block.start);
-      const end = minutesOf(block.end);
-      if (start === null || end === null) continue;
-      for (let m = start; m + slotMinutes <= end; m += slotMinutes) {
-        const utc = zonedToUtcMs(timezone, dayMs + m * 60_000);
-        if (utc !== null && utc > fromMs) starts.add(utc);
+    for (const [start, end] of openRanges(availability, WEEKDAYS[day.getUTCDay()])) {
+      for (let m = start; m + minMinutes <= end; m += stepMinutes) {
+        const ms = zonedToUtcMs(timezone, dayMs + m * 60_000);
+        if (ms !== null && ms >= earliestMs && ms <= latestMs) slots.push({ ms, minutes: end - m });
       }
     }
   }
-  return [...starts].sort((a, b) => a - b).map((ms) => new Date(ms).toISOString());
+  return slots.sort((a, b) => a.ms - b.ms).map(({ ms, minutes }) => ({ start: new Date(ms).toISOString(), minutes }));
 }

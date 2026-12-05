@@ -70,6 +70,15 @@ export type MeetingScheduler = {
    * their own (just their own availability, shown on their own Profile)
    * — this is specifically for a NAMED, multi-person one. */
   humanIds: string[];
+  /** How its public page (`public.scheduler.$schedulerId.tsx`) offers
+   * times — all three `null`/absent on a scheduler that has never had
+   * its settings saved; read them through `schedulerSettings`
+   * (`schedulerSlots.ts`), which fills in the defaults and owns what
+   * each one means. */
+  minNoticeDays?: number | null;
+  maxDaysAhead?: number | null;
+  /** Meeting lengths a visitor chooses between, in minutes. */
+  durations?: number[] | null;
 };
 
 /** The one hard-coded Organization — see this module's own doc above. */

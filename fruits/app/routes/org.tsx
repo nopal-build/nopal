@@ -37,6 +37,14 @@ import {
   type MeetingScheduler,
   type OrganizationHoliday,
 } from "robustness-core/data/organizations.server";
+import {
+  durationLabel,
+  schedulerSettings,
+  schedulerSettingsError,
+  SCHEDULER_DURATIONS,
+  SCHEDULER_LIMITS,
+  type SchedulerSettings,
+} from "robustness-core/data/schedulerSlots";
 import { newRecordId } from "robustness-core/data/generic.server";
 import { withRequestPerf } from "robustness-core/data/requestPerf.server";
 import type { Group } from "robustness-core/data/features";
@@ -50,6 +58,7 @@ import { Cluster } from "stamps/Cluster";
 import { Surface } from "stamps/Surface";
 import { surfaceBorderOnly } from "stamps/surface.css";
 import { Input } from "stamps/Input";
+import { Checkbox } from "stamps/Checkbox";
 import { Select, type SelectOption } from "stamps/Select";
 import { Badge } from "stamps/Badge";
 import { Modal } from "stamps/Modal";
@@ -87,7 +96,7 @@ const MEMBERS_TABS: { key: MembersTab; label: string; to: string }[] = [
 ];
 // Tall enough for about ten rows before the box scrolls.
 const MEMBERS_BOX_MAX_HEIGHT = 360;
-type SchedulerView = { id: string; name: string; members: OrgMember[] };
+type SchedulerView = { id: string; name: string; members: OrgMember[]; settings: SchedulerSettings };
 
 function asOrgMember(human: Human, role: Group): OrgMember {
   return { id: human._id, name: human.name || human.email, email: human.email, role };
@@ -136,6 +145,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         .sort((a, b) => a.label.localeCompare(b.label));
 
       const schedulers: SchedulerView[] = (organization?.schedulers ?? []).map((s) => ({
+        settings: schedulerSettings(s),
         id: s.id,
         name: s.name,
         members: s.humanIds
@@ -170,6 +180,7 @@ type ActionResult =
         | "delete-scheduler"
         | "add-scheduler-member"
         | "remove-scheduler-member"
+        | "update-scheduler-settings"
         | "add-guide"
         | "remove-guide";
     }
@@ -250,6 +261,23 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     );
     await setOrganizationSchedulers(schedulers);
     return { ok: true, intent: "remove-scheduler-member" };
+  }
+
+  if (intent === "update-scheduler-settings") {
+    const id = String(form.get("id") ?? "");
+    // An empty field is not a number, rather than `Number("")`'s 0.
+    const days = (name: string) => Number(String(form.get(name) ?? "").trim() || NaN);
+    const settings: SchedulerSettings = {
+      minNoticeDays: days("minNoticeDays"),
+      maxDaysAhead: days("maxDaysAhead"),
+      durations: SCHEDULER_DURATIONS.filter((minutes) => form.get(`duration-${minutes}`) === "on"),
+    };
+    const error = schedulerSettingsError(settings);
+    if (error) return { ok: false, intent, error };
+    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const schedulers = (organization?.schedulers ?? []).map((s) => (s.id === id ? { ...s, ...settings } : s));
+    await setOrganizationSchedulers(schedulers);
+    return { ok: true, intent: "update-scheduler-settings" };
   }
 
   if (intent === "add-guide" || intent === "remove-guide") {
@@ -406,10 +434,104 @@ function AddSchedulerMemberForm({ schedulerId, options }: { schedulerId: string;
   );
 }
 
+/** How a scheduler's public page offers times: the notice a visitor has
+ * to give, how far ahead they can book, and the meeting lengths they
+ * choose between. Saved together, on "Save settings"; the rules for what
+ * can be saved are `schedulerSettingsError`'s, which `action` runs. */
+function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string; settings: SchedulerSettings }) {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  const result = fetcher.data?.intent === "update-scheduler-settings" ? fetcher.data : null;
+  const error = result && !result.ok ? result.error : null;
+  const [minNoticeDays, setMinNoticeDays] = useState(String(settings.minNoticeDays));
+  const [maxDaysAhead, setMaxDaysAhead] = useState(String(settings.maxDaysAhead));
+  const [durations, setDurations] = useState(settings.durations);
+  const dirty =
+    minNoticeDays !== String(settings.minNoticeDays) ||
+    maxDaysAhead !== String(settings.maxDaysAhead) ||
+    durations.join() !== settings.durations.join();
+  const toggle = (minutes: number, on: boolean) =>
+    setDurations((d) => (on ? [...d, minutes] : d.filter((m) => m !== minutes)).sort((a, b) => a - b));
+
+  return (
+    <fetcher.Form method="post">
+      <input type="hidden" name="intent" value="update-scheduler-settings" />
+      <input type="hidden" name="id" value={schedulerId} />
+      <Stack gap={3}>
+        <Cluster gap={3} align="flex-end">
+          <div style={{ width: "10rem" }}>
+            <Input
+              size="small"
+              type="number"
+              label="Minimum notice (days)"
+              name="minNoticeDays"
+              min={SCHEDULER_LIMITS.minNoticeDays.min}
+              max={SCHEDULER_LIMITS.minNoticeDays.max}
+              step={1}
+              value={minNoticeDays}
+              onChange={(e) => setMinNoticeDays(e.target.value)}
+              required
+            />
+          </div>
+          <div style={{ width: "10rem" }}>
+            <Input
+              size="small"
+              type="number"
+              label="Book up to (days ahead)"
+              name="maxDaysAhead"
+              min={SCHEDULER_LIMITS.maxDaysAhead.min}
+              max={SCHEDULER_LIMITS.maxDaysAhead.max}
+              step={1}
+              value={maxDaysAhead}
+              onChange={(e) => setMaxDaysAhead(e.target.value)}
+              required
+            />
+          </div>
+        </Cluster>
+        <Stack gap={1} role="group" aria-label="Meeting lengths">
+          <span className={textSize.xs} style={subtle}>
+            Meeting lengths a visitor chooses between
+          </span>
+          <Cluster gap={4}>
+            {SCHEDULER_DURATIONS.map((minutes) => (
+              <Checkbox
+                key={minutes}
+                label={durationLabel(minutes)}
+                name={`duration-${minutes}`}
+                checked={durations.includes(minutes)}
+                onChange={(on) => toggle(minutes, on)}
+              />
+            ))}
+          </Cluster>
+        </Stack>
+        <Cluster gap={3} align="center">
+          <button
+            type="submit"
+            className={button({ variant: "secondary", size: "compact" })}
+            disabled={pending || !dirty}
+          >
+            {pending ? "Saving…" : "Save settings"}
+          </button>
+          {error && (
+            <span className={textSize.xs} style={subtle}>
+              {error}
+            </span>
+          )}
+          {result?.ok && !dirty && !pending && (
+            <span className={textSize.xs} style={subtle}>
+              Saved.
+            </span>
+          )}
+        </Cluster>
+      </Stack>
+    </fetcher.Form>
+  );
+}
+
 /** One scheduler, drawn as a unit inside the Meeting schedulers box: a
  * bordered card whose title row carries its name, a link to its public
  * page and "Delete scheduler", ruled off from its people and the "Add a
- * person" row underneath. The
+ * person" row underneath, and then from its settings. The
  * title row sits on `fieldBg`: white in light mode, and the card's own
  * colour in dark mode. Not `surfaceInset`: in dark mode the quiet
  * "Delete scheduler" link drops to 1.5:1 against it. */
@@ -476,6 +598,9 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
         </Stack>
         <AddSchedulerMemberForm schedulerId={scheduler.id} options={options} />
       </Stack>
+      <div className={sprinkles({ p: 4 })} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}` }}>
+        <SchedulerSettingsForm schedulerId={scheduler.id} settings={scheduler.settings} />
+      </div>
     </div>
   );
 }
