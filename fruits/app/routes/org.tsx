@@ -1,7 +1,9 @@
 // app/routes/org.tsx
 //
-// The Org tab: observed holidays, and named "meeting schedulers" built
-// from one or more people's own "professor's hours"
+// The Org tab: the meetings coming up (booked through a scheduler's page,
+// `schedule.$schedulerId.tsx`; listed and cancelled by
+// `meetings.server.ts`), observed holidays, and named "meeting
+// schedulers" built from one or more people's own "professor's hours"
 // (`garden/3-growing/professors-hours-and-schedulers.md`). Office hours
 // used to live here too, org-wide — superseded 2026-11-03: each Human
 // now sets their own weekly availability on their own Profile page
@@ -48,6 +50,7 @@ import {
 import { newRecordId } from "robustness-core/data/generic.server";
 import { withRequestPerf } from "robustness-core/data/requestPerf.server";
 import type { Group } from "robustness-core/data/features";
+import { cancelMeeting, upcomingMeetings, type MeetingView } from "../data/meetings.server";
 import { navFor } from "../data/nav.server";
 import { AppLayout } from "../components/AppLayout";
 import { NameAndEmail } from "../components/ProjectPeople";
@@ -96,6 +99,7 @@ const MEMBERS_TABS: { key: MembersTab; label: string; to: string }[] = [
 ];
 // Tall enough for about ten rows before the box scrolls.
 const MEMBERS_BOX_MAX_HEIGHT = 360;
+const MEETINGS_BOX_MAX_HEIGHT = 460;
 type SchedulerView = { id: string; name: string; members: OrgMember[]; settings: SchedulerSettings };
 
 function asOrgMember(human: Human, role: Group): OrgMember {
@@ -159,6 +163,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
         ...nav,
         organizationName: organization?.name ?? DEFAULT_TITLE_NAME,
         isAdmin: isStaff(user),
+        // `null` when they couldn't be read: the page says so, rather than "none".
+        meetings: await upcomingMeetings(user).catch((err) => {
+          console.error("[org] upcoming meetings couldn't be read:", err);
+          return null;
+        }),
         holidays,
         tab,
         clients,
@@ -182,7 +191,8 @@ type ActionResult =
         | "remove-scheduler-member"
         | "update-scheduler-settings"
         | "add-guide"
-        | "remove-guide";
+        | "remove-guide"
+        | "cancel-meeting";
     }
   | { ok: false; intent: string; error: string };
 
@@ -192,6 +202,15 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
   const user = await requireOrgAccess(request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
+
+  if (intent === "cancel-meeting") {
+    // Who may cancel which meeting is `cancelMeeting`'s to say.
+    const answer = await cancelMeeting(String(form.get("id") ?? ""), user).catch((err) => {
+      console.error("[org] cancelling a meeting failed:", err);
+      return { ok: false as const, error: "Something went wrong and the meeting wasn't cancelled. Please try again." };
+    });
+    return answer.ok ? { ok: true, intent } : { ok: false, intent, error: answer.error };
+  }
 
   if (intent === "add-holiday") {
     const date = String(form.get("date") ?? "").trim();
@@ -322,6 +341,75 @@ function formatDate(date: string): string {
 function formatHolidayRange(holiday: OrganizationHoliday): string {
   const end = holiday.endDate && holiday.endDate !== holiday.date ? holiday.endDate : null;
   return end ? `${formatDate(holiday.date)} – ${formatDate(end)}` : formatDate(holiday.date);
+}
+
+/** One meeting coming up: when and how long, who booked it and who it is
+ * with, the scheduler it came through, and "Cancel" for the Guide it is
+ * with or an admin. */
+function MeetingRow({ meeting, first }: { meeting: MeetingView; first: boolean }) {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  const error = fetcher.data && !fetcher.data.ok ? fetcher.data.error : null;
+  const isLink = !!meeting.location && /^https?:\/\/\S+$/.test(meeting.location);
+  return (
+    <Stack
+      gap={1}
+      className={sprinkles({ py: 3 })}
+      style={first ? undefined : { borderTop: `1px solid ${semanticColors.surfaceBorder}` }}
+    >
+      <Cluster gap={3} align="baseline" wrap={false} style={{ justifyContent: "space-between" }}>
+        <span className={textSize.sm} style={{ minWidth: 0 }}>
+          <strong>{meeting.when}</strong>, {durationLabel(meeting.minutes)}
+        </span>
+        {meeting.canCancel && (
+          <fetcher.Form
+            method="post"
+            onSubmit={(e) => {
+              const told = meeting.cancelTells.length > 0 ? ` ${meeting.cancelTells.join(" and ")} will be emailed.` : "";
+              if (!window.confirm(`Cancel the meeting with ${meeting.booker.name} on ${meeting.when}?${told}`)) e.preventDefault();
+            }}
+          >
+            <input type="hidden" name="intent" value="cancel-meeting" />
+            <input type="hidden" name="id" value={meeting.id} />
+            <button type="submit" className={`${button({ variant: "quiet" })} ${textSize.xs}`} disabled={pending}>
+              {pending ? "Cancelling…" : "Cancel"}
+            </button>
+          </fetcher.Form>
+        )}
+      </Cluster>
+      <span className={textSize.sm} style={{ overflowWrap: "anywhere" }}>
+        {meeting.booker.name}
+        {meeting.booker.email && (
+          <>
+            {" ("}
+            <a href={`mailto:${meeting.booker.email}`} style={{ color: semanticColors.textBrand }}>
+              {meeting.booker.email}
+            </a>
+            {")"}
+          </>
+        )}{" "}
+        with {meeting.guide.own ? "you" : meeting.guide.name}
+      </span>
+      <Cluster gap={2} align="center" className={textSize.xs} style={subtle}>
+        <Badge variant={meeting.kind === "public" ? "accent" : "neutral"}>{meeting.kind === "public" ? "Public" : "Private"}</Badge>
+        <span>{meeting.schedulerName}</span>
+        {meeting.projectName && <span>About {meeting.projectName}</span>}
+        {meeting.location &&
+          (isLink ? (
+            <a href={meeting.location} target="_blank" rel="noreferrer" style={{ color: semanticColors.textBrand, overflowWrap: "anywhere" }}>
+              {meeting.location}
+            </a>
+          ) : (
+            <span style={{ overflowWrap: "anywhere" }}>{meeting.location}</span>
+          ))}
+      </Cluster>
+      {error && !pending && (
+        <span className={textSize.xs} style={{ color: semanticColors.textDanger }} role="alert">
+          {error}
+        </span>
+      )}
+    </Stack>
+  );
 }
 
 function HolidayRow({ holiday }: { holiday: OrganizationHoliday }) {
@@ -789,7 +877,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
+  const { organizationName, isAdmin, meetings, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -811,6 +899,24 @@ export default function Org() {
               <AddGuideForm options={addGuideCandidates} onAdded={() => setAddGuideOpen(false)} />
             </Stack>
           </Modal>
+
+          <Stack gap={3}>
+            <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Upcoming meetings</h2>
+            {/* Scrolls past about five meetings, so a full week doesn't bury the rest of the page. */}
+            <Surface className={sprinkles({ px: 5, py: 2 })} style={{ maxHeight: MEETINGS_BOX_MAX_HEIGHT, overflowY: "auto" }}>
+              {meetings === null ? (
+                <p className={`${subtleText} ${sprinkles({ py: 3 })}`} style={subtle} role="alert">
+                  The meetings couldn't be loaded. Reload the page to try again.
+                </p>
+              ) : meetings.length === 0 ? (
+                <p className={`${subtleText} ${sprinkles({ py: 3 })}`} style={subtle}>
+                  None scheduled.
+                </p>
+              ) : (
+                meetings.map((m, i) => <MeetingRow key={m.id} meeting={m} first={i === 0} />)
+              )}
+            </Surface>
+          </Stack>
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Members</h2>

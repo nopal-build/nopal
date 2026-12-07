@@ -12,8 +12,8 @@ import type { Human } from "robustness-core/data/humans.server";
 const mail = vi.hoisted(() => ({ sendEmail: vi.fn() }));
 vi.mock("../util/email.server", () => ({ sendEmail: mail.sendEmail }));
 
-import { meetingMessages, meetingTime, sendMeetingEmails } from "../data/meetingEmails.server";
-import { MeetingScheduled } from "../emails/meetingScheduled";
+import { meetingCancelledMessages, meetingMessages, meetingTime, sendMeetingEmails } from "../data/meetingEmails.server";
+import { MeetingNotice } from "../emails/meetingNotice";
 
 const guide = { _id: "austin", name: "Austin Tester", email: "austin@nopal.example", timezone: "America/Phoenix" } as Human;
 const lead = { _id: "pat", name: "Pat Lead", email: "pat@example.com", unverifiedSince: "2026-12-07T19:00:00.000Z" } as Human;
@@ -122,11 +122,48 @@ describe("meetingMessages", () => {
   it("renders as an email with the facts in it and the place as a link", async () => {
     const [toBooker] = meetingMessages(publicMeeting, now);
     // Without the markers React leaves between pieces of text.
-    const html = (await render(MeetingScheduled(toBooker.email))).replace(/<!-- -->/g, "");
+    const html = (await render(MeetingNotice(toBooker.email))).replace(/<!-- -->/g, "");
     expect(html).toContain("Hi Pat,");
     expect(html).toContain("Wednesday, December 9 at 12:00 PM EST");
     expect(html).toContain('href="https://zoom.us/j/123"');
     expect(html).not.toContain("austin@nopal.example");
+  });
+});
+
+describe("meetingCancelledMessages", () => {
+  const admin = { _id: "boss", name: "Lucas Admin", email: "lucas@nopal.example" } as Human;
+
+  it("tells the booker it is cancelled, in their timezone, without saying who cancelled or attaching a file", () => {
+    const [toBooker] = meetingCancelledMessages({ ...publicMeeting, cancelledBy: guide });
+    expect(toBooker).toEqual({
+      to: "pat@example.com",
+      subject: "Meeting cancelled: Wednesday, December 9 at 12:00 PM EST",
+      email: {
+        name: "Pat",
+        intro: "Your 45 min meeting with Austin Tester at Nopal has been cancelled.",
+        rows: [
+          { label: "Was", value: "Wednesday, December 9 at 12:00 PM EST" },
+          { label: "Length", value: "45 min" },
+          { label: "With", value: "Austin Tester" },
+        ],
+        notes: ["If you added it to your calendar, it is still there: you'll need to remove it."],
+      },
+    });
+    expect(JSON.stringify(toBooker)).not.toContain("austin@nopal.example");
+  });
+
+  it("writes to everyone in the meeting but whoever cancelled it", () => {
+    const to = (cancelledBy: Human) => meetingCancelledMessages({ ...publicMeeting, cancelledBy }).map((m) => m.to);
+    expect(to(guide)).toEqual(["pat@example.com"]);
+    expect(to(lead)).toEqual(["austin@nopal.example"]);
+    expect(to(admin)).toEqual(["pat@example.com", "austin@nopal.example"]);
+  });
+
+  it("tells the Guide who cancelled it", () => {
+    const [, toGuide] = meetingCancelledMessages({ ...publicMeeting, cancelledBy: admin });
+    expect(toGuide.subject).toBe("Meeting with Pat Lead cancelled: Wednesday, December 9 at 10:00 AM MST");
+    expect(toGuide.email.intro).toBe("Lucas Admin cancelled your 45 min meeting with Pat Lead.");
+    expect(toGuide.email.notes[0]).toBe("Pat Lead has been emailed that it is cancelled.");
   });
 });
 

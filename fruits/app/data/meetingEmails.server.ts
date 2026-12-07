@@ -1,8 +1,14 @@
 // app/data/meetingEmails.server.ts
-// The two emails a booked meeting sends (2026-12-07): one to the person
-// who booked it, one to the Guide it is with, each with the meeting as a
-// calendar file (`meetingCalendar.ts`). `schedulerBooking.server.ts` sends
-// them once the meeting is written.
+// The emails about a meeting (2026-12-07).
+//
+// Booked: one to the person who booked it, one to the Guide it is with,
+// each with the meeting as a calendar file (`meetingCalendar.ts`).
+// `schedulerBooking.server.ts` sends them once the meeting is written.
+//
+// Cancelled (the Org page, `org.tsx`): one to each of those two except
+// whoever cancelled it, who has just watched it go. No calendar file: a
+// plain event can't be taken back out of a calendar by a second file,
+// so the email says to remove it.
 //
 // Each reads in its reader's own timezone: the booker's is the one their
 // browser was showing times in, the Guide's is their Profile's.
@@ -16,12 +22,12 @@
 //   - the Guide: who booked, their email, when, where, the project, and,
 //     for a public booking, that nobody has shown the address is theirs.
 //
-// Nothing is sent when a meeting is cancelled yet: nothing cancels one.
+
 import type { Booking } from "robustness-core/data/bookings.server";
 import { displayName, firstName } from "robustness-core/data/humanNames";
 import type { Human } from "robustness-core/data/humans.server";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
-import { MeetingScheduled, type MeetingScheduledProps } from "../emails/meetingScheduled";
+import { MeetingNotice, type MeetingNoticeProps } from "../emails/meetingNotice";
 import { sendEmail } from "../util/email.server";
 import { meetingCalendarFile } from "./meetingCalendar";
 
@@ -57,7 +63,7 @@ export function meetingTime(start: string, ...timeZones: (string | null | undefi
 
 const isLink = (value: string) => /^https?:\/\/\S+$/.test(value);
 
-export type MeetingMessage = { to: string; subject: string; email: MeetingScheduledProps; calendar: string };
+export type MeetingMessage = { to: string; subject: string; email: MeetingNoticeProps; calendar?: string };
 
 /** The two messages, worded: the booker's first, then the Guide's. */
 export function meetingMessages(meeting: BookedMeeting, now = new Date()): MeetingMessage[] {
@@ -123,23 +129,77 @@ export function meetingMessages(meeting: BookedMeeting, now = new Date()): Meeti
   ];
 }
 
-/** Sends both. A meeting that is booked stays booked: a message that
- * can't be sent is logged, not thrown. */
-export async function sendMeetingEmails(meeting: BookedMeeting): Promise<void> {
+/** The messages about a cancelled meeting: to the booker and to the
+ * Guide, leaving out whoever cancelled it. The booker isn't told who
+ * cancelled; the Guide is. */
+export function meetingCancelledMessages(meeting: BookedMeeting & { cancelledBy: Human }): MeetingMessage[] {
+  const { booking, guide, booker, organizationName, cancelledBy } = meeting;
+  const guideName = displayName(guide);
+  const bookerName = displayName(booker);
+  const length = durationLabel(booking.minutes);
+  const calendarNote = "If you added it to your calendar, it is still there: you'll need to remove it.";
+  const bookerWhen = meetingTime(booking.starts_at, booking.booker_timezone, guide.timezone);
+  const guideWhen = meetingTime(booking.starts_at, guide.timezone);
+
+  const messages: (MeetingMessage & { toId: string })[] = [
+    {
+      toId: booker._id,
+      to: booker.email,
+      subject: `Meeting cancelled: ${bookerWhen}`,
+      email: {
+        name: firstName(booker),
+        intro: `Your ${length} meeting with ${guideName} at ${organizationName} has been cancelled.`,
+        rows: [{ label: "Was", value: bookerWhen }, { label: "Length", value: length }, { label: "With", value: guideName }],
+        notes: [calendarNote],
+      },
+    },
+    {
+      toId: guide._id,
+      to: guide.email,
+      subject: `Meeting with ${bookerName} cancelled: ${guideWhen}`,
+      email: {
+        name: firstName(guide),
+        intro: `${displayName(cancelledBy)} cancelled your ${length} meeting with ${bookerName}.`,
+        rows: [
+          { label: "Was", value: guideWhen },
+          { label: "Length", value: length },
+          { label: "With", value: bookerName },
+          { label: "Email", value: booker.email, href: `mailto:${booker.email}` },
+        ],
+        notes: [`${bookerName} has been emailed that it is cancelled.`, calendarNote],
+      },
+    },
+  ];
+  return messages.filter((message) => message.toId !== cancelledBy._id).map(({ toId: _toId, ...message }) => message);
+}
+
+/** Sends each. What happened to the meeting stands whatever the mail
+ * does: a message that can't be sent is logged, not thrown. */
+async function send(meetingId: string, messages: MeetingMessage[]): Promise<void> {
   await Promise.all(
-    meetingMessages(meeting).map(async (message) => {
+    messages.map(async (message) => {
       try {
         await sendEmail({
           to: [message.to],
           subject: message.subject,
-          react: MeetingScheduled(message.email),
-          attachments: [
-            { filename: "meeting.ics", content: Buffer.from(message.calendar, "utf8"), contentType: "text/calendar; charset=utf-8; method=PUBLISH" },
-          ],
+          react: MeetingNotice(message.email),
+          attachments: message.calendar
+            ? [{ filename: "meeting.ics", content: Buffer.from(message.calendar, "utf8"), contentType: "text/calendar; charset=utf-8; method=PUBLISH" }]
+            : undefined,
         });
       } catch (err) {
-        console.error(`[meeting] the email about meeting ${meeting.booking._id} to ${message.to} wasn't sent:`, err);
+        console.error(`[meeting] the email about meeting ${meetingId} to ${message.to} wasn't sent:`, err);
       }
     }),
   );
+}
+
+/** A meeting was booked: tells the booker and the Guide. */
+export function sendMeetingEmails(meeting: BookedMeeting): Promise<void> {
+  return send(meeting.booking._id, meetingMessages(meeting));
+}
+
+/** A meeting was cancelled: tells everyone in it but whoever cancelled. */
+export function sendMeetingCancelledEmails(meeting: BookedMeeting & { cancelledBy: Human }): Promise<void> {
+  return send(meeting.booking._id, meetingCancelledMessages(meeting));
 }

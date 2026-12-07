@@ -1,6 +1,6 @@
 import { NOPAL_LOGO_SRC } from "./logo";
 
-export type MeetingScheduledProps = {
+export type MeetingNoticeProps = {
   /** Who it is to, as "Hi ___,". */
   name: string;
   /** What happened, in a sentence. */
@@ -11,11 +11,11 @@ export type MeetingScheduledProps = {
   notes: string[];
 };
 
-/** A meeting was booked through a scheduler: sent to the person who
- * booked it and to the Guide it is with. The wording is the app's
- * (`meetingEmails.server.ts`); the calendar file rides along as an
- * attachment. */
-export function MeetingScheduled({ name, intro, rows, notes }: MeetingScheduledProps) {
+/** News of a meeting booked through a scheduler: that it is scheduled
+ * (to the person who booked it and to the Guide it is with), or that it
+ * was cancelled. The wording is the app's (`meetingEmails.server.ts`); a
+ * scheduled meeting's calendar file rides along as an attachment. */
+export function MeetingNotice({ name, intro, rows, notes }: MeetingNoticeProps) {
   return (
     <div
       style={{
