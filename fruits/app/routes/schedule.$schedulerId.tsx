@@ -20,8 +20,9 @@
 // swaps the lists for a form asking a name and an email (the page's own
 // state, not another address). Giving them makes an unverified account
 // if the address has none. Then
-// the page says the meeting is scheduled. No email is sent yet. What is
-// offered and how it is booked is `schedulerBooking.server.ts`; the
+// the page says the meeting is scheduled, and the visitor and the Guide
+// are each emailed it with a calendar file (`meetingEmails.server.ts`).
+// What is offered and how it is booked is `schedulerBooking.server.ts`; the
 // action books by the same rules the loader showed.
 //
 // Open times come from each Guide's own weekly hours and timezone (their
@@ -436,6 +437,8 @@ export default function SchedulerPage() {
                   Where: <Where location={booked.location} />
                 </p>
               )}
+              {/* A public page shows neither who nor where: the email is where they are. */}
+              <p className={`${textSize.sm} ${plain}`}>We've emailed you the details and a calendar file.</p>
               <p className={`${textSize.xs} ${plain}`} style={subtle}>
                 The time is shown in {zone} time.
               </p>

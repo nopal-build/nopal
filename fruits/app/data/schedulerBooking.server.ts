@@ -13,7 +13,8 @@
 //     quiet: no email, no access to anything), the meeting goes to the
 //     first Guide by name who is free, and no project is set.
 //
-// No email is sent from here yet.
+// Either way, once the meeting is written the booker and the Guide are
+// each emailed it, with a calendar file (`meetingEmails.server.ts`).
 import { createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
@@ -27,6 +28,7 @@ import {
 } from "robustness-core/data/organizations.server";
 import { listProjectsFor } from "robustness-core/data/projectSharing.server";
 import { availableSlots, pickPerson, schedulerSettings, type OpenSlot, type SchedulerSettings } from "robustness-core/data/schedulerSlots";
+import { sendMeetingEmails } from "./meetingEmails.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -112,13 +114,14 @@ export function knownTimeZone(value: unknown): string | null {
 }
 
 /** Books `asked` with whichever of `candidates` takes it (`pickPerson`),
- * for `booker`. The one place a meeting is written from this page. */
+ * for `booker`, and emails them both. The one place a meeting is written
+ * from this page. */
 async function book(
   offer: SchedulerOffer,
   asked: Asked,
   booker: Human,
   candidates: SchedulerOffer["guides"],
-  projectId: string | null,
+  project: { id: string; name: string } | null,
 ): Promise<BookingAnswer> {
   const startMs = Date.parse(asked.start);
   if (Number.isNaN(startMs) || !offer.settings.durations.includes(asked.minutes)) return { ok: false, error: GONE };
@@ -135,11 +138,19 @@ async function book(
     bookedById: booker._id,
     startsAt: new Date(startMs),
     minutes: asked.minutes,
-    projectId,
+    projectId: project?.id ?? null,
     location: offer.settings.location,
     bookerTimezone: asked.timeZone,
   });
   if (!result.ok) return { ok: false, error: result.reason === "taken" ? GONE : FAILED };
+  // Only the try that got the time reaches here, so each meeting is emailed once.
+  await sendMeetingEmails({
+    booking: result.booking,
+    guide: guide.human,
+    booker,
+    organizationName: offer.organization.name,
+    projectName: project?.name ?? null,
+  });
   return { ok: true, booking: result.booking, guideName: guide.name };
 }
 
@@ -157,10 +168,9 @@ export async function bookPrivateMeeting(
   if (asked.guideId === asked.booker._id) return { ok: false, error: "You can't book a meeting with yourself." };
   const guide = offer.guides.find((g) => g.human._id === asked.guideId);
   if (!guide) return { ok: false, error: GONE };
-  if (asked.projectId && !(await bookableProjects(asked.booker)).some((p) => p.id === asked.projectId)) {
-    return { ok: false, error: "That project isn't one of yours. Pick another, or none." };
-  }
-  return book(offer, asked, asked.booker, [guide], asked.projectId);
+  const project = asked.projectId ? (await bookableProjects(asked.booker)).find((p) => p.id === asked.projectId) : null;
+  if (asked.projectId && !project) return { ok: false, error: "That project isn't one of yours. Pick another, or none." };
+  return book(offer, asked, asked.booker, [guide], project ?? null);
 }
 
 // ── Public bookings ─────────────────────────────────────────────────────────

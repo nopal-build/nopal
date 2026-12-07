@@ -2,8 +2,8 @@
  * Booking from a scheduler's page (`schedulerBooking.server.ts`), with
  * the database stood in for: how many tries one address gets on a public
  * scheduler, which timezone names are kept, and what a public booking
- * refuses, whose account it books under, and when it takes back an
- * account it made. The rule against a double booking is held against a
+ * refuses, whose account it books under, when it takes back an
+ * account it made, and that a booked meeting is emailed once. The rule against a double booking is held against a
  * real database by `scripts/scheduler-walk.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,9 @@ const db = vi.hoisted(() => ({
   getHumanByEmail: vi.fn(),
   createUnverifiedHuman: vi.fn(),
   deleteHuman: vi.fn(),
+  sendMeetingEmails: vi.fn(),
 }));
+vi.mock("../data/meetingEmails.server", () => ({ sendMeetingEmails: db.sendMeetingEmails }));
 vi.mock("robustness-core/data/bookings.server", () => ({
   createBooking: db.createBooking,
   listUpcomingBookings: db.listUpcomingBookings,
@@ -36,7 +38,7 @@ describe("bookPublicMeeting", () => {
   const guide = (id: string, name: string) => ({ human: { _id: id }, name, slots: [{ start: START, minutes: 60 }] });
   const offerWith = (...guides: ReturnType<typeof guide>[]) =>
     ({
-      organization: { _id: "org" },
+      organization: { _id: "org", name: "Nopal" },
       scheduler: { id: "leads", name: "Leads" },
       settings: { visibility: "public", location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] },
       guides,
@@ -72,6 +74,25 @@ describe("bookPublicMeeting", () => {
       expect.objectContaining({ kind: "public", guideId: "ana", bookedById: "new", minutes: 30, projectId: null, location: "https://meet.example/room" }),
     );
     expect(db.deleteHuman).not.toHaveBeenCalled();
+  });
+
+  it("emails the meeting once it is booked: the booker and the Guide who took it", async () => {
+    await bookPublicMeeting(offer, ask());
+    expect(db.sendMeetingEmails).toHaveBeenCalledTimes(1);
+    expect(db.sendMeetingEmails).toHaveBeenCalledWith({
+      booking: expect.objectContaining({ _id: "b1", guide_id: "ana" }),
+      guide: { _id: "ana" },
+      booker: { _id: "new", email: "pat@example.com" },
+      organizationName: "Nopal",
+      projectName: null,
+    });
+  });
+
+  it("emails nobody about a meeting that wasn't booked", async () => {
+    db.createBooking.mockResolvedValue({ ok: false, reason: "taken" });
+    await bookPublicMeeting(offer, ask());
+    await bookPublicMeeting(offer, ask({ email: "not-an-email" }));
+    expect(db.sendMeetingEmails).not.toHaveBeenCalled();
   });
 
   it("books an address that has an account under it, making none", async () => {
