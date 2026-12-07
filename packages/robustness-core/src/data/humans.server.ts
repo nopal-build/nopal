@@ -71,6 +71,22 @@ export type Human = Data & {
   suspendedAt?: string;
   /** Who suspended this account, for the audit trail shown alongside it. */
   suspendedBy?: string;
+  /**
+   * When this account was made by someone typing their own name and email
+   * into a public meeting scheduler (`createUnverifiedHuman`), rather than
+   * by an invite: nobody has checked that the address is theirs or who
+   * they are. Absent on every invited account. They can sign in (the code
+   * goes to that address), and are meant to reach nothing but their own
+   * name and email until staff verify them.
+   *
+   * BARELY ENFORCED YET (2026-12-04): one thing reads this field, a
+   * private meeting scheduler's page, which refuses them
+   * (`schedule.$schedulerId.tsx`). Everything else in the app treats
+   * them as any other account. What an unverified account can reach once
+   * signed in, and how one is verified, is the next piece of the
+   * scheduler work.
+   */
+  unverifiedSince?: string | null;
   /** IANA timezone (e.g. `"America/Phoenix"`) every `availability`
    * start/end is interpreted in. `null`/absent until this Human first
    * sets their own "professor's hours" (the Profile page's Availability
@@ -157,6 +173,27 @@ export async function createHuman(data: {
   const result = await upsert("humans", {
     ...data,
     email: data.email.trim().toLowerCase(),
+  });
+  const record = Array.isArray(result) ? result[0] : result;
+  return record ? formatRecord(record as unknown as Human) : undefined;
+}
+
+/**
+ * Makes an account for someone who gave their own name and email on a
+ * public meeting scheduler (`schedule.$schedulerId.tsx`), marked
+ * unverified (`Human.unverifiedSince`). Quiet on purpose, unlike
+ * `inviteHuman` (fruits' `invites.server.ts`): no welcome email, no
+ * invite token, no vault, no Organization membership, no project. The
+ * caller has already looked for an account with this address
+ * (`getHumanByEmail`); `undefined` when the write was refused, as it is
+ * when someone else made that address's account a moment ago.
+ */
+export async function createUnverifiedHuman(data: { email: string; name: string }): Promise<Human | undefined> {
+  const result = await upsert("humans", {
+    email: data.email.trim().toLowerCase(),
+    name: data.name.trim(),
+    role: "Human" satisfies Role,
+    unverifiedSince: new Date().toISOString(),
   });
   const record = Array.isArray(result) ? result[0] : result;
   return record ? formatRecord(record as unknown as Human) : undefined;

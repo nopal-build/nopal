@@ -1,5 +1,5 @@
 /**
- * A meeting scheduler's settings, and the open times its public page
+ * A meeting scheduler's settings, and the open times its page
  * shows (first pass, 2026-12-04): one person's weekly "professor's hours"
  * (`humans.server.ts`'s `availability`, in their own `timezone`) cut into
  * start times between the scheduler's minimum notice and its furthest
@@ -9,7 +9,7 @@
  * Meetings already booked come off it: the caller passes each person's
  * busy times (`bookings.server.ts`'s `listBusy`). What this does NOT
  * know about yet: anyone's real calendar, or gaps between meetings. See
- * `public.scheduler.$schedulerId.tsx`.
+ * `schedule.$schedulerId.tsx`.
  *
  * Plain module (no `.server`): pure, the screen imports the names and
  * labels, and no clock is read — the caller passes every instant.
@@ -18,11 +18,25 @@ import type { AvailabilityBlock } from "./humans.server";
 import type { MeetingScheduler } from "./organizations.server";
 
 /** The meeting lengths a scheduler can offer, in minutes. */
-export const SCHEDULER_DURATIONS = [30, 60, 90, 120, 180] as const;
-/** How far apart offered start times are, whatever the meeting's length. */
+export const SCHEDULER_DURATIONS = [15, 30, 45, 60, 90, 120, 180] as const;
+/** How far apart offered start times are, whatever the meeting's length.
+ * A 15 or 45 minute meeting therefore leaves the quarter hour after it
+ * unoffered: the next start is on the following half hour. */
 export const SCHEDULER_STEP_MINUTES = 30;
 
+/** Who a scheduler's page is for. `private`: someone signed in (a
+ * client, another Guide), who sees each person's own open times.
+ * `public`: anyone with the link, a new potential client, who sees one
+ * list of times with nobody named. */
+export type SchedulerVisibility = "public" | "private";
+
 export type SchedulerSettings = {
+  visibility: SchedulerVisibility;
+  /** Where or how to join: a video link, a phone number, an address.
+   * Empty when none is set. Never shown on the scheduler's page (a
+   * public one would hand the room to anyone): it goes to the people in
+   * a meeting once it is booked. */
+  location: string;
   /** A meeting can't start sooner than this many days (24 hours each) from now. */
   minNoticeDays: number;
   /** Nor later than this many days from now. */
@@ -32,19 +46,32 @@ export type SchedulerSettings = {
 };
 
 /** What a scheduler that has never had its settings saved uses. */
-export const SCHEDULER_DEFAULTS: SchedulerSettings = { minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
+export const SCHEDULER_DEFAULTS: SchedulerSettings = {
+  visibility: "private",
+  location: "",
+  minNoticeDays: 1,
+  maxDaysAhead: 14,
+  durations: [30],
+};
 
-export const SCHEDULER_LIMITS = { minNoticeDays: { min: 0, max: 60 }, maxDaysAhead: { min: 1, max: 365 } } as const;
+export const SCHEDULER_LIMITS = {
+  minNoticeDays: { min: 0, max: 60 },
+  maxDaysAhead: { min: 1, max: 365 },
+  locationLength: 500,
+} as const;
 
 const isOffered = (minutes: number) => (SCHEDULER_DURATIONS as readonly number[]).includes(minutes);
 
 /** A stored scheduler's settings with the defaults filled in. Tolerant:
  * a scheduler made before these fields existed has none of them. */
 export function schedulerSettings(
-  scheduler: Pick<MeetingScheduler, "minNoticeDays" | "maxDaysAhead" | "durations">,
+  scheduler: Pick<MeetingScheduler, "visibility" | "location" | "minNoticeDays" | "maxDaysAhead" | "durations">,
 ): SchedulerSettings {
   const durations = [...new Set((scheduler.durations ?? []).filter(isOffered))].sort((a, b) => a - b);
   return {
+    // Anything but a saved "public" is private: the safe side to fall on.
+    visibility: scheduler.visibility === "public" ? "public" : "private",
+    location: (scheduler.location ?? "").trim(),
     minNoticeDays: scheduler.minNoticeDays ?? SCHEDULER_DEFAULTS.minNoticeDays,
     maxDaysAhead: scheduler.maxDaysAhead ?? SCHEDULER_DEFAULTS.maxDaysAhead,
     durations: durations.length > 0 ? durations : [...SCHEDULER_DEFAULTS.durations],
@@ -54,9 +81,13 @@ export function schedulerSettings(
 /** Why these settings can't be saved, in words for the person saving
  * them, or `null` when they can. */
 export function schedulerSettingsError(settings: SchedulerSettings): string | null {
-  const { minNoticeDays, maxDaysAhead, durations } = settings;
+  const { visibility, location, minNoticeDays, maxDaysAhead, durations } = settings;
   const notice = SCHEDULER_LIMITS.minNoticeDays;
   const ahead = SCHEDULER_LIMITS.maxDaysAhead;
+  if (visibility !== "public" && visibility !== "private") return "Choose who can book: private or public";
+  if (location.length > SCHEDULER_LIMITS.locationLength) {
+    return `Where to join must be ${SCHEDULER_LIMITS.locationLength} characters or fewer`;
+  }
   if (!Number.isInteger(minNoticeDays) || minNoticeDays < notice.min || minNoticeDays > notice.max) {
     return `Minimum notice must be a whole number of days from ${notice.min} to ${notice.max}`;
   }
@@ -69,7 +100,7 @@ export function schedulerSettingsError(settings: SchedulerSettings): string | nu
   return null;
 }
 
-/** "30 min", "1 hour", "1.5 hours". */
+/** "15 min", "1 hour", "1.5 hours". */
 export function durationLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = minutes / 60;
@@ -225,4 +256,33 @@ export function availableSlots(
     }
   }
   return slots.sort((a, b) => a.ms - b.ms).map(({ ms, minutes }) => ({ start: new Date(ms).toISOString(), minutes }));
+}
+
+/**
+ * Who takes a meeting starting at `start` (an ISO UTC instant, as
+ * `availableSlots` returns it) and lasting `minutes`: the first person,
+ * by name from A to Z, who has that start open with room for it. `null`
+ * when nobody does. A private scheduler passes the one person who was
+ * picked; a public one passes everyone on it, and this is how its
+ * meetings are handed out for now (2026-12-04; spreading them evenly is a
+ * later question).
+ */
+export function pickPerson<T extends { name: string; slots: OpenSlot[] }>(people: T[], start: string, minutes: number): T | null {
+  const byName = [...people].sort((a, b) => a.name.localeCompare(b.name));
+  return byName.find((p) => p.slots.some((s) => s.start === start && s.minutes >= minutes)) ?? null;
+}
+
+/**
+ * Several people's open times as one list, for a public scheduler's
+ * page, which names nobody: a start time is on it when anyone has it,
+ * with the longest room any one of them has from there (a meeting is
+ * with one person, so two people's shorter rooms don't add up).
+ */
+export function combinedSlots(lists: OpenSlot[][]): OpenSlot[] {
+  const longest = new Map<string, number>();
+  for (const slot of lists.flat()) {
+    longest.set(slot.start, Math.max(longest.get(slot.start) ?? 0, slot.minutes));
+  }
+  // Every start is `toISOString`'s fixed-width UTC, so text order is time order.
+  return [...longest].sort(([a], [b]) => (a < b ? -1 : 1)).map(([start, minutes]) => ({ start, minutes }));
 }

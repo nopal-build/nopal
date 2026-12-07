@@ -1,5 +1,5 @@
 /**
- * A meeting scheduler's settings and the open times its public page
+ * A meeting scheduler's settings and the open times its page
  * lists (`schedulerSlots.ts`): weekly hours in a person's own timezone,
  * cut into start times and returned as UTC instants. No clock is read:
  * every instant is passed in.
@@ -7,10 +7,13 @@
 import { describe, expect, it } from "vitest";
 import {
   availableSlots,
+  combinedSlots,
   durationLabel,
+  pickPerson,
   schedulerSettings,
   schedulerSettingsError,
   SCHEDULER_DEFAULTS,
+  SCHEDULER_DURATIONS,
 } from "robustness-core/data/schedulerSlots";
 
 type Block = { day: "Mon" | "Tue" | "Sun"; start: string; end: string };
@@ -54,6 +57,28 @@ describe("availableSlots", () => {
     const latest = new Date("2026-12-14T16:10:00Z");
     const slots = availableSlots(phoenix([{ day: "Mon", start: "09:00", end: "10:00" }]), { earliest: sunday, latest });
     expect(starts(slots)).toEqual(["2026-12-07T16:00:00.000Z", "2026-12-07T16:30:00.000Z", "2026-12-14T16:00:00.000Z"]);
+  });
+
+  it("keeps starts on the half hour for a 15 or 45 minute meeting", () => {
+    const block = phoenix([{ day: "Mon", start: "09:00", end: "10:45" }]);
+    const options = { earliest: sunday, latest: days(7), minMinutes: 15 };
+    // The last start has a quarter hour of room: enough for 15 minutes, not for 30.
+    expect(availableSlots(block, options)).toEqual([
+      { start: "2026-12-07T16:00:00.000Z", minutes: 105 },
+      { start: "2026-12-07T16:30:00.000Z", minutes: 75 },
+      { start: "2026-12-07T17:00:00.000Z", minutes: 45 },
+      { start: "2026-12-07T17:30:00.000Z", minutes: 15 },
+    ]);
+    // A 15 minute meeting at 09:00 takes that start only; 09:15 isn't offered.
+    const quarter = [{ startsAt: "2026-12-07T16:00:00.000Z", endsAt: "2026-12-07T16:15:00.000Z" }];
+    expect(starts(availableSlots(block, { ...options, busy: quarter }))).toEqual([
+      "2026-12-07T16:30:00.000Z",
+      "2026-12-07T17:00:00.000Z",
+      "2026-12-07T17:30:00.000Z",
+    ]);
+    // A 45 minute meeting at 09:00 runs into 09:30, so the next start is 10:00.
+    const threeQuarters = [{ startsAt: "2026-12-07T16:00:00.000Z", endsAt: "2026-12-07T16:45:00.000Z" }];
+    expect(starts(availableSlots(block, { ...options, busy: threeQuarters }))).toEqual(["2026-12-07T17:00:00.000Z", "2026-12-07T17:30:00.000Z"]);
   });
 
   it("only offers a start time with room for the shortest meeting", () => {
@@ -193,23 +218,88 @@ describe("availableSlots", () => {
   });
 });
 
+describe("combinedSlots", () => {
+  const slot = (time: string, minutes: number) => ({ start: `2026-12-07T${time}:00.000Z`, minutes });
+
+  it("lists a time once when anyone has it, in order, with the longest room any one person has", () => {
+    const ana = [slot("16:00", 60), slot("16:30", 30), slot("18:00", 30)];
+    const ben = [slot("16:30", 120), slot("17:00", 90), slot("15:00", 30)];
+    expect(combinedSlots([ana, ben])).toEqual([
+      slot("15:00", 30),
+      slot("16:00", 60),
+      slot("16:30", 120),
+      slot("17:00", 90),
+      slot("18:00", 30),
+    ]);
+  });
+
+  it("is one person's own list for one person, and empty for nobody", () => {
+    const ana = [slot("16:00", 60), slot("16:30", 30)];
+    expect(combinedSlots([ana])).toEqual(ana);
+    expect(combinedSlots([ana, []])).toEqual(ana);
+    expect(combinedSlots([])).toEqual([]);
+  });
+});
+
+describe("pickPerson", () => {
+  const slot = (time: string, minutes: number) => ({ start: `2026-12-07T${time}:00.000Z`, minutes });
+  const start = "2026-12-07T16:00:00.000Z";
+  const zoe = { name: "Zoe", slots: [slot("16:00", 180)] };
+  const ana = { name: "Ana", slots: [slot("16:00", 60), slot("17:00", 30)] };
+  const ben = { name: "ben", slots: [slot("16:00", 90)] };
+
+  it("hands the meeting to the first by name who has the time, whatever order they are listed in", () => {
+    expect(pickPerson([zoe, ben, ana], start, 30)?.name).toBe("Ana");
+    expect(pickPerson([zoe, ben], start, 30)?.name).toBe("ben");
+  });
+
+  it("passes over someone whose room from there is too short", () => {
+    expect(pickPerson([zoe, ben, ana], start, 90)?.name).toBe("ben");
+    expect(pickPerson([zoe, ben, ana], start, 120)?.name).toBe("Zoe");
+  });
+
+  it("is nobody when nobody has that start, or room enough", () => {
+    expect(pickPerson([zoe, ben, ana], "2026-12-07T16:30:00.000Z", 30)).toBeNull();
+    expect(pickPerson([ana, ben], start, 120)).toBeNull();
+    expect(pickPerson([], start, 30)).toBeNull();
+  });
+
+  it("leaves the list it was given as it was", () => {
+    const people = [zoe, ana];
+    pickPerson(people, start, 30);
+    expect(people.map((p) => p.name)).toEqual(["Zoe", "Ana"]);
+  });
+});
+
 describe("schedulerSettings", () => {
-  it("gives a scheduler with nothing saved one day's notice, 14 days ahead, 30 minutes", () => {
-    expect(schedulerSettings({})).toEqual({ minNoticeDays: 1, maxDaysAhead: 14, durations: [30] });
-    expect(schedulerSettings({ minNoticeDays: null, maxDaysAhead: null, durations: null })).toEqual(SCHEDULER_DEFAULTS);
+  it("gives a scheduler with nothing saved: private, nowhere to join, one day's notice, 14 days ahead, 30 minutes", () => {
+    expect(schedulerSettings({})).toEqual({ visibility: "private", location: "", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] });
+    expect(schedulerSettings({ visibility: null, location: null, minNoticeDays: null, maxDaysAhead: null, durations: null })).toEqual(
+      SCHEDULER_DEFAULTS,
+    );
   });
 
   it("keeps what was saved, a notice of none included", () => {
-    expect(schedulerSettings({ minNoticeDays: 0, maxDaysAhead: 30, durations: [120, 30] })).toEqual({
+    expect(
+      schedulerSettings({ visibility: "public", location: " https://zoom.us/j/1 ", minNoticeDays: 0, maxDaysAhead: 30, durations: [120, 30] }),
+    ).toEqual({
+      visibility: "public",
+      location: "https://zoom.us/j/1",
       minNoticeDays: 0,
       maxDaysAhead: 30,
       durations: [30, 120],
     });
   });
 
+  it("is private unless it was saved as public", () => {
+    expect(schedulerSettings({ visibility: "private" }).visibility).toBe("private");
+    // A value the type doesn't allow, as a stored row might still hold.
+    expect(schedulerSettings({ visibility: "open" as unknown as "public" }).visibility).toBe("private");
+  });
+
   it("drops a length that isn't on offer, and falls back to 30 minutes when none is left", () => {
-    expect(schedulerSettings({ durations: [45, 60, 60] }).durations).toEqual([60]);
-    expect(schedulerSettings({ durations: [45] }).durations).toEqual([30]);
+    expect(schedulerSettings({ durations: [20, 60, 60] }).durations).toEqual([60]);
+    expect(schedulerSettings({ durations: [20] }).durations).toEqual([30]);
     expect(schedulerSettings({ durations: [] }).durations).toEqual([30]);
   });
 
@@ -220,12 +310,12 @@ describe("schedulerSettings", () => {
 });
 
 describe("schedulerSettingsError", () => {
-  const ok = { minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
+  const ok = { visibility: "private" as const, location: "", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
 
   it("passes the defaults and the edges of each range", () => {
     expect(schedulerSettingsError(ok)).toBeNull();
     expect(schedulerSettingsError({ ...ok, minNoticeDays: 0, maxDaysAhead: 1 })).toBeNull();
-    expect(schedulerSettingsError({ ...ok, minNoticeDays: 60, maxDaysAhead: 365, durations: [30, 60, 90, 120, 180] })).toBeNull();
+    expect(schedulerSettingsError({ ...ok, minNoticeDays: 60, maxDaysAhead: 365, durations: [15, 30, 45, 60, 90, 120, 180] })).toBeNull();
   });
 
   it("refuses a notice or a distance that isn't a whole number in range", () => {
@@ -240,14 +330,20 @@ describe("schedulerSettingsError", () => {
     expect(schedulerSettingsError({ ...ok, minNoticeDays: 14, maxDaysAhead: 14 })).toMatch(/nothing can be booked/);
   });
 
+  it("takes either kind, and a place to join up to 500 characters", () => {
+    expect(schedulerSettingsError({ ...ok, visibility: "public", location: "x".repeat(500) })).toBeNull();
+    expect(schedulerSettingsError({ ...ok, location: "x".repeat(501) })).toMatch(/500 characters/);
+    expect(schedulerSettingsError({ ...ok, visibility: "open" as unknown as "public" })).toMatch(/private or public/);
+  });
+
   it("refuses no lengths, or one that isn't on offer", () => {
     expect(schedulerSettingsError({ ...ok, durations: [] })).toMatch(/at least one/);
-    expect(schedulerSettingsError({ ...ok, durations: [30, 45] })).toMatch(/isn't a meeting length/);
+    expect(schedulerSettingsError({ ...ok, durations: [30, 20] })).toMatch(/isn't a meeting length/);
   });
 });
 
 describe("durationLabel", () => {
   it("names each length a scheduler offers", () => {
-    expect([30, 60, 90, 120, 180].map(durationLabel)).toEqual(["30 min", "1 hour", "1.5 hours", "2 hours", "3 hours"]);
+    expect([...SCHEDULER_DURATIONS].map(durationLabel)).toEqual(["15 min", "30 min", "45 min", "1 hour", "1.5 hours", "2 hours", "3 hours"]);
   });
 });

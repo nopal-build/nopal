@@ -1,0 +1,255 @@
+// app/data/schedulerBooking.server.ts
+// What a meeting scheduler's page (`schedule.$schedulerId.tsx`) offers and
+// how a meeting gets booked from it (2026-12-04). The page's loader and
+// its action both read the offer here, so a time is booked by the same
+// rules it was shown by: the action works the open times out again and
+// only books one that is still on the list.
+//
+// Two ways in, by the scheduler's kind (`SchedulerVisibility`):
+//   - private (`bookPrivateMeeting`): someone signed in books the Guide
+//     they picked, and may say which of their own projects it is about.
+//   - public (`bookPublicMeeting`): someone gives a name and an email.
+//     They get an account if the address has none (`createUnverifiedHuman`,
+//     quiet: no email, no access to anything), the meeting goes to the
+//     first Guide by name who is free, and no project is set.
+//
+// No email is sent from here yet.
+import { createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
+import { displayName } from "robustness-core/data/humanNames";
+import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
+import {
+  getOrganization,
+  getOrganizationRolesForHumans,
+  isOrganizationHoliday,
+  NOPAL_ORGANIZATION_ID,
+  type MeetingScheduler,
+  type Organization,
+} from "robustness-core/data/organizations.server";
+import { listProjectsFor } from "robustness-core/data/projectSharing.server";
+import { availableSlots, pickPerson, schedulerSettings, type OpenSlot, type SchedulerSettings } from "robustness-core/data/schedulerSlots";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type FoundScheduler = { organization: Organization; scheduler: MeetingScheduler; settings: SchedulerSettings };
+
+/** The scheduler with this id and its settings, or `null`. Cheap: the
+ * page decides who may see it before working out any times. */
+export async function findScheduler(schedulerId: string | undefined): Promise<FoundScheduler | null> {
+  const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+  const scheduler = (organization?.schedulers ?? []).find((s) => s.id === schedulerId);
+  if (!organization || !scheduler) return null;
+  return { organization, scheduler, settings: schedulerSettings(scheduler) };
+}
+
+export type SchedulerOffer = FoundScheduler & {
+  /** The first and last moment a meeting may start. */
+  earliest: Date;
+  latest: Date;
+  /** Each Guide on the scheduler, in its own order, with their open times. */
+  guides: { human: Human; name: string; slots: OpenSlot[] }[];
+};
+
+/** Every time the scheduler offers right now: each Guide's weekly hours
+ * between the minimum notice and how far ahead it books, minus holidays
+ * and the meetings they are already in. */
+export async function schedulerOffer(found: FoundScheduler, now = Date.now()): Promise<SchedulerOffer> {
+  const { organization, scheduler, settings } = found;
+  // Only a current, unsuspended Guide is offered. The Org page already
+  // keeps a scheduler to Guides; this is the page's own check.
+  const [roles, humans] = await Promise.all([
+    getOrganizationRolesForHumans(scheduler.humanIds),
+    Promise.all(scheduler.humanIds.map((id) => getHumanById(id))),
+  ]);
+  const guides = humans.filter((h): h is Human => !!h && !h.suspendedAt && roles.get(h._id) === "Guide");
+
+  // Both ends are counted from this moment, in 24-hour days.
+  const earliest = new Date(now + settings.minNoticeDays * DAY_MS);
+  const latest = new Date(now + settings.maxDaysAhead * DAY_MS);
+  // A failed read throws rather than offering a booked time again.
+  const busy = await listBusy(
+    guides.map((g) => g._id),
+    earliest,
+    // A meeting that starts after the last bookable start can still cut short the room before it.
+    new Date(latest.getTime() + DAY_MS),
+  );
+
+  return {
+    ...found,
+    earliest,
+    latest,
+    guides: guides.map((human) => ({
+      human,
+      name: displayName(human),
+      // Each start is an ISO UTC instant with the minutes free after it.
+      slots: availableSlots(human, {
+        earliest,
+        latest,
+        minMinutes: settings.durations[0],
+        isClosed: (date) => isOrganizationHoliday(organization, date),
+        busy: busy.get(human._id),
+      }),
+    })),
+  };
+}
+
+export type BookingAnswer = { ok: true; booking: Booking; guideName: string } | { ok: false; error: string };
+
+const GONE = "That time is no longer open. Pick another.";
+const FAILED = "Something went wrong and the meeting wasn't scheduled. Please try again.";
+
+/** What was asked for, read off a form. */
+export type Asked = { start: string; minutes: number; timeZone: string | null };
+
+/** The IANA timezone a browser said it is in, or `null` for anything `Intl` doesn't know. */
+export function knownTimeZone(value: unknown): string | null {
+  if (typeof value !== "string" || value === "" || value.length > 64) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/** Books `asked` with whichever of `candidates` takes it (`pickPerson`),
+ * for `booker`. The one place a meeting is written from this page. */
+async function book(
+  offer: SchedulerOffer,
+  asked: Asked,
+  booker: Human,
+  candidates: SchedulerOffer["guides"],
+  projectId: string | null,
+): Promise<BookingAnswer> {
+  const startMs = Date.parse(asked.start);
+  if (Number.isNaN(startMs) || !offer.settings.durations.includes(asked.minutes)) return { ok: false, error: GONE };
+  // The times are worked out again here: what the page showed may be minutes old.
+  const guide = pickPerson(candidates, new Date(startMs).toISOString(), asked.minutes);
+  if (!guide) return { ok: false, error: GONE };
+
+  const result = await createBooking({
+    organizationId: offer.organization._id,
+    schedulerId: offer.scheduler.id,
+    schedulerName: offer.scheduler.name,
+    kind: offer.settings.visibility,
+    guideId: guide.human._id,
+    bookedById: booker._id,
+    startsAt: new Date(startMs),
+    minutes: asked.minutes,
+    projectId,
+    location: offer.settings.location,
+    bookerTimezone: asked.timeZone,
+  });
+  if (!result.ok) return { ok: false, error: result.reason === "taken" ? GONE : FAILED };
+  return { ok: true, booking: result.booking, guideName: guide.name };
+}
+
+/** The projects someone can say a meeting is about: the ones they are on. */
+export async function bookableProjects(human: Human): Promise<{ id: string; name: string }[]> {
+  return (await listProjectsFor(human._id)).map((p) => ({ id: p.folder._id, name: p.folder.name }));
+}
+
+/** A signed-in person books the Guide they picked. `projectId`, when
+ * given, has to be a project of their own. */
+export async function bookPrivateMeeting(
+  offer: SchedulerOffer,
+  asked: Asked & { booker: Human; guideId: string; projectId: string | null },
+): Promise<BookingAnswer> {
+  if (asked.guideId === asked.booker._id) return { ok: false, error: "You can't book a meeting with yourself." };
+  const guide = offer.guides.find((g) => g.human._id === asked.guideId);
+  if (!guide) return { ok: false, error: GONE };
+  if (asked.projectId && !(await bookableProjects(asked.booker)).some((p) => p.id === asked.projectId)) {
+    return { ok: false, error: "That project isn't one of yours. Pick another, or none." };
+  }
+  return book(offer, asked, asked.booker, [guide], asked.projectId);
+}
+
+// ── Public bookings ─────────────────────────────────────────────────────────
+
+const NAME_MAX = 120;
+const EMAIL_MAX = 254;
+// One "@", something either side, a dot in the domain: enough to catch a
+// slip, not a proof the address exists.
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// How many public bookings one address (IP) may try in a stretch of time.
+// In memory, per machine, like `server.js`'s own limiters: enough to slow
+// one visitor filling a calendar, not a defence against many.
+const ATTEMPTS = 5;
+const ATTEMPTS_WINDOW_MS = 10 * 60 * 1000;
+const attempts = new Map<string, number[]>();
+
+/** Counts one try from `ip`; false once it has had too many lately. */
+export function allowAttempt(ip: string, now = Date.now()): boolean {
+  const recent = (attempts.get(ip) ?? []).filter((at) => now - at < ATTEMPTS_WINDOW_MS);
+  if (recent.length >= ATTEMPTS) {
+    attempts.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  attempts.set(ip, recent);
+  // Keep the map from growing without end: drop addresses that have gone quiet.
+  if (attempts.size > 5000) {
+    for (const [key, times] of attempts) if (times.every((at) => now - at >= ATTEMPTS_WINDOW_MS)) attempts.delete(key);
+  }
+  return true;
+}
+
+/**
+ * Someone not signed in books a public scheduler with a name and an email.
+ *
+ * The answer never says whether the address already had an account: an
+ * address with one is booked under it, silently, and one without gets an
+ * unverified account made for it. Refused, in order: a filled bot trap
+ * (`trap`, a field a person never sees), too many tries from one address,
+ * a name or email that can't be right, a time no longer open, and an
+ * email that already has a meeting coming up on this scheduler.
+ */
+export async function bookPublicMeeting(
+  offer: SchedulerOffer,
+  asked: Asked & { name: string; email: string; trap: string; ip: string },
+): Promise<BookingAnswer> {
+  if (asked.trap !== "") return { ok: false, error: FAILED };
+  if (!allowAttempt(asked.ip)) return { ok: false, error: "Too many tries. Please wait a few minutes and try again." };
+
+  const name = asked.name.trim();
+  const email = asked.email.trim().toLowerCase();
+  if (!name) return { ok: false, error: "Add your name." };
+  if (name.length > NAME_MAX) return { ok: false, error: `Your name has to be ${NAME_MAX} characters or fewer.` };
+  if (!EMAIL.test(email) || email.length > EMAIL_MAX) return { ok: false, error: "Add an email address we can reach you at." };
+
+  // Before any account is made: is the time still there at all?
+  const startMs = Date.parse(asked.start);
+  const start = Number.isNaN(startMs) ? "" : new Date(startMs).toISOString();
+  if (!offer.settings.durations.includes(asked.minutes) || !pickPerson(offer.guides, start, asked.minutes)) {
+    return { ok: false, error: GONE };
+  }
+
+  const existing = await getHumanByEmail(email);
+  if (existing?.suspendedAt) return { ok: false, error: FAILED };
+  const made = existing ? undefined : await createUnverifiedHuman({ email, name });
+  // Refused: someone made this address's account in the same moment. Use theirs.
+  const booker = existing ?? made ?? (await getHumanByEmail(email));
+  if (!booker) return { ok: false, error: FAILED };
+
+  const upcoming = await listUpcomingBookings({ organizationId: offer.organization._id, from: new Date() });
+  if (upcoming.some((b) => b.scheduler_id === offer.scheduler.id && b.booked_by_id === booker._id)) {
+    return { ok: false, error: "This email already has a meeting scheduled here." };
+  }
+
+  // Not with themselves, should a Guide on the scheduler try their own address.
+  const answer = await book(
+    offer,
+    asked,
+    booker,
+    offer.guides.filter((g) => g.human._id !== booker._id),
+    null,
+  );
+  // An account made for a meeting that then wasn't booked is nobody's: take it
+  // back. Unless it has a meeting after all: the same form sent twice in one
+  // moment books under one account, and the press that lost must leave it.
+  if (!answer.ok && made) {
+    const now = await listUpcomingBookings({ organizationId: offer.organization._id, from: new Date() });
+    if (!now.some((b) => b.booked_by_id === made._id)) await deleteHuman(made._id);
+  }
+  return answer;
+}

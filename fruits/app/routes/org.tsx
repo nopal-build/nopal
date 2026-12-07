@@ -268,6 +268,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     // An empty field is not a number, rather than `Number("")`'s 0.
     const days = (name: string) => Number(String(form.get(name) ?? "").trim() || NaN);
     const settings: SchedulerSettings = {
+      // Anything but "public" is private, the safe side (as `schedulerSettings` reads it back).
+      visibility: form.get("visibility") === "public" ? "public" : "private",
+      location: String(form.get("location") ?? "").trim(),
       minNoticeDays: days("minNoticeDays"),
       maxDaysAhead: days("maxDaysAhead"),
       durations: SCHEDULER_DURATIONS.filter((minutes) => form.get(`duration-${minutes}`) === "on"),
@@ -434,19 +437,24 @@ function AddSchedulerMemberForm({ schedulerId, options }: { schedulerId: string;
   );
 }
 
-/** How a scheduler's public page offers times: the notice a visitor has
- * to give, how far ahead they can book, and the meeting lengths they
- * choose between. Saved together, on "Save settings"; the rules for what
- * can be saved are `schedulerSettingsError`'s, which `action` runs. */
+/** A scheduler's settings: who its page is for (private, the default, or
+ * public), where its meetings are held, the notice a visitor has to
+ * give, how far ahead they can book, and the meeting lengths they choose
+ * between. Saved together, on "Save settings"; the rules for what can be
+ * saved are `schedulerSettingsError`'s, which `action` runs. */
 function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string; settings: SchedulerSettings }) {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
   const result = fetcher.data?.intent === "update-scheduler-settings" ? fetcher.data : null;
   const error = result && !result.ok ? result.error : null;
+  const [visibility, setVisibility] = useState(settings.visibility);
+  const [location, setLocation] = useState(settings.location);
   const [minNoticeDays, setMinNoticeDays] = useState(String(settings.minNoticeDays));
   const [maxDaysAhead, setMaxDaysAhead] = useState(String(settings.maxDaysAhead));
   const [durations, setDurations] = useState(settings.durations);
   const dirty =
+    visibility !== settings.visibility ||
+    location.trim() !== settings.location ||
     minNoticeDays !== String(settings.minNoticeDays) ||
     maxDaysAhead !== String(settings.maxDaysAhead) ||
     durations.join() !== settings.durations.join();
@@ -457,7 +465,38 @@ function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string;
     <fetcher.Form method="post">
       <input type="hidden" name="intent" value="update-scheduler-settings" />
       <input type="hidden" name="id" value={schedulerId} />
+      {/* The stamp radio's own input carries no value, so the choice is sent here. */}
+      <input type="hidden" name="visibility" value={visibility} />
       <Stack gap={3}>
+        <Stack gap={1} role="radiogroup" aria-label="Who can book">
+          <span className={textSize.xs} style={subtle}>
+            Who can book
+          </span>
+          <Cluster gap={4}>
+            <Checkbox
+              variant="radio"
+              name={`visibility-choice-${schedulerId}`}
+              label="Private: people who are signed in"
+              checked={visibility === "private"}
+              onChange={(on) => on && setVisibility("private")}
+            />
+            <Checkbox
+              variant="radio"
+              name={`visibility-choice-${schedulerId}`}
+              label="Public: anyone with the link"
+              checked={visibility === "public"}
+              onChange={(on) => on && setVisibility("public")}
+            />
+          </Cluster>
+        </Stack>
+        <Input
+          size="small"
+          label="Where or how to join (a video link, a phone number, an address)"
+          name="location"
+          placeholder="https://zoom.us/j/..."
+          value={location}
+          onChange={(e) => setLocation(e.target.value)}
+        />
         <Cluster gap={3} align="flex-end">
           <div style={{ width: "10rem" }}>
             <Input
@@ -529,9 +568,10 @@ function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string;
 }
 
 /** One scheduler, drawn as a unit inside the Meeting schedulers box: a
- * bordered card whose title row carries its name, a link to its public
- * page and "Delete scheduler", ruled off from its people and the "Add a
- * person" row underneath, and then from its settings. The
+ * bordered card whose title row carries its name, whether it is public
+ * or private, a link to its booking page and "Delete scheduler", ruled
+ * off from its people and the "Add a person" row underneath, and then
+ * from its settings. The
  * title row sits on `fieldBg`: white in light mode, and the card's own
  * colour in dark mode. Not `surfaceInset`: in dark mode the quiet
  * "Delete scheduler" link drops to 1.5:1 against it. */
@@ -557,16 +597,21 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
           borderBottom: `1px solid ${semanticColors.surfaceBorder}`,
         }}
       >
-        <h3 className={`${textSize.base} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>{scheduler.name}</h3>
+        <Cluster gap={2} align="center">
+          <h3 className={`${textSize.base} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>{scheduler.name}</h3>
+          <Badge variant={scheduler.settings.visibility === "public" ? "accent" : "neutral"}>
+            {scheduler.settings.visibility === "public" ? "Public" : "Private"}
+          </Badge>
+        </Cluster>
         <Cluster gap={3} align="baseline" wrap={false}>
-          {/* The page anyone can open, no login (`public.scheduler.$schedulerId.tsx`). */}
+          {/* Where people book: open to anyone when public, behind sign-in when private (`schedule.$schedulerId.tsx`). */}
           <a
-            href={`/public/scheduler/${scheduler.id}`}
+            href={`/schedule/${scheduler.id}`}
             target="_blank"
             rel="noreferrer"
             className={`${button({ variant: "quiet" })} ${textSize.xs} ${sprinkles({ whiteSpace: "nowrap" })}`}
           >
-            Public page
+            Booking page
           </a>
           <fetcher.Form
             method="post"
