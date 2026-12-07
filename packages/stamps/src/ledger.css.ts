@@ -61,6 +61,9 @@ export const row = recipe({
   base: {
     display: "grid",
     gridTemplateColumns: `minmax(0, 1fr) ${columnsVar}`,
+    // Small on purpose: a caller that wants figures further apart
+    // makes its columns wider than what they hold, so two figures that
+    // belong together can still sit close.
     columnGap: 12,
     alignItems: "baseline",
     width: "100%",

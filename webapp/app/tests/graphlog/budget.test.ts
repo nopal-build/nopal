@@ -17,6 +17,7 @@ import {
   budgetPageFor,
   documentForClient,
   findGroup,
+  groupConfidence,
   findLine,
   groupIsShown,
   groupSums,
@@ -30,6 +31,7 @@ import {
   refuseLink,
   refusePayment,
   refuseSplit,
+  sheetConfidence,
   sheetSums,
   shownLines,
   supportFor,
@@ -57,9 +59,9 @@ const ON = { beyondBuild: true };
 const OFF = { beyondBuild: false };
 
 describe("the standard list", () => {
-  it("is 12 groups holding 30 lines, in the order a house goes together", () => {
+  it("is 12 groups holding 31 lines, in the order a house goes together", () => {
     expect(BUDGET_GROUPS.map((g) => g.name)).toEqual([
-      "Guide",
+      "Nopal guide",
       "Design and engineering",
       "Permits and fees",
       "Site",
@@ -72,7 +74,28 @@ describe("the standard list", () => {
       "Taxes",
       "Beyond the build",
     ]);
-    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(30);
+    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(31);
+  });
+
+  it("keeps what was saved on Nopal's one line when the list gave it two (2026-12-07)", () => {
+    // `guide.fees` was the whole fee on one line. The id stays on the
+    // first of the two, so the number and the total don't move.
+    const sheet = budgetFromChanges([start(), entry("guide.fees", 35000, 1, { basis: "paid" })])!;
+    const guide = findGroup(sheet, "guide")!;
+    expect(guide.lines.map((l) => l.name)).toEqual(["Discovery and design", "Procurement and construction"]);
+    expect(guide.lines.map((l) => l.current?.amount ?? null)).toEqual([35000, null]);
+    expect(guide.carrying).toBe(false);
+    expect(sheetSums(sheet, ON).amount).toBe(35000);
+  });
+
+  it("keeps Nopal off a sheet that hid the one line, until a guide says otherwise about the new one", () => {
+    const hid = budgetFromChanges([start(), row("hide", { target: "guide.fees" })])!;
+    expect(findGroup(hid, "guide")!.lines.map((l) => l.hidden)).toEqual([true, true]);
+    expect(groupIsShown(findGroup(hid, "guide")!, ON)).toBe(false);
+    const back = budgetFromChanges([start(), row("hide", { target: "guide.fees" }), row("unhide", { target: "guide.build" })])!;
+    expect(findGroup(back, "guide")!.lines.map((l) => l.hidden)).toEqual([true, false]);
+    const one = budgetFromChanges([start(), row("hide", { target: "guide.build" })])!;
+    expect(findGroup(one, "guide")!.lines.map((l) => l.hidden)).toEqual([false, true]);
   });
 
   it("has no contingency line: the band on each line replaces it", () => {
@@ -122,6 +145,57 @@ describe("low and high are the number with the confidence applied either way", (
     expect(parsePercent("80")).toBe(0.8);
     expect(parsePercent("120")).toBeNull();
     expect(parsePercent("sure")).toBeNull();
+  });
+});
+
+describe("how sure a group of lines is, together", () => {
+  it("weights each line's confidence by its cost, and agrees with the group's low and high", () => {
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 90000, 0.7), entry("systems.plumbing", 10000, 1)])!;
+    const systems = findGroup(sheet, "systems")!;
+    expect(groupConfidence(systems, ON)).toBeCloseTo(0.73, 10);
+  });
+
+  it("gives the group's low and high from its sum, to within a dollar a line (each line's are rounded first)", () => {
+    // Figures that don't round evenly: $41,333 at 95%, $7,519 at 70%, $12,001 at 33%.
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 41333, 0.95), entry("systems.plumbing", 7519, 0.7), entry("systems.electrical", 12001, 0.33)])!;
+    const systems = findGroup(sheet, "systems")!;
+    const sure = groupConfidence(systems, ON)!;
+    const sums = groupSums(systems, ON);
+    expect(Math.abs(sums.low - sums.amount * sure)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(sums.high - sums.amount * (2 - sure))).toBeLessThanOrEqual(1.5);
+  });
+
+  it("leaves out hidden lines and, with the switch off, lines beyond the build", () => {
+    const hidden = budgetFromChanges([start(), entry("systems.hvac", 90000, 0.7), entry("systems.plumbing", 10000, 1), row("hide", { target: "systems.hvac" })])!;
+    expect(groupConfidence(findGroup(hidden, "systems")!, ON)).toBe(1);
+    const marked = budgetFromChanges([start(), entry("systems.hvac", 90000, 0.7), entry("systems.plumbing", 10000, 1), row("mark", { target: "systems.plumbing", beyond_build: true })])!;
+    expect(groupConfidence(findGroup(marked, "systems")!, OFF)).toBeCloseTo(0.7, 10);
+    expect(groupConfidence(findGroup(marked, "systems")!, ON)).toBeCloseTo(0.73, 10);
+  });
+
+  it("says nothing while the lines come to nothing, or while the group carries a number a guide gave it", () => {
+    expect(groupConfidence(findGroup(budgetFromChanges([start()])!, "systems")!, ON)).toBeNull();
+    expect(groupConfidence(findGroup(budgetFromChanges([start(), entry("systems.hvac", 0, 0.5)])!, "systems")!, ON)).toBeNull();
+    expect(groupConfidence(findGroup(budgetFromChanges([start(), entry("contractor", 108000, 0.8)])!, "contractor")!, ON)).toBeNull();
+  });
+});
+
+describe("how sure the whole sheet is", () => {
+  it("weights every counted cost, a carrying group as its one number, and agrees with the total's low and high", () => {
+    // Systems by its lines (73% of $100,000) and Contractor carrying $100,000 at 80%.
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 90000, 0.7), entry("systems.plumbing", 10000, 1), entry("contractor", 100000, 0.8)])!;
+    const sure = sheetConfidence(sheet, ON)!;
+    expect(sure).toBeCloseTo(0.765, 10);
+    const total = sheetSums(sheet, ON);
+    expect(Math.abs(total.low - total.amount * sure)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(total.high - total.amount * (2 - sure))).toBeLessThanOrEqual(1.5);
+  });
+
+  it("follows the switch, and says nothing while the sheet comes to nothing", () => {
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 100000, 0.7), entry("beyond.land", 300000, 1)])!;
+    expect(sheetConfidence(sheet, ON)).toBeCloseTo(0.925, 10);
+    expect(sheetConfidence(sheet, OFF)).toBeCloseTo(0.7, 10);
+    expect(sheetConfidence(budgetFromChanges([start()])!, ON)).toBeNull();
   });
 });
 

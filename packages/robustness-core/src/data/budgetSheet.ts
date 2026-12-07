@@ -190,8 +190,8 @@ export function budgetFromChanges(changes: readonly BudgetChange[]): BudgetSheet
 
   const groups: BudgetGroup[] = BUDGET_GROUPS.map((def) => {
     const defs = [
-      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild })),
-      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false })),
+      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild, dividedFrom: l.dividedFrom })),
+      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false, dividedFrom: undefined })),
     ];
     const lines: BudgetLine[] = defs.map((l) => {
       const history = [...(entries.get(l.id) ?? [])].sort(newestFirst);
@@ -202,7 +202,9 @@ export function budgetFromChanges(changes: readonly BudgetChange[]): BudgetSheet
         name: l.name,
         csi: l.csi,
         added: l.added,
-        hidden: hidden.get(l.id) ?? false,
+        // A line divided from an older one follows that one's hide until
+        // a guide hides or unhides it itself.
+        hidden: hidden.get(l.id) ?? (l.dividedFrom ? hidden.get(l.dividedFrom) : undefined) ?? false,
         beyondBuild: marks.get(l.id) ?? l.beyondBuild,
         current,
         ...(current ? lowHigh(current) : { low: 0, high: 0 }),
@@ -246,12 +248,44 @@ export function groupSums(group: BudgetGroup, opts: { beyondBuild: boolean }): B
   return sumValues(shownLines(group, opts).flatMap((l) => (l.current ? [l.current] : [])));
 }
 
+/** How sure a group of lines is, taken together: each shown line's
+ * confidence weighted by its cost (Austin, 2026-12-07). A $90,000 line
+ * at 70% and a $10,000 line at 100% are 73% sure, not 85%. It is the
+ * confidence that gives the group's own low and high from its sum, to
+ * within rounding: each line's low and high are rounded to a dollar
+ * before they are added, and the page shows a whole percent. Worked out
+ * for the row and never written. Null while the group carries its own number (that entry has
+ * a confidence a guide chose) and while its lines come to nothing. */
+export function groupConfidence(group: BudgetGroup, opts: { beyondBuild: boolean }): number | null {
+  if (group.carrying && group.own) return null;
+  const current = shownLines(group, opts).flatMap((l) => (l.current ? [l.current] : []));
+  const amount = current.reduce((t, e) => t + e.amount, 0);
+  if (amount <= 0) return null;
+  return current.reduce((t, e) => t + e.amount * e.confidence, 0) / amount;
+}
+
 /** The sheet's total: the sum of its groups. */
 export function sheetSums(sheet: BudgetSheet, opts: { beyondBuild: boolean }): BudgetSums {
   return sheet.groups.reduce<BudgetSums>((t, g) => {
     const s = groupSums(g, opts);
     return { amount: t.amount + s.amount, low: t.low + s.low, high: t.high + s.high };
   }, NO_SUMS);
+}
+
+/** How sure the whole sheet is: every cost that counts in the total,
+ * its confidence weighted by its size. A group carrying one number
+ * counts as that number at the confidence a guide gave it; any other
+ * group counts line by line. Like `groupConfidence`, it is the
+ * confidence that gives the total's low and high (to within rounding,
+ * as there), worked out for the row and never written. Null while the sheet comes to nothing. */
+export function sheetConfidence(sheet: BudgetSheet, opts: { beyondBuild: boolean }): number | null {
+  const counted = sheet.groups.flatMap((g) => {
+    if (g.carrying && g.own) return groupIsShown(g, opts) ? [g.own] : [];
+    return shownLines(g, opts).flatMap((l) => (l.current ? [l.current] : []));
+  });
+  const amount = counted.reduce((t, e) => t + e.amount, 0);
+  if (amount <= 0) return null;
+  return counted.reduce((t, e) => t + e.amount * e.confidence, 0) / amount;
 }
 
 /** Whether a group is on the sheet under this switch: it has at least
