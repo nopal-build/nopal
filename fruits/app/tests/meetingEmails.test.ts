@@ -206,6 +206,20 @@ describe("meetingCancelledMessages", () => {
     expect(JSON.stringify(toBooker)).not.toContain("austin@nopal.example");
   });
 
+  it("gives the booker the page to pick another time on, when there is one, and never the Guide", () => {
+    const rebookUrl = "https://o.nopal.example/schedule/leads";
+    const [toBooker, toGuide] = meetingCancelledMessages({ ...publicMeeting, cancelledBy: admin, rebookUrl });
+    expect(toBooker.email.button).toEqual({ label: "Pick another time", url: rebookUrl });
+    expect(toBooker.email.notes).toEqual([
+      "If you added it to your calendar, it is still there: you'll need to remove it.",
+      "You can pick another time on the page you booked it from.",
+    ]);
+    expect(toGuide.email.button).toBeUndefined();
+    const [without] = meetingCancelledMessages({ ...publicMeeting, cancelledBy: admin, rebookUrl: null });
+    expect(without.email.button).toBeUndefined();
+    expect(without.email.notes).toHaveLength(1);
+  });
+
   it("writes to everyone in the meeting but whoever cancelled it", () => {
     const to = (cancelledBy: Human) => meetingCancelledMessages({ ...publicMeeting, cancelledBy }).map((m) => m.to);
     expect(to(guide)).toEqual(["pat@example.com"]);

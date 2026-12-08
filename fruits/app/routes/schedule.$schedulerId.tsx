@@ -50,6 +50,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react
 import { redirect, useFetcher, useLoaderData } from "react-router";
 import { combinedSlots, durationLabel } from "robustness-core/data/schedulerSlots";
 import { getBooking, type Booking } from "robustness-core/data/bookings.server";
+import { displayName } from "robustness-core/data/humanNames";
 import { isPotentialClient, type Human } from "robustness-core/data/humans.server";
 import { getUser } from "../modules/auth/auth.server";
 import {
@@ -86,8 +87,11 @@ const plain = sprinkles({ m: 0 });
  * (`login.tsx`'s `redirectTo`). It is not for a potential client
  * (`Human.unverifiedSince`: they came in through a public scheduler and
  * nobody has vouched for them yet), who gets the same 404 as for a scheduler that doesn't
- * exist. A public one never asks who is looking, so it behaves the same
- * for a Guide trying it as for a stranger.
+ * exist. A public one is the same for everyone: it turns nobody away
+ * and shows a Guide trying it what a stranger sees. `visitor`, whoever
+ * is signed in on a public one, is only so the form can start with their
+ * own name and address (someone booking again from their meetings page
+ * shouldn't have to say who they are a second time).
  *
  * `changing` is the meeting being moved (`?change=`) and whose it is:
  * one this person booked through this scheduler, still scheduled and not
@@ -113,15 +117,15 @@ async function schedulerFor(request: Request, schedulerId: string | undefined) {
     changing = { booking, by };
   }
 
-  if (found.settings.visibility === "public") return { found, user: null, changing };
+  if (found.settings.visibility === "public") return { found, user: null, changing, visitor: changing?.by ?? (await getUser(request)) };
   const user = await getUser(request);
   if (!user) throw toSignIn();
   if (isPotentialClient(user)) throw new Response("Not Found", { status: 404 });
-  return { found, user, changing };
+  return { found, user, changing, visitor: null };
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { found, user, changing } = await schedulerFor(request, params.schedulerId);
+  const { found, user, changing, visitor } = await schedulerFor(request, params.schedulerId);
   const offer = await schedulerOffer(found);
   const { visibility, minNoticeDays, maxDaysAhead, durations } = offer.settings;
 
@@ -148,6 +152,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : [{ name: null as string | null, guideId: null as string | null, own: false, slots: combinedSlots(offer.guides.map((g) => g.slots)) }],
     // What a signed-in visitor can say the meeting is about.
     projects: user ? await bookableProjects(user) : [],
+    // On a public page, the signed-in visitor's own name and address, for the form to start with.
+    visitor: visitor ? { name: displayName(visitor), email: visitor.email } : null,
     // The meeting being moved, if one is: theirs, so they know all of this already.
     changing: changing ? { start: changing.booking.starts_at, minutes: changing.booking.minutes } : null,
   };
@@ -392,6 +398,7 @@ export default function SchedulerPage() {
     defaultTimeZone,
     lists,
     projects,
+    visitor,
     changing,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
@@ -415,8 +422,8 @@ export default function SchedulerPage() {
   // A meeting being moved starts on its own length, if that is still offered.
   const [duration, setDuration] = useState(changing && durations.includes(changing.minutes) ? changing.minutes : durations[0]);
   const [picked, setPicked] = useState<{ list: number; start: string } | null>(null);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [name, setName] = useState(visitor?.name ?? "");
+  const [email, setEmail] = useState(visitor?.email ?? "");
   const [project, setProject] = useState("");
   // A public page only: whether the form for a name and an email is up in
   // place of the lists ("Schedule" on a picked time).
@@ -484,6 +491,14 @@ export default function SchedulerPage() {
               )}
               {/* A public page shows neither who nor where: the email is where they are. */}
               <p className={`${textSize.sm} ${plain}`}>We've emailed you the details and a calendar file.</p>
+              {/* Someone signed in has a page that lists it. */}
+              {(visitor || visibility === "private") && (
+                <p className={`${textSize.sm} ${plain}`}>
+                  <a href="/meetings" style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
+                    Your meetings
+                  </a>
+                </p>
+              )}
               <p className={`${textSize.xs} ${plain}`} style={subtle}>
                 The time is shown in {zone} time.
               </p>

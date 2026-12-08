@@ -3,17 +3,30 @@
 // (`org.tsx`), and cancelling one from there (2026-12-07). Booking one is
 // `schedulerBooking.server.ts`; the rows themselves are `bookings.server.ts`.
 //
-// Someone's own meetings, the ones they booked, are `myUpcomingMeetings`:
-// what their own page lists (`meetings.tsx`).
+// Someone's own meetings, the ones they booked, are `myMeetings`: what
+// their own page lists (`meetings.tsx`). That includes a meeting that was
+// cancelled and not replaced, with the way to book it again.
+//
+// Booking again goes to the page the meeting was booked from: every
+// meeting keeps its scheduler's id (`Booking.scheduler_id`), and
+// `rebookPath` is that scheduler's page while it is still one the person
+// can open.
 //
 // Everyone who reaches the Org page (an admin, or a Guide of the
 // Organization) sees every meeting. Cancelling is narrower
 // (`cancelRefusal`): the Guide the meeting is with or an admin, at any
 // time; or the person who booked it, until it starts.
-import { cancelBooking, getBooking, listUpcomingBookings, type Booking, type BookingKind } from "robustness-core/data/bookings.server";
+import {
+  cancelBooking,
+  getBooking,
+  listCancelledBookings,
+  listUpcomingBookings,
+  type Booking,
+  type BookingKind,
+} from "robustness-core/data/bookings.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { getHumansById, isPotentialClient, isStaff, type Human } from "robustness-core/data/humans.server";
-import { getOrganization, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
+import { getOrganization, NOPAL_ORGANIZATION_ID, type Organization } from "robustness-core/data/organizations.server";
 import { schedulerSettings } from "robustness-core/data/schedulerSlots";
 import { getFoldersByIds } from "robustness-core/data/vault.server";
 import { meetingTime, sendMeetingCancelledEmails } from "./meetingEmails.server";
@@ -46,6 +59,17 @@ function cancelRefusal(booking: Booking, viewer: Human, now: Date): string | nul
 }
 
 const hasStarted = (booking: Booking, now: Date) => Date.parse(booking.starts_at) <= now.getTime();
+
+/** The page `booker` would book this meeting again on: the scheduler it
+ * was booked through. `null` when there is no such page for them: the
+ * scheduler has been deleted, or it is private and they are a potential
+ * client, who a private scheduler's page turns away. */
+function rebookPath(booking: Booking, booker: Human, organization: Organization | null | undefined): string | null {
+  const scheduler = (organization?.schedulers ?? []).find((s) => s.id === booking.scheduler_id);
+  if (!scheduler) return null;
+  if (schedulerSettings(scheduler).visibility !== "public" && isPotentialClient(booker)) return null;
+  return `/schedule/${booking.scheduler_id}`;
+}
 
 /** The people in these meetings and the projects they are about, by id. */
 async function peopleAndProjects(bookings: Booking[]) {
@@ -99,36 +123,89 @@ export type MyMeeting = {
   changeHref: string | null;
 };
 
-/** The scheduled meetings `human` booked that haven't ended, soonest
- * first. Throws when they can't be read, rather than saying there are
- * none. */
-export async function myUpcomingMeetings(human: Human, now = new Date()): Promise<MyMeeting[]> {
-  const mine = (await listUpcomingBookings({ organizationId: NOPAL_ORGANIZATION_ID, from: now })).filter((b) => b.booked_by_id === human._id);
-  const [{ humans, projects }, organization] = await Promise.all([peopleAndProjects(mine), getOrganization(NOPAL_ORGANIZATION_ID)]);
-  const schedulers = new Map((organization?.schedulers ?? []).map((s) => [s.id, schedulerSettings(s)]));
-  return mine.map((b) => {
+/** A meeting of theirs that was cancelled, with the page to book it again on. */
+export type MyCancelledMeeting = {
+  id: string;
+  /** When it would have started, as `MyMeeting.when`. */
+  when: string;
+  minutes: number;
+  guideName: string;
+  /** Whether they cancelled it themselves. */
+  byThem: boolean;
+  rebookHref: string;
+};
+
+/**
+ * The meetings `human` booked: the scheduled ones that haven't ended,
+ * soonest first, and the cancelled ones still worth booking again.
+ *
+ * A cancelled meeting is listed while its time is still ahead, there is
+ * a page to book it again on (`rebookPath`), and they have nothing
+ * scheduled through the same scheduler. That last part is what keeps a
+ * moved meeting off the list (moving one cancels the old time and books
+ * a new one), and takes a cancelled one off once they have rebooked. One
+ * is listed per scheduler, the most recently cancelled, so cancelling a
+ * meeting that had been moved shows one line, not one per move.
+ *
+ * Throws when they can't be read, rather than saying there are none.
+ */
+export async function myMeetings(human: Human, now = new Date()): Promise<{ upcoming: MyMeeting[]; cancelled: MyCancelledMeeting[] }> {
+  const scope = { organizationId: NOPAL_ORGANIZATION_ID, from: now };
+  const [scheduled, gone, organization] = await Promise.all([
+    listUpcomingBookings(scope),
+    listCancelledBookings({ ...scope, bookedById: human._id }),
+    getOrganization(NOPAL_ORGANIZATION_ID),
+  ]);
+  const mine = scheduled.filter((b) => b.booked_by_id === human._id);
+
+  const replaced = new Set(mine.map((b) => b.scheduler_id));
+  const worthRebooking: { booking: Booking; rebookHref: string }[] = [];
+  for (const booking of gone) {
+    if (replaced.has(booking.scheduler_id)) continue;
+    replaced.add(booking.scheduler_id);
+    const rebookHref = rebookPath(booking, human, organization);
+    if (rebookHref) worthRebooking.push({ booking, rebookHref });
+  }
+
+  const { humans, projects } = await peopleAndProjects([...mine, ...worthRebooking.map((c) => c.booking)]);
+  const when = (b: Booking) => meetingTime(b.starts_at, b.booker_timezone, human.timezone, humans.get(b.guide_id)?.timezone);
+  const guideName = (b: Booking) => {
     const guide = humans.get(b.guide_id);
-    const scheduler = schedulers.get(b.scheduler_id);
-    const canChange = !hasStarted(b, now) && !!scheduler && (scheduler.visibility === "public" || !isPotentialClient(human));
-    return {
-      canCancel: !hasStarted(b, now),
-      changeHref: canChange ? `/schedule/${b.scheduler_id}?change=${b._id}` : null,
+    return guide ? displayName(guide) : GONE_NAME;
+  };
+  return {
+    upcoming: mine.map((b) => ({
       id: b._id,
-      when: meetingTime(b.starts_at, b.booker_timezone, human.timezone, guide?.timezone),
+      when: when(b),
       minutes: b.minutes,
-      guideName: guide ? displayName(guide) : GONE_NAME,
+      guideName: guideName(b),
       location: b.location,
       projectName: b.project_id ? (projects.get(b.project_id) ?? null) : null,
-    };
-  });
+      canCancel: !hasStarted(b, now),
+      // The same page as booking again, pointed at this meeting.
+      changeHref: !hasStarted(b, now) && rebookPath(b, human, organization) ? `${rebookPath(b, human, organization)}?change=${b._id}` : null,
+    })),
+    cancelled: worthRebooking
+      .sort((a, b) => a.booking.starts_at.localeCompare(b.booking.starts_at))
+      .map(({ booking: b, rebookHref }) => ({
+        id: b._id,
+        when: when(b),
+        minutes: b.minutes,
+        guideName: guideName(b),
+        byThem: b.cancelled_by_id === human._id,
+        rebookHref,
+      })),
+  };
 }
 
 export type CancelAnswer = { ok: true } | { ok: false; error: string };
 
 /** Cancels a meeting for `by`, freeing its time, and emails everyone in
- * it but `by`. A meeting someone else cancelled a moment ago is fine and
- * sends nothing: it is gone either way. */
-export async function cancelMeeting(id: string, by: Human, now = new Date()): Promise<CancelAnswer> {
+ * it but `by`: the person who booked it with a link to book it again
+ * (`rebookPath`, at `origin`, this app's own address). A meeting someone
+ * else cancelled a moment ago is fine and sends nothing: it is gone
+ * either way. */
+export async function cancelMeeting(id: string, by: Human, { origin, now = new Date() }: { origin: string; now?: Date }): Promise<CancelAnswer> {
   const booking = id ? await getBooking(id) : null;
   if (!booking || booking.organization_id !== NOPAL_ORGANIZATION_ID) return { ok: false, error: "That meeting isn't there any more." };
   const refusal = cancelRefusal(booking, by, now);
@@ -142,12 +219,14 @@ export async function cancelMeeting(id: string, by: Human, now = new Date()): Pr
   const booker = humans.get(cancelled.booked_by_id);
   // Someone whose account is gone can't be written to, or about.
   if (guide && booker) {
+    const rebook = rebookPath(cancelled, booker, organization);
     await sendMeetingCancelledEmails({
       booking: cancelled,
       guide,
       booker,
       cancelledBy: by,
       organizationName: organization?.name ?? "Nopal",
+      rebookUrl: rebook ? `${origin}${rebook}` : null,
     });
   }
   return { ok: true };

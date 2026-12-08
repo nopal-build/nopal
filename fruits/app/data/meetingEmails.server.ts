@@ -10,7 +10,9 @@
 // calendar file. When the new time is with another Guide, the one it was
 // with is told it is off their calendar.
 //
-// Cancelled (the Org page, or their own meetings page): one to each of those two except
+// Cancelled (the Org page, or their own meetings page): the booker's has a
+// link to the page the meeting was booked from, to pick another time.
+// One to each of those two except
 // whoever cancelled it, who has just watched it go. No calendar file: a
 // plain event can't be taken back out of a calendar by a second file,
 // so the email says to remove it.
@@ -204,11 +206,19 @@ export function meetingMessages(meeting: BookedMeeting, now = new Date()): Meeti
   return messages;
 }
 
+export type CancelledMeeting = MeetingPeople & {
+  cancelledBy: Human;
+  /** The page the meeting was booked from, in full, when the booker can
+   * still book there; `null` or absent when they can't. */
+  rebookUrl?: string | null;
+};
+
 /** The messages about a cancelled meeting: to the booker and to the
  * Guide, leaving out whoever cancelled it. The booker isn't told who
- * cancelled; the Guide is. */
-export function meetingCancelledMessages(meeting: MeetingPeople & { cancelledBy: Human }): MeetingMessage[] {
-  const { booking, guide, booker, organizationName, cancelledBy } = meeting;
+ * cancelled, and is given the way to pick another time; the Guide is
+ * told who. */
+export function meetingCancelledMessages(meeting: CancelledMeeting): MeetingMessage[] {
+  const { booking, guide, booker, organizationName, cancelledBy, rebookUrl } = meeting;
   const guideName = displayName(guide);
   const bookerName = displayName(booker);
   const length = durationLabel(booking.minutes);
@@ -225,7 +235,8 @@ export function meetingCancelledMessages(meeting: MeetingPeople & { cancelledBy:
         name: firstName(booker),
         intro: `Your ${length} meeting with ${guideName} at ${organizationName} has been cancelled.`,
         rows: [{ label: "Was", value: bookerWhen }, { label: "Length", value: length }, { label: "With", value: guideName }],
-        notes: [calendarNote],
+        notes: [calendarNote, ...(rebookUrl ? ["You can pick another time on the page you booked it from."] : [])],
+        ...(rebookUrl ? { button: { label: "Pick another time", url: rebookUrl } } : {}),
       },
     },
     {
@@ -280,6 +291,6 @@ export function sendMeetingEmails(meeting: BookedMeeting): Promise<void> {
 }
 
 /** A meeting was cancelled: tells everyone in it but whoever cancelled. */
-export function sendMeetingCancelledEmails(meeting: MeetingPeople & { cancelledBy: Human }): Promise<void> {
+export function sendMeetingCancelledEmails(meeting: CancelledMeeting): Promise<void> {
   return send(meeting.booking._id, meetingCancelledMessages(meeting));
 }

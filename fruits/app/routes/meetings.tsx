@@ -14,6 +14,11 @@
 // emails the Guide) or change its time: that goes to the scheduler's own
 // page, where picking another time moves it (`schedule.$schedulerId.tsx`,
 // `?change=`) and brings them back here (`?moved=1`) to be told so.
+//
+// A meeting that was cancelled, by them or by the Guide, stays on the
+// page while its time is still ahead and they haven't booked another,
+// with a link to the page it was booked from to pick a new time
+// (`myMeetings`).
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect, useFetcher, useLoaderData } from "react-router";
 import { displayName } from "robustness-core/data/humanNames";
@@ -21,7 +26,7 @@ import { isPotentialClient } from "robustness-core/data/humans.server";
 import { getOrganization, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
 import { getImpersonationStatus, getUser } from "../modules/auth/auth.server";
-import { cancelMeeting, myUpcomingMeetings, type MyMeeting } from "../data/meetings.server";
+import { cancelMeeting, myMeetings, type MyMeeting } from "../data/meetings.server";
 import { AuthShell } from "../components/AuthShell";
 import { ViewingAsBanner } from "../components/ViewingAsBanner";
 import { button } from "stamps/button.css";
@@ -44,7 +49,14 @@ async function signedIn(request: Request) {
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await signedIn(request);
-  const [organization, impersonation] = await Promise.all([getOrganization(NOPAL_ORGANIZATION_ID), getImpersonationStatus(request)]);
+  const [organization, impersonation, mine] = await Promise.all([
+    getOrganization(NOPAL_ORGANIZATION_ID),
+    getImpersonationStatus(request),
+    myMeetings(user).catch((err) => {
+      console.error("[meetings] someone's own meetings couldn't be read:", err);
+      return null;
+    }),
+  ]);
 
   // The whole of what leaves the server.
   return {
@@ -59,10 +71,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
     // that the app's navigation would have given them.
     viewedBy: impersonation.impersonating ? (impersonation.adminName ?? impersonation.adminEmail ?? "an admin") : null,
     // `null` when they couldn't be read: the page says so, rather than "none".
-    meetings: await myUpcomingMeetings(user).catch((err) => {
-      console.error("[meetings] someone's own meetings couldn't be read:", err);
-      return null;
-    }),
+    meetings: mine ? mine.upcoming : null,
+    // The ones that were cancelled and can be booked again.
+    cancelled: mine ? mine.cancelled : [],
   };
 }
 
@@ -74,7 +85,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
   const user = await signedIn(request);
   const form = await request.formData();
   if (form.get("intent") !== "cancel") return { ok: false, error: "Unknown request." };
-  return cancelMeeting(String(form.get("id") ?? ""), user).catch((err) => {
+  return cancelMeeting(String(form.get("id") ?? ""), user, { origin: new URL(request.url).origin }).catch((err) => {
     console.error("[meetings] cancelling a meeting failed:", err);
     return { ok: false as const, error: "Something went wrong and the meeting wasn't cancelled. Please try again." };
   });
@@ -149,7 +160,7 @@ function MeetingCard({ meeting }: { meeting: MyMeeting }) {
 }
 
 export default function Meetings() {
-  const { name, email, organizationName, potentialClient, moved, viewedBy, meetings } = useLoaderData<typeof loader>();
+  const { name, email, organizationName, potentialClient, moved, viewedBy, meetings, cancelled } = useLoaderData<typeof loader>();
 
 
   return (
@@ -183,6 +194,27 @@ export default function Meetings() {
         ) : (
           meetings.map((meeting) => <MeetingCard key={meeting.id} meeting={meeting} />)
         )}
+
+        {cancelled.map((meeting) => (
+          <Surface key={meeting.id} className={sprinkles({ p: 5 })}>
+            <Stack gap={2}>
+              <span className={textSize.xs} style={subtle}>
+                {meeting.byThem ? "You cancelled this meeting" : "This meeting was cancelled"}
+              </span>
+              <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`} style={{ textDecoration: "line-through" }}>
+                {meeting.when}
+              </h2>
+              <p className={`${textSize.sm} ${plain}`}>
+                {durationLabel(meeting.minutes)} with {meeting.guideName}
+              </p>
+              <div className={sprinkles({ mt: 2 })}>
+                <a href={meeting.rebookHref} className={button({ variant: "secondary", size: "compact" })} style={{ textDecoration: "none" }}>
+                  Pick another time
+                </a>
+              </div>
+            </Stack>
+          </Surface>
+        ))}
 
         <Cluster gap={3} align="baseline" className={textSize.xs} style={{ ...subtle, justifyContent: "space-between" }}>
           <span style={{ overflowWrap: "anywhere" }}>Signed in as {email}</span>

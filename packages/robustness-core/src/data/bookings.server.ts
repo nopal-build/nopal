@@ -249,6 +249,20 @@ export async function listBusy(humanIds: string[], from: Date, to: Date): Promis
   return busy;
 }
 
+/** The cancelled meetings one person booked that would have started after
+ * `from`, the most recently cancelled first: what they might want to book
+ * again. A meeting that was moved is among them (moving one cancels it);
+ * telling those apart is the caller's (`meetings.server.ts`). */
+export async function listCancelledBookings(scope: { organizationId: string; bookedById: string; from: Date }): Promise<Booking[]> {
+  await ensureTables();
+  const result = await query(
+    `SELECT * FROM ${TABLE} WHERE status = "cancelled" AND organization_id = $organizationId AND booked_by_id = $bookedById AND starts_at > $from
+     ORDER BY cancelled_at DESC`,
+    { organizationId: scope.organizationId, bookedById: scope.bookedById, from: scope.from.toISOString() },
+  );
+  return rowsOf(result, "the cancelled read").map(formatBooking);
+}
+
 /** Scheduled meetings that haven't ended by `from`, soonest first: an
  * Organization's, or one of its projects' when `projectId` is given. */
 export async function listUpcomingBookings(scope: { organizationId: string; projectId?: string; from: Date }): Promise<Booking[]> {

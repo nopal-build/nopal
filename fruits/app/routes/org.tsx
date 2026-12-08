@@ -246,7 +246,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
 
   if (intent === "cancel-meeting") {
     // Who may cancel which meeting is `cancelMeeting`'s to say.
-    const answer = await cancelMeeting(String(form.get("id") ?? ""), user).catch((err) => {
+    const answer = await cancelMeeting(String(form.get("id") ?? ""), user, { origin: new URL(request.url).origin }).catch((err) => {
       console.error("[org] cancelling a meeting failed:", err);
       return { ok: false as const, error: "Something went wrong and the meeting wasn't cancelled. Please try again." };
     });

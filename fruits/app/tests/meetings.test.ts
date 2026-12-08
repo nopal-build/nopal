@@ -3,12 +3,14 @@
  * (`meetings.server.ts`), with the database stood in for: what each row
  * says, who may cancel and until when, and who is emailed when one is.
  */
+import { render } from "@react-email/render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Booking } from "robustness-core/data/bookings.server";
 import type { Human } from "robustness-core/data/humans.server";
 
 const db = vi.hoisted(() => ({
   listUpcomingBookings: vi.fn(),
+  listCancelledBookings: vi.fn(),
   getBooking: vi.fn(),
   cancelBooking: vi.fn(),
   getHumansById: vi.fn(),
@@ -17,6 +19,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock("robustness-core/data/bookings.server", () => ({
   listUpcomingBookings: db.listUpcomingBookings,
+  listCancelledBookings: db.listCancelledBookings,
   getBooking: db.getBooking,
   cancelBooking: db.cancelBooking,
 }));
@@ -38,7 +41,11 @@ vi.mock("robustness-core/data/organizations.server", () => ({
 vi.mock("robustness-core/data/vault.server", () => ({ getFoldersByIds: db.getFoldersByIds }));
 vi.mock("../util/email.server", () => ({ sendEmail: db.sendEmail }));
 
-import { cancelMeeting, myUpcomingMeetings, upcomingMeetings } from "../data/meetings.server";
+import { cancelMeeting as cancelMeetingAt, myMeetings, upcomingMeetings } from "../data/meetings.server";
+
+/** Cancelling, as either page asks for it. */
+const cancelMeeting = (id: string, by: Human, now?: Date) => cancelMeetingAt(id, by, { origin: "https://o.nopal.example", now });
+const myUpcomingMeetings = async (human: Human, now?: Date) => (await myMeetings(human, now)).upcoming;
 
 const austin = { _id: "austin", name: "Austin Tester", email: "austin@nopal.example", role: "Human", timezone: "America/Phoenix" } as Human;
 const gerald = { _id: "gerald", name: "Gerald Lee", email: "gerald@nopal.example", role: "Human", timezone: "America/Phoenix" } as Human;
@@ -67,6 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.getHumansById.mockImplementation(async (ids: string[]) => people.filter((p) => ids.includes(p._id)));
   db.getFoldersByIds.mockImplementation(async (ids: string[]) => ids.map((id) => ({ _id: id, name: "Crouch Casita" })));
+  db.listCancelledBookings.mockResolvedValue([]);
   db.getBooking.mockResolvedValue(booking());
   db.cancelBooking.mockImplementation(async (id: string, by: string) => ({ ...booking({ _id: id }), status: "cancelled", cancelled_by_id: by }));
   db.sendEmail.mockResolvedValue(undefined);
@@ -174,6 +182,47 @@ describe("myUpcomingMeetings", () => {
   });
 });
 
+describe("myMeetings, the cancelled ones", () => {
+  const before = new Date("2026-12-09T16:00:00.000Z");
+  const gone = (over: Partial<Booking> = {}) => booking({ status: "cancelled", cancelled_by_id: "austin", cancelled_at: "2026-12-08T10:00:00.000Z", ...over });
+
+  it("lists a cancelled meeting with the page it was booked from, and who cancelled", async () => {
+    db.listUpcomingBookings.mockResolvedValue([]);
+    db.listCancelledBookings.mockResolvedValue([gone()]);
+    expect((await myMeetings(lead, before)).cancelled).toEqual([
+      { id: "b1", when: "Wednesday, December 9 at 12:00 PM EST", minutes: 45, guideName: "Austin Tester", byThem: false, rebookHref: "/schedule/leads" },
+    ]);
+    expect(db.listCancelledBookings).toHaveBeenCalledWith({ organizationId: "nopal", bookedById: "pat", from: before });
+    db.listCancelledBookings.mockResolvedValue([gone({ cancelled_by_id: "pat" })]);
+    expect((await myMeetings(lead, before)).cancelled[0].byThem).toBe(true);
+  });
+
+  it("leaves it off once they have a meeting through the same scheduler: one that was moved, or booked again", async () => {
+    db.listUpcomingBookings.mockResolvedValue([booking({ _id: "b2" })]);
+    db.listCancelledBookings.mockResolvedValue([gone()]);
+    expect((await myMeetings(lead, before)).cancelled).toEqual([]);
+    // Someone else's meeting through that scheduler doesn't count as theirs.
+    db.listUpcomingBookings.mockResolvedValue([booking({ _id: "b2", booked_by_id: "someone-else" })]);
+    expect((await myMeetings(lead, before)).cancelled).toHaveLength(1);
+  });
+
+  it("lists one per scheduler, the most recently cancelled: a moved meeting that was then cancelled is one line", async () => {
+    db.listUpcomingBookings.mockResolvedValue([]);
+    // As the data layer returns them: most recently cancelled first.
+    db.listCancelledBookings.mockResolvedValue([gone({ _id: "moved-to", starts_at: "2026-12-10T17:00:00.000Z" }), gone({ _id: "moved-from" })]);
+    expect((await myMeetings(lead, before)).cancelled.map((c) => c.id)).toEqual(["moved-to"]);
+  });
+
+  it("leaves off one there is no page to book again on", async () => {
+    db.listUpcomingBookings.mockResolvedValue([]);
+    db.listCancelledBookings.mockResolvedValue([gone({ scheduler_id: "deleted" }), gone({ _id: "b2", scheduler_id: "clients" })]);
+    expect((await myMeetings(lead, before)).cancelled).toEqual([]);
+    // Someone who has been vouched for can open a private scheduler's page.
+    const client = { _id: "cam", name: "Cam Client", email: "cam@example.com", role: "Human" } as Human;
+    expect((await myMeetings(client, before)).cancelled.map((c) => c.rebookHref)).toEqual(["/schedule/clients"]);
+  });
+});
+
 describe("cancelMeeting", () => {
   const sentTo = () => db.sendEmail.mock.calls.map(([sent]) => sent.to[0]);
 
@@ -184,6 +233,23 @@ describe("cancelMeeting", () => {
     const [sent] = db.sendEmail.mock.calls[0];
     expect(sent.subject).toBe("Meeting cancelled: Wednesday, December 9 at 12:00 PM EST");
     expect(sent.attachments).toBeUndefined();
+  });
+
+  it("gives the booker a link to the page they booked from, when they can still book there", async () => {
+    /** The links in the email the booker is sent. */
+    const links = async () => {
+      db.sendEmail.mockClear();
+      await cancelMeeting("b1", austin);
+      const html = await render(db.sendEmail.mock.calls[0][0].react);
+      return [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]).filter((href) => href !== "https://nopal.build");
+    };
+    expect(await links()).toEqual(["https://o.nopal.example/schedule/leads"]);
+    // Its scheduler was deleted since.
+    db.cancelBooking.mockImplementation(async (id: string) => ({ ...booking({ _id: id, scheduler_id: "deleted" }), status: "cancelled" }));
+    expect(await links()).toEqual([]);
+    // Its scheduler is private now, and they are a potential client.
+    db.cancelBooking.mockImplementation(async (id: string) => ({ ...booking({ _id: id, scheduler_id: "clients" }), status: "cancelled" }));
+    expect(await links()).toEqual([]);
   });
 
   it("lets an admin cancel it, and emails the booker and the Guide", async () => {
