@@ -39,7 +39,7 @@ import crypto from "node:crypto";
 import { cardFileName, removeCardDirectiveMarkdown } from "oxmarkdown-core";
 import { loadBudget } from "robustness-core/data/budget.server";
 import { createBudgetLink, listBudgetLinks } from "robustness-core/data/budgetLinks.server";
-import { sheetSums } from "robustness-core/data/budgetSheet";
+import { budgetSignals, sheetSums } from "robustness-core/data/budgetSheet";
 import { createDailyLogCard, getDailyLogByDate, mountCardOnDay, saveDailyLog, saveDailyLogCard } from "robustness-core/data/dailyLog.server";
 import { ensureDailyLogsSyncFolder, runDailyLogSync, syncedAttachmentFileName } from "robustness-core/data/dailyLogSync.server";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
@@ -236,8 +236,14 @@ function filingFor(f: CostFile, amount = f.amount): Filing {
  *   - a group still carrying one guess (Contractor);
  *   - a group that carried one and was split (Interiors), with a line
  *     of this project's own entered in the split (Increase family room);
- *   - numbers of each basis (guess in April, then an invoice, a paid
- *     one and estimates), four entries with notes;
+ *   - numbers of each basis (guess in April, then an invoice and
+ *     estimates), four entries with notes;
+ *   - payments by each route, with what they do to a line: one paid in
+ *     full and closed out (Discovery and design), one closed out for
+ *     less than its cost (Permits and fees, a saving), one paid past
+ *     its yay! (Demo and remediation), one paid over its cost
+ *     (Landscape), and one paid with no cost on the line (Site prep);
+ *     the last three raise signals in a guide's pack;
  *   - a line beyond the build (Land and closing);
  *   - a hidden standard line (Site utilities);
  *   - documents of each kind linked, one of them read again after it
@@ -276,12 +282,12 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
   await entry("contractor", 108000, 0.8, "guess", "2026-04-22", "One number until the GC's contract is in.");
   await entry("taxes.taxes", 30000, 0.8);
   // Not in April: a remodel has no land. Made up, so the switch has a line to turn off.
-  await entry("beyond.land", 420000, 1, "paid", "2026-04-22");
+  await entry("beyond.land", 420000, 1, "invoice", "2026-04-22");
   await post({ act: "hide", lineId: "site.utilities" }, 200);
 
   // Since April.
   await entry("site.demo", 41000, 0.95, "invoice", "2026-07-14", "Trent's final invoice. Kevin's air testing is on top of this.");
-  await entry("guide.fees", 35000, 1, "paid", "2026-07-20");
+  await entry("guide.fees", 35000, 1, "invoice", "2026-07-20");
   await entry("design.outside", 11000, 0.9, "estimate", "2026-07-20", "Structural is $9,000 so far. Soils still to come.");
   await entry("systems.hvac", 71500, 0.85, "estimate", "2026-07-20", "Desert Air's number. Next step: a second quote.");
 
@@ -319,9 +325,25 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
   await link("interiors.millwork", "cabinet-bid.pdf");
   await link("interiors.millwork", "cabinet-deposit-invoice.pdf");
   await link("permits.fees", "permit-receipt.pdf");
-  // What the client paid themselves, on the line it belongs to.
-  await post({ act: "payment", lineId: "site.demo", amount: 2500, date: "2026-07-14", note: "Air testing, paid to Kevin", paidBy: "client" });
-  await post({ act: "payment", lineId: "interiors.flooring", amount: 1840, date: "2026-09-20", note: "Tile, bought at the yard", paidBy: "client" });
+  // What has been paid, on the line it belongs to, by the route it took.
+  const pay = (lineId: string, amount: number, date: string, route: string, note: string) => post({ act: "payment", lineId, amount, date, route, note });
+  await pay("guide.fees", 35000, "2026-07-20", "nopal", "Design fee, in full");
+  await post({ act: "close", lineId: "guide.fees" }, 200);
+  await pay("beyond.land", 420000, "2026-04-22", "client", "Closing");
+  await post({ act: "close", lineId: "beyond.land" }, 200);
+  // Closed out under its cost: a saving ($12,000 guessed, $10,400 paid).
+  await pay("permits.fees", 10400, "2026-08-04", "coordinated", "City permit");
+  await post({ act: "close", lineId: "permits.fees" }, 200);
+  await pay("design.outside", 9000, "2026-07-20", "coordinated", "Structural, paid to the engineer");
+  // $41,000 at 95%: paid in full is past its yay! of $38,950.
+  await pay("site.demo", 38500, "2026-07-14", "gc", "Trent's final invoice");
+  await pay("site.demo", 2500, "2026-07-14", "coordinated", "Air testing, paid to Kevin");
+  await pay("structure.foundation", 45000, "2026-09-02", "gc", "Footings and stem walls");
+  await pay("interiors.flooring", 1840, "2026-09-20", "client", "Tile, bought at the yard");
+  // $30,000 at 50%: over its cost, inside its oops.
+  await pay("outside.landscape", 31000, "2026-10-12", "client", "Trees and irrigation, their own landscaper");
+  // No cost on the line yet.
+  await pay("site.prep", 900, "2026-10-20", "gc", "Survey stakes");
 
   // The HVAC estimate is read again and comes back with a different
   // total: its confirmation no longer names the reading, so the link
@@ -420,8 +442,8 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
 
   // Only guides write.
   for (const who of ["client", "crafter", "observer"] as const) {
-    for (const act of ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "link", "unlink"]) {
-      const res = await post(who, { act, target: "systems.plumbing", lineId: "systems.plumbing", groupId: "contractor", amount: 1, confidence: 1, basis: "guess", name: "x", fileId: id("permit-receipt.pdf"), beyondBuild: true, paidBy: "client", paymentId: "none", lines: [] });
+    for (const act of ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "close", "reopen", "link", "unlink"]) {
+      const res = await post(who, { act, target: "systems.plumbing", lineId: "systems.plumbing", groupId: "contractor", amount: 1, confidence: 1, basis: "guess", name: "x", fileId: id("permit-receipt.pdf"), beyondBuild: true, route: "gc", paymentId: "none", lines: [] });
       check(`${who} can't ${act}`, res.status === 403, `${res.status}`);
     }
   }
@@ -440,20 +462,37 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
   check("the line had nothing before, so the walk's entry is the only one", before.history.length === 0);
   await query(`DELETE budget_changes WHERE project_folder_id = $f AND target = "outside.flatwork" AND note = "walk check"`, { f: project._id });
 
-  // A payment the client made themselves: recorded on a line, seen by the client, changing no total, taken back.
+  // A payment: recorded on a line with its route, seen by the client, changing no total, taken back.
   const totalBefore = sheetSums((await loadBudget(project._id))!, { beyondBuild: true }).amount;
   check("the seeded payment reaches the client's page", (await page("client")).text.includes("1840"));
-  const paid = await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 4321, note: "walk payment", paidBy: "client" });
+  const paid = await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 4321, note: "walk payment", route: "gc" });
   check("a guide records a payment", paid.status === 201, `${paid.status}`);
   const withPay = (await loadBudget(project._id))!;
   const made = withPay.groups.flatMap((g) => g.lines).find((l) => l.id === "outside.flatwork")!.payments[0];
   check("it is on the line and the client's next load shows it", made?.amount === 4321 && (await page("client")).text.includes("4321"));
   check("it changes no total", sheetSums(withPay, { beyondBuild: true }).amount === totalBefore);
-  check("nothing and a day that hasn't happened are refused", (await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 0, paidBy: "client" })).status === 400 && (await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 5, paidBy: "client", date: "2099-01-01" })).status === 400);
+  check("nothing and a day that hasn't happened are refused", (await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 0, route: "gc" })).status === 400 && (await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 5, route: "gc", date: "2099-01-01" })).status === 400);
+  check("a payment with no route, and a cost based on paid, are refused", (await post("guide", { act: "payment", lineId: "outside.flatwork", amount: 5 })).status === 400 && (await post("guide", { act: "entry", target: "outside.flatwork", amount: 5, confidence: 1, basis: "paid" })).status === 400);
   const voided = await post("guide", { act: "void-payment", paymentId: made?.id });
   check("a guide takes it back", voided.status === 200 && (await loadBudget(project._id))!.groups.flatMap((g) => g.lines).find((l) => l.id === "outside.flatwork")!.payments.length === 0, `${voided.status}`);
   check("a payment that isn't there can't be taken back", (await post("guide", { act: "void-payment", paymentId: "no-such" })).status === 404);
   await query(`DELETE budget_changes WHERE project_folder_id = $f AND ((kind = "payment" AND note = "walk payment") OR (kind = "void" AND target = $p))`, { f: project._id, p: made?.id ?? "" });
+
+  // Signals: paid past what a line was expected to cost goes to whoever keeps the budget, in their pack, and to nobody else.
+  const signalsOf = (text: string) => ["past-yay", "past-cost", "past-oops", "no-cost"].filter((level) => text.includes(`"${level}"`));
+  check("a guide's page carries the seeded signals", ["past-yay", "past-cost", "no-cost"].every((l) => signalsOf(guidePage.text).includes(l)), signalsOf(guidePage.text).join(","));
+  for (const who of ["client", "crafter", "observer"] as const) check(`a ${who}'s page carries no signal`, signalsOf((await page(who)).text).length === 0);
+  const raised = budgetSignals((await loadBudget(project._id))!).map((x) => `${x.target} ${x.level}`);
+  check("the seed raises three and no more: a closed-out line (Permits, Discovery and design, Land) raises none", raised.join(", ") === "site.demo past-yay, site.prep no-cost, outside.landscape past-cost", raised.join(", "));
+
+  // The sheet as of an earlier day: that day's costs and payments, for whoever reads it; nobody writes from it.
+  const may = await get("client", `${base}.data?tab=budget&asOf=2026-05-01`);
+  // Told by a payment's own words: a dollar figure can be some other line's low or high.
+  check("as of May the client is sent April's HVAC guess and none of the later costs or payments", may.status === 200 && may.text.includes("75000") && !may.text.includes("71500") && !may.text.includes("Footings and stem walls"), `${may.status}`);
+  check("as of May a client is still not sent the line hidden since (Site utilities, hidden on the seed's day)", !may.text.includes("site.utilities") && (await get("guide", `${base}.data?tab=budget&asOf=2026-05-01`)).text.includes("site.utilities"));
+  check("a day that hasn't happened is the sheet as it stands", (await get("client", `${base}.data?tab=budget&asOf=2099-01-01`)).text.includes("Footings and stem walls"));
+  check("as it stands they are sent both", clientPage.text.includes("71500") && clientPage.text.includes("Footings and stem walls"));
+  check("a day that isn't one is the sheet as it stands", (await get("client", `${base}.data?tab=budget&asOf=yesterday`)).text.includes("Footings and stem walls"));
 
   // A project with no budget shows none to anyone but guides.
   const bare = (await createVaultFolder({ human_id: project.human_id, name: "Budget walk, nothing started", parent_folder_id: project.parent_folder_id }))!;

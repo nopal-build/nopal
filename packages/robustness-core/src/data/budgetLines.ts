@@ -3,7 +3,7 @@
  * ADR-028), a plain module: the screen and the server read the same
  * list and work out the same numbers.
  *
- * Twelve groups holding thirty lines, in the order a house goes
+ * Twelve groups holding thirty-one lines, in the order a house goes
  * together (Austin, 2026-12-02: "the homeowner and generally logical
  * divisions should win out"). A group with one line shows as that line.
  *
@@ -25,6 +25,11 @@ export type BudgetLineDef = {
   name: string;
   /** CSI codes this line covers. Hidden; for a contractor's mapping. */
   csi: readonly string[];
+  /** A line the list made by dividing an older one (its id): where a
+   * project hid the older line and has said nothing about this one, this
+   * one is hidden too, so a divided line never puts back what a guide
+   * took off the sheet. */
+  dividedFrom?: string;
   /** Starts marked as beyond the build: a cost of the whole home that
    * is not our work (land, a loan, furniture). Who paid a cost is a
    * different question and is not this. */
@@ -34,7 +39,23 @@ export type BudgetLineDef = {
 export type BudgetGroupDef = { id: string; name: string; lines: readonly BudgetLineDef[] };
 
 export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
-  { id: "guide", name: "Guide", lines: [{ id: "guide.fees", name: "Nopal guide and design", csi: [] }] },
+  {
+    id: "guide",
+    name: "Nopal guide",
+    lines: [
+      // Until 2026-12-07 this was the group's one line, "Nopal guide and
+      // design", holding the whole fee. It keeps its id so every row
+      // written to it still shows (a row on an id the list doesn't have
+      // is dropped by the fold, and the total would move with no entry).
+      // That keeps the total and nothing else: a sheet from before then
+      // shows the whole fee, its notes and its history under "Discovery
+      // and design" until a guide enters the two parts, and nothing on
+      // the page says so. Where the old line was hidden, the new one is
+      // too (`dividedFrom`).
+      { id: "guide.fees", name: "Discovery and design", csi: [] },
+      { id: "guide.build", name: "Procurement and construction", csi: [], dividedFrom: "guide.fees" },
+    ],
+  },
   { id: "design", name: "Design and engineering", lines: [{ id: "design.outside", name: "Outside design and engineering", csi: ["01400", "02010"] }] },
   { id: "permits", name: "Permits and fees", lines: [{ id: "permits.fees", name: "Permits and fees", csi: ["17000"] }] },
   {
@@ -200,13 +221,25 @@ export const CSI_UNMAPPED: readonly string[] = ["00000", "13000"];
 /** Codes that sit on two lines: doors, outside and in. */
 export const CSI_SHARED: readonly string[] = ["08000"];
 
-/** What a number is based on, picked by the guide. The number's colour
- * follows it. None of them needs a linked document. */
+/** What a number is based on. The number's colour follows it. None of
+ * them needs a linked document. `paid` is read and never written now:
+ * until 2026-12-07 a guide could pick it, and it meant both "this is
+ * final" and "this money moved". What was paid is the line's payments
+ * and done is the line closed out (ADR-034); entries saved as `paid`
+ * before then still show as they were saved. */
 export const BASES = ["guess", "estimate", "invoice", "paid"] as const;
 export type Basis = (typeof BASES)[number];
 
+/** What a guide picks from for a new cost. */
+export const ENTRY_BASES = ["guess", "estimate", "invoice"] as const;
+export type EntryBasis = (typeof ENTRY_BASES)[number];
+
 export function isBasis(v: unknown): v is Basis {
   return typeof v === "string" && (BASES as readonly string[]).includes(v);
+}
+
+export function isEntryBasis(v: unknown): v is EntryBasis {
+  return typeof v === "string" && (ENTRY_BASES as readonly string[]).includes(v);
 }
 
 export function budgetGroup(id: string): BudgetGroupDef | null {

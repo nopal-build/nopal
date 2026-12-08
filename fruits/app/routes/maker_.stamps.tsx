@@ -57,7 +57,7 @@ import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
 import { Ledger, LedgerRow, LedgerShare } from "stamps/Ledger";
-import { ink, margin as marginText, pen } from "stamps/ink.css";
+import { ink, margin as marginText, pen, paidInk } from "stamps/ink.css";
 import { Switch } from "stamps/Switch";
 import { Select } from "stamps/Select";
 import { Stack } from "stamps/Stack";
@@ -2164,7 +2164,9 @@ function CollectionsSection() {
           own handwriting and <Code>margin</Code> a small typed line code
           worked out. Never put a worked-out figure in the pen.{" "}
           <Code>LedgerShare</Code> wraps a row and draws its share of the
-          largest figure behind it, against the right edge; give it the
+          largest figure behind it, against the right edge (and, with{" "}
+          <Code>spent</Code>, a darker layer over it for how much of that
+          is used up, a step darker again with <Code>done</Code>); give it the
           shares of the rows above and below and the ends curve into each
           other.
         </p>
@@ -2202,13 +2204,39 @@ function CollectionsSection() {
         </Surface>
         <SpecimenCaption>{'<Ledger columns={["10ch", "10ch", "5ch", "10ch"]}><LedgerRow name="Taxes" figures={[{ label: "yay!", value: "$24,000" }, …]} /></Ledger>'}</SpecimenCaption>
         <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
-          {(["guess", "estimate", "invoice", "paid"] as const).map((basis) => (
+          {(["guess", "estimate", "invoice"] as const).map((basis) => (
             <span key={basis} className={ink({ basis })}>
               {basis}
             </span>
           ))}
         </Cluster>
         <SpecimenCaption>{'<span className={ink({ basis: "invoice" })}>$41,000</span>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          Colour marks what still needs work: a guess and an estimate. An
+          invoice is known and takes the page's own ink.{" "}
+          <Code>paidInk</Code> is for money that has moved: Nopal's green
+          two rungs darker by day (cactus 700) and a rung paler at night
+          (cactus 200), so it is the brand's green and not a link. Use{" "}
+          <Code>paidInk</Code>, not the rungs.
+        </p>
+        <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
+          <span className={paidInk}>$35,000 paid</span>
+        </Cluster>
+        <SpecimenCaption>{'<span className={paidInk}>$35,000</span>'}</SpecimenCaption>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "520px" }}>
+          <Ledger columns={["10ch"]} label="Shares, with what is spent">
+            <LedgerShare share={0.9} after={0.6} spent={0.45} spentAfter={0.6}>
+              <LedgerRow name="Half spent" figures={[{ value: "$90,000" }]} />
+            </LedgerShare>
+            <LedgerShare share={0.6} before={0.9} after={0.3} spent={0.6} spentBefore={0.45} spentAfter={0.4} done>
+              <LedgerRow name="Done" figures={[{ value: "$60,000" }]} />
+            </LedgerShare>
+            <LedgerShare share={0.3} before={0.6} spent={0.4} spentBefore={0.6}>
+              <LedgerRow name="Over" figures={[{ value: "$30,000" }]} />
+            </LedgerShare>
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<LedgerShare share={0.6} spent={0.6} done>…</LedgerShare>'}</SpecimenCaption>
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
           taking effect as it is flipped. A <Code>Checkbox</Code> is a choice
@@ -2285,6 +2313,8 @@ function CandidatesSection() {
               description="A pack whose letter comes and goes"
               height={160}
             />
+            {/* The pennant: something worked out by code wants a look. Not mail. */}
+            <Pack letterWaiting={false} pennantUp onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. No letter waiting. Something on the budget wants a look." />
           </Cluster>
         </Stack>
 
