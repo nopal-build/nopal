@@ -71,6 +71,57 @@ export type Human = Data & {
   suspendedAt?: string;
   /** Who suspended this account, for the audit trail shown alongside it. */
   suspendedBy?: string;
+  /**
+   * Set while nobody at the Organization has vouched for this account:
+   * it is a POTENTIAL CLIENT (`isPotentialClient`), made by someone
+   * typing their own name and email into a public meeting scheduler
+   * (`createUnverifiedHuman`). The value is when it was made.
+   *
+   * An account is "human verified" when someone invited it or a Guide
+   * has approved it (Gerald, 2026-12-07). Every invited account is, so
+   * this is absent on them. Nothing approves a potential client yet:
+   * how one becomes a client isn't designed.
+   *
+   * Not the same question as whether the address is theirs: that is
+   * `emailVerifiedAt`.
+   *
+   * A potential client can sign in and is boxed in: `getUser`
+   * (`auth/auth.server.ts`) gives a route their account only on the few
+   * pages the app lists for them, and nothing at all through a token.
+   */
+  unverifiedSince?: string | null;
+  /**
+   * When this account first signed in with a code emailed to its primary
+   * address, which shows the address is theirs. Absent until then, and on
+   * accounts that signed in before this was recorded (2026-12-07), so its
+   * absence proves nothing about an older account.
+   */
+  emailVerifiedAt?: string | null;
+  /** IANA timezone (e.g. `"America/Phoenix"`) every `availability`
+   * start/end is interpreted in. `null`/absent until this Human first
+   * sets their own "professor's hours" (the Profile page's Availability
+   * section) — see `garden/3-growing/professors-hours-and-schedulers.md`. */
+  timezone?: string | null;
+  /** This Human's own recurring weekly "professor's hours" — when
+   * they're generally available for a meeting, at most one block per
+   * day (today's UI only ever writes one; a day with none is closed).
+   * `null`/absent/empty means "not yet set", not "never available".
+   * Not a booking/access gate by itself — nothing computes real
+   * bookable slots yet; a future scheduler reads this (and the
+   * Organization's own shared `holidays`, `organizations.server.ts`) to
+   * do that. One or more Humans' availability composed together is a
+   * `MeetingScheduler` (`organizations.server.ts`). */
+  availability?: AvailabilityBlock[] | null;
+};
+
+export const AVAILABILITY_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export type AvailabilityDay = (typeof AVAILABILITY_DAYS)[number];
+
+export type AvailabilityBlock = {
+  day: AvailabilityDay;
+  /** 24-hour "HH:MM" clock time, in this Human's own `timezone`. */
+  start: string;
+  end: string;
 };
 
 export type Humans = Collection<Human>;
@@ -132,6 +183,38 @@ export async function createHuman(data: {
   const result = await upsert("humans", {
     ...data,
     email: data.email.trim().toLowerCase(),
+  });
+  const record = Array.isArray(result) ? result[0] : result;
+  return record ? formatRecord(record as unknown as Human) : undefined;
+}
+
+/** Whether nobody has vouched for this account yet (`Human.unverifiedSince`). */
+export function isPotentialClient(human: Pick<Human, "unverifiedSince">): boolean {
+  return !!human.unverifiedSince;
+}
+
+/** Records that this account's primary address is theirs, the first time
+ * they show it (`Human.emailVerifiedAt`). */
+export async function markEmailVerified(id: string): Promise<void> {
+  await merge("humans", id, { emailVerifiedAt: new Date().toISOString() });
+}
+
+/**
+ * Makes an account for someone who gave their own name and email on a
+ * public meeting scheduler (`schedule.$schedulerId.tsx`), a potential
+ * client (`Human.unverifiedSince`). Quiet on purpose, unlike
+ * `inviteHuman` (fruits' `invites.server.ts`): no welcome email, no
+ * invite token, no vault, no Organization membership, no project. The
+ * caller has already looked for an account with this address
+ * (`getHumanByEmail`); `undefined` when the write was refused, as it is
+ * when someone else made that address's account a moment ago.
+ */
+export async function createUnverifiedHuman(data: { email: string; name: string }): Promise<Human | undefined> {
+  const result = await upsert("humans", {
+    email: data.email.trim().toLowerCase(),
+    name: data.name.trim(),
+    role: "Human" satisfies Role,
+    unverifiedSince: new Date().toISOString(),
   });
   const record = Array.isArray(result) ? result[0] : result;
   return record ? formatRecord(record as unknown as Human) : undefined;
@@ -281,6 +364,53 @@ export async function updateHumanName(
 ): Promise<Human | undefined> {
   await merge("humans", id, { name: name.trim() });
   return getHumanById(id);
+}
+
+/** Replaces this Human's whole weekly `availability` ("professor's
+ * hours") and `timezone` together — the Profile page always writes both
+ * at once, since a block's "HH:MM" is meaningless without knowing which
+ * zone it's in. The one intended writer of either field. */
+export async function setHumanAvailability(
+  id: string,
+  availability: AvailabilityBlock[],
+  timezone: string,
+): Promise<Human | undefined> {
+  await merge("humans", id, { availability, timezone });
+  return getHumanById(id);
+}
+
+/** Whether `when` (defaults to now) falls inside this Human's own
+ * declared weekly availability ("professor's hours"). `null` when they
+ * haven't set any yet — nothing to check against, not "never
+ * available". Pure/timezone-aware (`Intl.DateTimeFormat`) so a caller
+ * can check many instants cheaply once it has the Human row; doesn't
+ * know about the Organization's own shared `holidays`
+ * (`organizations.server.ts`'s `isOrganizationHoliday`) — a caller
+ * wanting the full picture ANDs the two together. Nothing in this
+ * codebase calls this yet (see `garden/3-growing/
+ * professors-hours-and-schedulers.md`) — it exists so a future
+ * scheduling feature reads ONE correct implementation rather than
+ * re-deriving the day/time logic itself. */
+export function isWithinAvailability(
+  human: Pick<Human, "timezone" | "availability">,
+  when: Date = new Date(),
+): boolean | null {
+  const { timezone, availability } = human;
+  if (!timezone || !availability || availability.length === 0) return null;
+
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = fmt.formatToParts(when);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const day = get("weekday") as AvailabilityDay;
+  const time = `${get("hour")}:${get("minute")}`;
+
+  return availability.some((block) => block.day === day && time >= block.start && time < block.end);
 }
 
 /**

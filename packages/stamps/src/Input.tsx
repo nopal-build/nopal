@@ -3,7 +3,7 @@ import { useId, type FocusEventHandler } from "react";
 import { field, label as labelRecipe, wrapper } from "./input.css";
 
 type InputProps = {
-  type?: "text" | "textarea" | "date" | "number";
+  type?: "text" | "textarea" | "date" | "time" | "number";
   label: string;
   name: string;
   value?: string;
@@ -32,7 +32,7 @@ type InputProps = {
 export function Input(props: InputProps) {
   const { type = "text", name, defaultValue, value, placeholder } = props;
 
-  const isCompact = type === "date" || type === "number";
+  const isCompact = type === "date" || type === "time" || type === "number";
   // The label names the field by id (`name` repeats down a list of rows
   // and was never an id): a hidden label is still what a screen reader
   // says, and a shown one focuses its field when pressed.
