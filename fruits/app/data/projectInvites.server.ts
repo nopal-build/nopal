@@ -45,7 +45,7 @@ export async function inviteToProject(
   if (!human) {
     if (!input.name?.trim()) return { ok: false, error: "Someone new needs a name" };
     human = await inviteHuman(
-      { email, name: input.name.trim(), role: "Human", invitedByHumanId: actor._id },
+      { email, name: input.name.trim(), role: "Human", invitedByHumanId: actor._id, organizationId: input.project.organization_id },
       request,
     );
     if (!human) return { ok: false, error: "Couldn't create that person" };

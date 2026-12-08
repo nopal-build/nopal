@@ -20,6 +20,11 @@
 // Each reads in its reader's own timezone: the booker's is the one their
 // browser was showing times in, the Guide's is their Profile's.
 //
+// Each is the mail of the Organization the meeting was booked in
+// (`Booking.organization_id`), so one booked through a NopaliTwo
+// scheduler with an address that isn't at nopal.build tells the Guide and
+// not the address (`sendEmail`).
+//
 // What each is told:
 //   - the booker: who it is with, when, where to join, the project, and
 //     a link to sign in and cancel it or change its time (`meetings.tsx`).
@@ -265,11 +270,12 @@ export function meetingCancelledMessages(meeting: CancelledMeeting): MeetingMess
 
 /** Sends each. What happened to the meeting stands whatever the mail
  * does: a message that can't be sent is logged, not thrown. */
-async function send(meetingId: string, messages: MeetingMessage[]): Promise<void> {
+async function send(booking: Booking, messages: MeetingMessage[]): Promise<void> {
   await Promise.all(
     messages.map(async (message) => {
       try {
         await sendEmail({
+          organizationId: booking.organization_id,
           to: [message.to],
           subject: message.subject,
           react: MeetingNotice(message.email),
@@ -278,7 +284,7 @@ async function send(meetingId: string, messages: MeetingMessage[]): Promise<void
             : undefined,
         });
       } catch (err) {
-        console.error(`[meeting] the email about meeting ${meetingId} to ${message.to} wasn't sent:`, err);
+        console.error(`[meeting] the email about meeting ${booking._id} to ${message.to} wasn't sent:`, err);
       }
     }),
   );
@@ -287,10 +293,10 @@ async function send(meetingId: string, messages: MeetingMessage[]): Promise<void
 /** A meeting was booked, or moved to a new time (`movedFrom`): tells the
  * booker and the Guide, and the Guide it was moved away from. */
 export function sendMeetingEmails(meeting: BookedMeeting): Promise<void> {
-  return send(meeting.booking._id, meetingMessages(meeting));
+  return send(meeting.booking, meetingMessages(meeting));
 }
 
 /** A meeting was cancelled: tells everyone in it but whoever cancelled. */
 export function sendMeetingCancelledEmails(meeting: CancelledMeeting): Promise<void> {
-  return send(meeting.booking._id, meetingCancelledMessages(meeting));
+  return send(meeting.booking, meetingCancelledMessages(meeting));
 }

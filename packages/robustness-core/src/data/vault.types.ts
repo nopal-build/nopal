@@ -196,8 +196,8 @@ export type VaultFolder = {
    * Which Organization (see `organizations.server.ts`) this folder belongs
    * to — only ever set on a project (a direct child of the `projects` root)
    * and denormalized onto every descendant, same trick `vault_root_key`/
-   * `folder_type` use. Nopal is the one hard-coded Organization today, and
-   * every project defaults to it (`NOPAL_ORGANIZATION_ID`) — null/absent
+   * `folder_type` use. A new project gets its owner's Organization
+   * (`createVaultFolder`: Nopal, for someone added to none) — null/absent
    * only for a non-project folder (`personal`, `daily-logs`, and their
    * contents) or a legacy project folder not yet backfilled.
    */

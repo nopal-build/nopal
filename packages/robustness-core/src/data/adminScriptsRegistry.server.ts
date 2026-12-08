@@ -55,6 +55,7 @@ import { run as runBackfillOrganizations } from "./adminScripts/backfillOrganiza
 import { run as runEnsureOrgKanbanBoard } from "./adminScripts/ensureOrgKanbanBoard.server";
 import { run as runBackfillGuideProjectsBoard } from "./adminScripts/backfillGuideProjectsBoard.server";
 import { run as runMigrateTrashedToArchived } from "./adminScripts/migrateTrashedToArchived.server";
+import { run as runEnsureTestOrganization } from "./adminScripts/ensureTestOrganization.server";
 import type { AdminScriptDefinition } from "./adminScripts/types";
 
 export type { AdminScriptDefinition, AdminScriptRunOpts, AdminScriptResult } from "./adminScripts/types";
@@ -163,7 +164,7 @@ const REGISTRY: AdminScriptDefinition[] = [
     name: "backfill-organizations",
     label: "Backfill Organizations",
     description:
-      "Adds every Human with no Nopal org membership (role defaulted from platform role: Super/Admin -> Guide, Human -> Client — hand-correct any it miscategorizes), and stamps organization_id = Nopal onto every project folder that doesn't have one yet. Idempotent.",
+      "Adds every Human who is in no Organization to one — the one whose project they were invited to, else Nopal (role defaulted from platform role: Super/Admin -> Guide, Human -> Client — hand-correct any it miscategorizes; potential clients are left alone) — and stamps organization_id = Nopal onto every project folder that doesn't have one yet. Idempotent.",
     run: runBackfillOrganizations,
   },
   {
@@ -179,7 +180,7 @@ const REGISTRY: AdminScriptDefinition[] = [
     name: "backfill-guide-projects-board",
     label: "Backfill Guide Projects Board",
     description:
-      "Creates a Kanban card for every existing project-n02 project not yet represented anywhere on the org's Projects board (website projects excluded) — completed projects land in the End-type phase, active projects in the Start-type phase (trashed projects are skipped entirely). Idempotent.",
+      "Creates a Kanban card for every existing project-n02 project not yet represented anywhere on its Organization's Projects board (website projects excluded) — completed projects land in the End-type phase, active projects in the Start-type phase (trashed projects are skipped entirely). Fails if a board doesn't exist yet: run \"Ensure Org Kanban Board\" first. Idempotent.",
     run: runBackfillGuideProjectsBoard,
   },
   {
@@ -188,6 +189,13 @@ const REGISTRY: AdminScriptDefinition[] = [
     description:
       "One-time correction: every project currently marked 'trashed' is moved to archived + completed instead, cancelling its 30-day trash-cleanup countdown — 'trashed' going forward is reserved for projects actually meant to be permanently deleted. Idempotent.",
     run: runMigrateTrashedToArchived,
+  },
+  {
+    name: "ensure-test-organization",
+    label: "Ensure Test Organization (NopaliTwo)",
+    description:
+      "Sets up NopaliTwo, a second Organization for trying sign-ups and onboarding in production without adding to Nopal: the Organization itself, a Guide account each for Gerald, Austin and Lucas at <name>+nopalitwo@nopal.build (platform role Human; no email is sent — they sign in at /login with a code, so the addresses must receive mail), its own Projects board, and a starter project so its Guides have the Maker. Mail that comes out of NopaliTwo only ever goes to nopal.build addresses. Idempotent.",
+    run: runEnsureTestOrganization,
   },
 ];
 

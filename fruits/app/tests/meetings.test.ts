@@ -16,6 +16,7 @@ const db = vi.hoisted(() => ({
   getHumansById: vi.fn(),
   getFoldersByIds: vi.fn(),
   sendEmail: vi.fn(),
+  organizationOf: vi.fn(),
 }));
 vi.mock("robustness-core/data/bookings.server", () => ({
   listUpcomingBookings: db.listUpcomingBookings,
@@ -28,7 +29,7 @@ vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
   getHumansById: db.getHumansById,
 }));
 vi.mock("robustness-core/data/organizations.server", () => ({
-  NOPAL_ORGANIZATION_ID: "nopal",
+  organizationOf: db.organizationOf,
   getOrganization: vi.fn(async () => ({
     _id: "nopal",
     name: "Nopal",
@@ -75,6 +76,7 @@ beforeEach(() => {
   db.getHumansById.mockImplementation(async (ids: string[]) => people.filter((p) => ids.includes(p._id)));
   db.getFoldersByIds.mockImplementation(async (ids: string[]) => ids.map((id) => ({ _id: id, name: "Crouch Casita" })));
   db.listCancelledBookings.mockResolvedValue([]);
+  db.organizationOf.mockResolvedValue({ organizationId: "nopal", role: null });
   db.getBooking.mockResolvedValue(booking());
   db.cancelBooking.mockImplementation(async (id: string, by: string) => ({ ...booking({ _id: id }), status: "cancelled", cancelled_by_id: by }));
   db.sendEmail.mockResolvedValue(undefined);
@@ -141,6 +143,16 @@ describe("upcomingMeetings", () => {
   it("throws rather than saying there are none when the meetings can't be read", async () => {
     db.listUpcomingBookings.mockRejectedValue(new Error("bookings: the upcoming read failed"));
     await expect(upcomingMeetings(austin)).rejects.toThrow();
+  });
+
+  it("lists the meetings of the viewer's own Organization, not Nopal's, for someone in another", async () => {
+    db.organizationOf.mockResolvedValue({ organizationId: "nopalitwo", role: "Guide" });
+    db.listUpcomingBookings.mockResolvedValue([]);
+    await upcomingMeetings(austin);
+    expect(db.organizationOf).toHaveBeenCalledWith(austin);
+    expect(db.listUpcomingBookings).toHaveBeenCalledWith(expect.objectContaining({ organizationId: "nopalitwo" }));
+    await myMeetings(lead, new Date("2026-12-09T16:00:00.000Z"));
+    expect(db.listCancelledBookings).toHaveBeenCalledWith(expect.objectContaining({ organizationId: "nopalitwo", bookedById: "pat" }));
   });
 });
 
@@ -285,12 +297,16 @@ describe("cancelMeeting", () => {
     expect(db.cancelBooking).not.toHaveBeenCalled();
   });
 
-  it("refuses a meeting that isn't there, or isn't this Organization's", async () => {
+  it("refuses a meeting that isn't there, or isn't their own Organization's", async () => {
     db.getBooking.mockResolvedValueOnce(null).mockResolvedValueOnce(booking({ organization_id: "elsewhere" }));
     for (const id of ["nope", "b1", ""]) {
       expect(await cancelMeeting(id, admin)).toEqual({ ok: false, error: "That meeting isn't there any more." });
     }
     expect(db.cancelBooking).not.toHaveBeenCalled();
+    // The same meeting is there for someone in the Organization it was booked in.
+    db.getBooking.mockResolvedValue(booking({ organization_id: "elsewhere" }));
+    db.organizationOf.mockResolvedValue({ organizationId: "elsewhere", role: "Guide" });
+    expect(await cancelMeeting("b1", austin)).toEqual({ ok: true });
   });
 
   it("sends nothing for a meeting that was already cancelled", async () => {

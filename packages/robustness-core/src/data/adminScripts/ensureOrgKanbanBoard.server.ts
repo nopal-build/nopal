@@ -46,7 +46,7 @@ import {
   setOrganizationKanbanFolderId,
   NOPAL_ORGANIZATION_ID,
 } from "../organizations.server";
-import { getHumanByEmail } from "../humans.server";
+import { getHumanByEmail, type Human } from "../humans.server";
 import type { AdminScriptRunOpts, AdminScriptResult } from "./types";
 
 const STARTER_PHASES = [
@@ -87,9 +87,26 @@ async function findExistingAnchor(orgRootId: string): Promise<VaultFolder | unde
 }
 
 export async function run({ dryRun, args, log }: AdminScriptRunOpts): Promise<AdminScriptResult> {
-  const organizationId = NOPAL_ORGANIZATION_ID;
+  const ownerEmail = args[0]?.trim();
+  if (!ownerEmail) {
+    throw new Error("No owner email given — pass the email of the Human who should own the new org/kanban-projects folder.");
+  }
+  const owner = await getHumanByEmail(ownerEmail);
+  if (!owner) throw new Error(`No Human found for email "${ownerEmail}".`);
+  return ensureKanbanBoardFor(NOPAL_ORGANIZATION_ID, owner, { dryRun, log });
+}
+
+/** The provisioning itself, for any Organization — `run` above is this
+ * for Nopal; "Ensure Test Organization" calls it for the one it makes.
+ * Throws (so the run reads as failed, not as a quiet success that did
+ * nothing) when there is no such Organization or a folder can't be made. */
+export async function ensureKanbanBoardFor(
+  organizationId: string,
+  owner: Pick<Human, "_id" | "name" | "email">,
+  { dryRun, log }: Pick<AdminScriptRunOpts, "dryRun" | "log">,
+): Promise<AdminScriptResult> {
   const org = await getOrganization(organizationId);
-  if (!org) return { summary: `No Organization found for "${organizationId}".` };
+  if (!org) throw new Error(`No Organization found for "${organizationId}".`);
 
   if (org.kanban_folder_id) {
     const existing = await getFolderById(org.kanban_folder_id);
@@ -100,15 +117,6 @@ export async function run({ dryRun, args, log }: AdminScriptRunOpts): Promise<Ad
     }
     log(`  ! ${organizationId}.kanban_folder_id (${org.kanban_folder_id}) points at a folder that no longer exists — re-provisioning.`);
   }
-
-  const ownerEmail = args[0]?.trim();
-  if (!ownerEmail) {
-    return {
-      summary: "No owner email given — pass the email of the Human who should own the new org/kanban-projects folder.",
-    };
-  }
-  const owner = await getHumanByEmail(ownerEmail);
-  if (!owner) return { summary: `No Human found for email "${ownerEmail}".` };
 
   log(
     `${dryRun ? "Would provision" : "Provisioning"} org/kanban-projects for "${organizationId}", owned by ${owner.name ?? owner.email} (${owner._id})…`,
@@ -127,17 +135,17 @@ export async function run({ dryRun, args, log }: AdminScriptRunOpts): Promise<Ad
       vault_root_key: "org",
       organization_id: organizationId,
     });
-    if (!created) return { summary: "Failed to create the org/ root folder." };
+    if (!created) throw new Error("Failed to create the org/ root folder.");
     orgRoot = created;
     log(`  created org/ (${orgRoot._id})`);
   }
 
   if (dryRun) {
     return {
-      summary: `Dry run — would ensure org/kanban-projects/ (owner ${owner.email}) and set ${organizationId}.kanban_folder_id.`,
+      summary: `Dry run, nothing written — would ensure org/kanban-projects/ (owner ${owner.email}) and set ${organizationId}.kanban_folder_id.`,
     };
   }
-  if (!orgRoot) return { summary: "Failed to resolve the org/ root folder." };
+  if (!orgRoot) throw new Error("Failed to resolve the org/ root folder.");
 
   let anchor = await findExistingAnchor(orgRoot._id);
   if (anchor) {
@@ -150,7 +158,7 @@ export async function run({ dryRun, args, log }: AdminScriptRunOpts): Promise<Ad
       folder_type: "kanban-garden",
       organization_id: organizationId,
     });
-    if (!created) return { summary: "Failed to create org/kanban-projects/." };
+    if (!created) throw new Error("Failed to create org/kanban-projects/.");
     anchor = created;
     log(`  created org/kanban-projects/ (${anchor._id})`);
 

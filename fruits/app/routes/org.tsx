@@ -17,9 +17,13 @@
 // the larger scheduler chain (`garden/1-seeds/call-scheduler-test.md`,
 // the `meet-a-guide-scheduler` bed).
 //
+// The Organization is the viewer's own (`organizationOf`): everything
+// read and written here is that one's, so a Guide of the NopaliTwo test
+// Organization sees and changes NopaliTwo, never Nopal.
+//
 // Gated the same way `guide-projects.tsx` gates "All Projects": a
-// platform Admin/Super, or a Human who's specifically a Guide on the
-// Nopal Organization (not just anyone guiding one project) — see
+// platform Admin/Super, or a Human who's specifically a Guide of that
+// Organization (not just anyone guiding one project) — see
 // `requireOrgAccess` below. The nav tab itself (`AppLayout.tsx`'s
 // `showOrg`) uses the identical rule, fed by `navFor`'s `orgGuide` flag,
 // so the tab and the page can't drift apart.
@@ -35,6 +39,7 @@ import {
   setOrganizationHolidays,
   setOrganizationMemberRole,
   setOrganizationSchedulers,
+  organizationOf,
   NOPAL_ORGANIZATION_ID,
   type MeetingScheduler,
   type OrganizationHoliday,
@@ -83,9 +88,10 @@ const subtleText = `${textSize.sm} ${sprinkles({ m: 0 })}`;
 async function requireOrgAccess(request: Request) {
   const user = await getUser(request);
   if (!user) throw redirect("/login");
-  const allowed = isStaff(user) || (await getOrganizationRole(user._id)) === "Guide";
+  const { organizationId, role } = await organizationOf(user);
+  const allowed = isStaff(user) || role === "Guide";
   if (!allowed) throw data("Forbidden — Guides only", { status: 403 });
-  return user;
+  return { user, organizationId };
 }
 
 type OrgMember = { id: string; name: string; email: string; role: Group };
@@ -93,8 +99,9 @@ type OrgMember = { id: string; name: string; email: string; role: Group };
 // The Members box's three cards (`?tab=`). Clients is the default, so it
 // lives at the bare `/org`; anything unrecognised falls back to it.
 // Potential clients aren't members of the Organization: they are the
-// accounts people made for themselves by booking a public meeting
-// scheduler, which nobody has vouched for yet (`Human.unverifiedSince`).
+// accounts people made for themselves by booking one of its public
+// meeting schedulers (`Human.originOrganizationId`), which nobody
+// has vouched for yet (`Human.unverifiedSince`).
 // They are listed here so the people who would vouch for them can see
 // who they are; nothing on this page changes one into a client yet.
 type MembersTab = "clients" | "potential" | "guides";
@@ -126,7 +133,7 @@ function asOrgMember(human: Human, role: Group): OrgMember {
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const user = await requireOrgAccess(request);
+  const { user, organizationId } = await requireOrgAccess(request);
   const url = new URL(request.url);
   const asked = url.searchParams.get("tab") ?? "";
   const tab: MembersTab = MEMBERS_TAB_KEYS.has(asked) ? (asked as MembersTab) : "clients";
@@ -134,7 +141,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     { app: "fruits", route: url.pathname, method: request.method, humanId: user._id },
     async () => {
       const nav = await navFor(user._id);
-      const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+      const organization = await getOrganization(organizationId);
       const holidays = [...(organization?.holidays ?? [])].sort((a, b) => a.date.localeCompare(b.date));
 
       // Every Human, not just current org members — the "Add a Guide"
@@ -144,7 +151,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       const allHumans = (await getHumans())?.data ?? [];
       const humanById = new Map(allHumans.map((h) => [h._id, h]));
 
-      const orgMemberships = await getOrganizationMembers(NOPAL_ORGANIZATION_ID);
+      const orgMemberships = await getOrganizationMembers(organizationId);
       const roleByHumanId = new Map(orgMemberships.map((m) => [m.human_id, m.role]));
       const members: OrgMember[] = orgMemberships
         .map((m) => {
@@ -188,7 +195,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
       // `meetings`, which is soonest first.
       const sinceDay = new Intl.DateTimeFormat("en-US", { timeZone: user.timezone || "America/Chicago", month: "long", day: "numeric", year: "numeric" });
       const potentialClients: PotentialClient[] = allHumans
-        .filter(isPotentialClient)
+        // This Organization's: one made before a second existed is Nopal's.
+        .filter((h) => isPotentialClient(h) && (h.originOrganizationId || NOPAL_ORGANIZATION_ID) === organizationId)
         .sort((a, b) => (b.unverifiedSince ?? "").localeCompare(a.unverifiedSince ?? ""))
         .map((h) => {
           const next = meetings?.find((m) => m.booker.id === h._id);
@@ -240,7 +248,7 @@ type ActionResult =
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function action({ request }: ActionFunctionArgs): Promise<ActionResult> {
-  const user = await requireOrgAccess(request);
+  const { user, organizationId } = await requireOrgAccess(request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
 
@@ -261,36 +269,36 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     if (endDate && !ISO_DATE.test(endDate)) return { ok: false, intent, error: "Pick a valid end date" };
     if (endDate && endDate < date) return { ok: false, intent, error: "End date must be on or after the start date" };
     if (!name) return { ok: false, intent, error: "Name the holiday" };
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const holidays: OrganizationHoliday[] = (organization?.holidays ?? []).filter((h) => h.date !== date);
     holidays.push({ date, name, ...(endDate && endDate !== date ? { endDate } : {}) });
     holidays.sort((a, b) => a.date.localeCompare(b.date));
-    await setOrganizationHolidays(holidays);
+    await setOrganizationHolidays(holidays, organizationId);
     return { ok: true, intent: "add-holiday" };
   }
 
   if (intent === "remove-holiday") {
     const date = String(form.get("date") ?? "");
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const holidays = (organization?.holidays ?? []).filter((h) => h.date !== date);
-    await setOrganizationHolidays(holidays);
+    await setOrganizationHolidays(holidays, organizationId);
     return { ok: true, intent: "remove-holiday" };
   }
 
   if (intent === "create-scheduler") {
     const name = String(form.get("name") ?? "").trim();
     if (!name) return { ok: false, intent, error: "Name the scheduler" };
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const schedulers: MeetingScheduler[] = [...(organization?.schedulers ?? []), { id: newRecordId(), name, humanIds: [] }];
-    await setOrganizationSchedulers(schedulers);
+    await setOrganizationSchedulers(schedulers, organizationId);
     return { ok: true, intent: "create-scheduler" };
   }
 
   if (intent === "delete-scheduler") {
     const id = String(form.get("id") ?? "");
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const schedulers = (organization?.schedulers ?? []).filter((s) => s.id !== id);
-    await setOrganizationSchedulers(schedulers);
+    await setOrganizationSchedulers(schedulers, organizationId);
     return { ok: true, intent: "delete-scheduler" };
   }
 
@@ -301,25 +309,25 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     // Re-checked here, not just left to the UI only offering Guides in its
     // own dropdown (`AddSchedulerMemberForm`'s `options`) — only a Guide
     // reaches every project automatically and is meant to be bookable.
-    if ((await getOrganizationRole(humanId, NOPAL_ORGANIZATION_ID)) !== "Guide") {
+    if ((await getOrganizationRole(humanId, organizationId)) !== "Guide") {
       return { ok: false, intent, error: "Only a Guide can be added to a scheduler" };
     }
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const schedulers = (organization?.schedulers ?? []).map((s) =>
       s.id === id && !s.humanIds.includes(humanId) ? { ...s, humanIds: [...s.humanIds, humanId] } : s,
     );
-    await setOrganizationSchedulers(schedulers);
+    await setOrganizationSchedulers(schedulers, organizationId);
     return { ok: true, intent: "add-scheduler-member" };
   }
 
   if (intent === "remove-scheduler-member") {
     const id = String(form.get("id") ?? "");
     const humanId = String(form.get("humanId") ?? "");
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const schedulers = (organization?.schedulers ?? []).map((s) =>
       s.id === id ? { ...s, humanIds: s.humanIds.filter((h) => h !== humanId) } : s,
     );
-    await setOrganizationSchedulers(schedulers);
+    await setOrganizationSchedulers(schedulers, organizationId);
     return { ok: true, intent: "remove-scheduler-member" };
   }
 
@@ -337,9 +345,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     };
     const error = schedulerSettingsError(settings);
     if (error) return { ok: false, intent, error };
-    const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+    const organization = await getOrganization(organizationId);
     const schedulers = (organization?.schedulers ?? []).map((s) => (s.id === id ? { ...s, ...settings } : s));
-    await setOrganizationSchedulers(schedulers);
+    await setOrganizationSchedulers(schedulers, organizationId);
     return { ok: true, intent: "update-scheduler-settings" };
   }
 
@@ -354,17 +362,17 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     const humanId = String(form.get("humanId") ?? "");
     if (!humanId) return { ok: false, intent, error: "Pick a person" };
     const role: Group = intent === "add-guide" ? "Guide" : "Client";
-    await setOrganizationMemberRole(humanId, role, NOPAL_ORGANIZATION_ID);
+    await setOrganizationMemberRole(humanId, role, organizationId);
     if (intent === "remove-guide") {
       // Keeps "only Guides are on a scheduler" true going forward — a
       // demoted Guide would otherwise linger on any scheduler they were
       // already added to.
-      const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+      const organization = await getOrganization(organizationId);
       const schedulers = (organization?.schedulers ?? []).map((s) => ({
         ...s,
         humanIds: s.humanIds.filter((id) => id !== humanId),
       }));
-      await setOrganizationSchedulers(schedulers);
+      await setOrganizationSchedulers(schedulers, organizationId);
     }
     return { ok: true, intent };
   }

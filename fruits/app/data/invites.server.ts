@@ -8,6 +8,7 @@ import {
   type Role,
 } from "robustness-core/data/humans.server";
 import { provisionNewUserVault } from "robustness-core/data/dailyLog.server";
+import { organizationOf } from "robustness-core/data/organizations.server";
 import { sendEmail } from "../util/email.server";
 import { Welcome } from "../emails/welcome";
 
@@ -50,6 +51,10 @@ async function sendInviteEmail(human: Human, request?: Request): Promise<void> {
   const passkeySetupUrl = `${appBaseUrl}/welcome/${inviteToken}`;
 
   await sendEmail({
+    // The Organization they were invited into (`Human.originOrganizationId`),
+    // or are in by now: an invite to a NopaliTwo project goes only where
+    // NopaliTwo's mail may.
+    organizationId: (await organizationOf(human)).organizationId,
     to: [human.email],
     subject: "Welcome to Nopal",
     react: Welcome({
@@ -70,18 +75,23 @@ async function sendInviteEmail(human: Human, request?: Request): Promise<void> {
  * Pass the current `request` so the welcome email's links point at the
  * right host (localhost in dev, nopal.build in prod) instead of always
  * pointing at production.
+ *
+ * `organizationId` is the Organization they are being invited into (the
+ * project's): kept on the account (`Human.originOrganizationId`) as the
+ * one they are in until someone adds them to one.
  */
 export async function inviteHuman(
-  data: {
+  { organizationId, ...data }: {
     email: string;
     name: string;
     role: Role;
     inviteNote?: string;
     invitedByHumanId?: string;
+    organizationId?: string | null;
   },
   request?: Request,
 ): Promise<Human | undefined> {
-  const human = await createHuman(data);
+  const human = await createHuman({ ...data, ...(organizationId ? { originOrganizationId: organizationId } : {}) });
   if (!human) return undefined;
 
   await provisionNewUserVault(human._id);

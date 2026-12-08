@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { getUserFromRequest } from "../modules/auth/auth.server";
 import { getRelatedHumans } from "robustness-core/data/relationships.server";
-import { getOrganizationRolesForHumans } from "robustness-core/data/organizations.server";
+import { getOrganizationRolesForHumans, organizationOf } from "robustness-core/data/organizations.server";
 
 /**
  * GET /api/humans/related
@@ -15,7 +15,8 @@ import { getOrganizationRolesForHumans } from "robustness-core/data/organization
  * what the share UI already shows — `organizationRole` is the one
  * exception (Phase B, garden/3-growing/organizations.md): the CLI's
  * `nopal vault share --with <email>` (no `:ROLE`) uses it as the DEFAULT
- * role when adding someone, same as the Maker's "Add" control.
+ * role when adding someone, same as the Maker's "Add" control. The role
+ * is the one they hold in the asker's own Organization.
  */
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await getUserFromRequest(request);
@@ -24,7 +25,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
   }
 
   const related = await getRelatedHumans(user);
-  const organizationRoles = await getOrganizationRolesForHumans(related.map((h) => h._id));
+  const { organizationId } = await organizationOf(user);
+  const organizationRoles = await getOrganizationRolesForHumans(
+    related.map((h) => h._id),
+    organizationId,
+  );
   return Response.json({
     humans: related.map((h) => ({
       _id: h._id,

@@ -21,7 +21,7 @@ import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { listProjectsFor } from "robustness-core/data/projectSharing.server";
 import { isStaff } from "robustness-core/data/humans.server";
-import { getOrganizationRole } from "robustness-core/data/organizations.server";
+import { organizationOf } from "robustness-core/data/organizations.server";
 import { navFor } from "../data/nav.server";
 import { firstName } from "robustness-core/data/humanNames";
 import { loadDashboard, type DashboardFilter } from "robustness-core/data/dashboard.server";
@@ -54,7 +54,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   // Guide Projects "All Projects" link (garden/3-growing/
   // guide-projects-phases.md) — org-Guide (or platform Admin/Super)
   // only, same gate that route's own loader re-checks server-side.
-  const isOrgGuide = isStaff(user) || (await getOrganizationRole(user._id)) === "Guide";
+  const isOrgGuide = isStaff(user) || (await organizationOf(user)).role === "Guide";
 
   return {
     // `role` too: the nav reads it through `useUser()` (without it the

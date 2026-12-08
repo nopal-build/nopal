@@ -71,6 +71,9 @@ import {
 import {
   getOrganization,
   getOrganizationsForHuman,
+  mailDomainsOf,
+  mayEmail,
+  organizationOf,
 } from "robustness-core/data/organizations.server";
 import { AppLayout } from "../components/AppLayout";
 import { ProfilePayments, type ProfileCharge, type ProfilePlan } from "../components/ProfilePayments";
@@ -300,6 +303,19 @@ async function handleRequestEmailChange(request: Request, form: FormData) {
     );
   }
 
+  // Said here, before a code is made: `sendEmail` would leave the code
+  // unsent, and they would wait for one that never comes.
+  const { organizationId } = await organizationOf(user);
+  if (!mayEmail(organizationId, email)) {
+    return data(
+      {
+        intent: "request-email-change" as const,
+        error: `This account can only use an email address at ${(mailDomainsOf(organizationId) ?? []).join(" or ")}.`,
+      },
+      { status: 400 },
+    );
+  }
+
   const started = await startEmailChange(user._id, email, mode);
   if (!started) {
     return data(
@@ -313,6 +329,7 @@ async function handleRequestEmailChange(request: Request, form: FormData) {
 
   try {
     await sendEmail({
+      organizationId,
       to: [email],
       subject: "Confirm your email for Nopal",
       react: ConfirmEmail({ code: started.code, type: mode }),
@@ -403,6 +420,7 @@ async function handleVerifyEmailChange(request: Request, form: FormData) {
   // force the user to retry, re-applying an already-applied change).
   try {
     await sendEmail({
+      organizationId: (await organizationOf(user)).organizationId,
       to: [user.email.trim().toLowerCase()],
       subject: "Your Nopal account's login email changed",
       react: EmailChangeNotice({

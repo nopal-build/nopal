@@ -12,6 +12,10 @@
 // `rebookPath` is that scheduler's page while it is still one the person
 // can open.
 //
+// "The Organization" is the one the person looking is in
+// (`organizationOf`): the Org page lists its meetings, and someone's own
+// page lists the ones they booked in it.
+//
 // Everyone who reaches the Org page (an admin, or a Guide of the
 // Organization) sees every meeting. Cancelling is narrower
 // (`cancelRefusal`): the Guide the meeting is with or an admin, at any
@@ -26,7 +30,7 @@ import {
 } from "robustness-core/data/bookings.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { getHumansById, isPotentialClient, isStaff, type Human } from "robustness-core/data/humans.server";
-import { getOrganization, NOPAL_ORGANIZATION_ID, type Organization } from "robustness-core/data/organizations.server";
+import { getOrganization, organizationOf, type Organization } from "robustness-core/data/organizations.server";
 import { schedulerSettings } from "robustness-core/data/schedulerSlots";
 import { getFoldersByIds } from "robustness-core/data/vault.server";
 import { meetingTime, sendMeetingCancelledEmails } from "./meetingEmails.server";
@@ -79,11 +83,12 @@ async function peopleAndProjects(bookings: Booking[]) {
   return { humans: new Map(humans.map((h) => [h._id, h])), projects: new Map(folders.map((f) => [f._id, f.name])) };
 }
 
-/** Every scheduled meeting in the Organization that hasn't ended, soonest
- * first. Times read in `viewer`'s Profile timezone. Throws when the
- * meetings can't be read, rather than saying there are none. */
+/** Every scheduled meeting in `viewer`'s Organization that hasn't ended,
+ * soonest first. Times read in `viewer`'s Profile timezone. Throws when
+ * the meetings can't be read, rather than saying there are none. */
 export async function upcomingMeetings(viewer: Human, now = new Date()): Promise<MeetingView[]> {
-  const bookings = await listUpcomingBookings({ organizationId: NOPAL_ORGANIZATION_ID, from: now });
+  const { organizationId } = await organizationOf(viewer);
+  const bookings = await listUpcomingBookings({ organizationId, from: now });
   const { humans, projects } = await peopleAndProjects(bookings);
   return bookings.map((b) => {
     const guide = humans.get(b.guide_id);
@@ -150,11 +155,12 @@ export type MyCancelledMeeting = {
  * Throws when they can't be read, rather than saying there are none.
  */
 export async function myMeetings(human: Human, now = new Date()): Promise<{ upcoming: MyMeeting[]; cancelled: MyCancelledMeeting[] }> {
-  const scope = { organizationId: NOPAL_ORGANIZATION_ID, from: now };
+  const { organizationId } = await organizationOf(human);
+  const scope = { organizationId, from: now };
   const [scheduled, gone, organization] = await Promise.all([
     listUpcomingBookings(scope),
     listCancelledBookings({ ...scope, bookedById: human._id }),
-    getOrganization(NOPAL_ORGANIZATION_ID),
+    getOrganization(organizationId),
   ]);
   const mine = scheduled.filter((b) => b.booked_by_id === human._id);
 
@@ -204,17 +210,19 @@ export type CancelAnswer = { ok: true } | { ok: false; error: string };
  * it but `by`: the person who booked it with a link to book it again
  * (`rebookPath`, at `origin`, this app's own address). A meeting someone
  * else cancelled a moment ago is fine and sends nothing: it is gone
- * either way. */
+ * either way. A meeting in an Organization `by` isn't in is not there
+ * for them, an admin included: the pages that cancel only list their own
+ * Organization's. */
 export async function cancelMeeting(id: string, by: Human, { origin, now = new Date() }: { origin: string; now?: Date }): Promise<CancelAnswer> {
   const booking = id ? await getBooking(id) : null;
-  if (!booking || booking.organization_id !== NOPAL_ORGANIZATION_ID) return { ok: false, error: "That meeting isn't there any more." };
+  if (!booking || booking.organization_id !== (await organizationOf(by)).organizationId) return { ok: false, error: "That meeting isn't there any more." };
   const refusal = cancelRefusal(booking, by, now);
   if (refusal) return { ok: false, error: refusal };
 
   const cancelled = await cancelBooking(id, by._id);
   if (!cancelled) return { ok: true };
 
-  const [{ humans }, organization] = await Promise.all([peopleAndProjects([cancelled]), getOrganization(NOPAL_ORGANIZATION_ID)]);
+  const [{ humans }, organization] = await Promise.all([peopleAndProjects([cancelled]), getOrganization(cancelled.organization_id)]);
   const guide = humans.get(cancelled.guide_id);
   const booker = humans.get(cancelled.booked_by_id);
   // Someone whose account is gone can't be written to, or about.

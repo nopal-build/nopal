@@ -79,7 +79,8 @@ describe("bookPublicMeeting", () => {
   it("makes an unverified account for a new address and books it with the first Guide by name", async () => {
     const answer = await bookPublicMeeting(offer, ask());
     expect(answer).toMatchObject({ ok: true, guideName: "Ana" });
-    expect(db.createUnverifiedHuman).toHaveBeenCalledWith({ email: "pat@example.com", name: "Pat Lead" });
+    // Kept with the account: which Organization's scheduler they came in through.
+    expect(db.createUnverifiedHuman).toHaveBeenCalledWith({ email: "pat@example.com", name: "Pat Lead", organizationId: "org" });
     expect(db.createBooking).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "public", guideId: "ana", bookedById: "new", minutes: 30, projectId: null, location: "https://meet.example/room" }),
     );

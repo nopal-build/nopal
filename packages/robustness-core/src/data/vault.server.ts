@@ -1,7 +1,7 @@
 import { RecordId } from "surrealdb";
 import { query, formatRecord, upsert, remove, merge } from "./generic.server";
 import { deleteFromS3 } from "./file.server";
-import { NOPAL_ORGANIZATION_ID, getOrganizationIdsWhereGuide, getOrganizationRole } from "./organizations.server";
+import { getOrganizationIdsWhereGuide, getOrganizationRole, organizationOf } from "./organizations.server";
 
 // ─── Types (defined in vault.types.ts; re-exported from here for convenience) ──
 export type {
@@ -50,7 +50,7 @@ import {
   type VaultFolderTypeKey,
 } from "./vaultFolderTypes";
 import { isVaultRootFolder, canViewFolder } from "./vault.types";
-import type { Role } from "./humans.server";
+import { getHumanById, type Role } from "./humans.server";
 // File Referencing & Renaming (`fileReferences.server.ts`), `project-n02`
 // seeding (`projectN02.server.ts`), and `website` seeding/publish/settings
 // (`website.server.ts`) all import several read helpers back from THIS
@@ -426,8 +426,8 @@ export async function createVaultFolder(data: {
    * to. Only meaningful for a project (a direct child of `projects`) and
    * its descendants — left unset for anything else. Omit to inherit from
    * the parent, same as `folder_type`; a brand-new project with nothing
-   * inherited defaults to Nopal (`NOPAL_ORGANIZATION_ID`), the one
-   * Organization that exists today.
+   * inherited belongs to the Organization its owner (`human_id`) is in
+   * (`organizationOf`).
    */
   organization_id?: string | null;
   /** Use this EXACT id instead of letting SurrealDB generate one — see
@@ -486,11 +486,15 @@ export async function createVaultFolder(data: {
 
   // Organizations (foundation only — see organizations.server.ts): same
   // inherit-from-parent trick as vault_root_key/folder_type. A brand-new
-  // project with nothing inherited and nothing passed explicitly defaults
-  // to Nopal, the one Organization that exists today.
+  // project with nothing inherited and nothing passed explicitly belongs
+  // to its owner's Organization, so one started by a Guide of a second
+  // Organization never lands among Nopal's.
   let organizationId: string | null = data.organization_id ?? parent?.organization_id ?? null;
   if (isNewProject && !organizationId) {
-    organizationId = NOPAL_ORGANIZATION_ID;
+    // The account, not just its id: for an owner added to no Organization
+    // it says which one they came in through.
+    const owner = await getHumanById(data.human_id);
+    organizationId = (await organizationOf(owner ?? { _id: data.human_id })).organizationId;
   }
 
   // Same inherit-from-parent trick as vault_root_key/folder_type: a new

@@ -6,6 +6,8 @@
 // which of this app's paths a potential client may reach
 // (`potentialClientBox.ts`).
 import { configureAuth } from "robustness-core/auth/auth.server";
+import { getHumanByEmail } from "robustness-core/data/humans.server";
+import { NOPAL_ORGANIZATION_ID, organizationOf } from "robustness-core/data/organizations.server";
 import { sendEmail } from "../../util/email.server";
 import { LoginCode } from "../../emails/loginCode";
 import { potentialClientBox } from "./potentialClientBox";
@@ -13,7 +15,11 @@ import { potentialClientBox } from "./potentialClientBox";
 configureAuth({
   potentialClientBox,
   sendTotpEmail: async ({ email, code, magicLink }) => {
+    // The mail of the Organization the account is in, so a NopaliTwo
+    // account at an address NopaliTwo may not write to is sent no code.
+    const human = await getHumanByEmail(email);
     await sendEmail({
+      organizationId: human ? (await organizationOf(human)).organizationId : NOPAL_ORGANIZATION_ID,
       to: [email],
       subject: "Nopal Login Code",
       react: LoginCode({ code, magicLink }),

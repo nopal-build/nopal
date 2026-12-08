@@ -23,7 +23,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react
 import { redirect, useFetcher, useLoaderData } from "react-router";
 import { displayName } from "robustness-core/data/humanNames";
 import { isPotentialClient } from "robustness-core/data/humans.server";
-import { getOrganization, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
+import { getOrganization, organizationOf } from "robustness-core/data/organizations.server";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
 import { getImpersonationStatus, getUser } from "../modules/auth/auth.server";
 import { cancelMeeting, myMeetings, type MyMeeting } from "../data/meetings.server";
@@ -50,7 +50,8 @@ async function signedIn(request: Request) {
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await signedIn(request);
   const [organization, impersonation, mine] = await Promise.all([
-    getOrganization(NOPAL_ORGANIZATION_ID),
+    // Theirs: for a potential client, the one whose scheduler they booked.
+    organizationOf(user).then(({ organizationId }) => getOrganization(organizationId)),
     getImpersonationStatus(request),
     myMeetings(user).catch((err) => {
       console.error("[meetings] someone's own meetings couldn't be read:", err);

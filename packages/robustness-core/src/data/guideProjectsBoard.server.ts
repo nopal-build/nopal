@@ -207,11 +207,12 @@ export async function createBoardCardForProject(
  * rename it). A no-op, not an error, when the org has no board yet (or
  * the board has no Start-type phase) — starting a project never fails
  * just because this secondary piece isn't set up, same philosophy
- * `startProject` already applies to `openSeedRound`. */
+ * `startProject` already applies to `openSeedRound`. The board is the
+ * project's own Organization's. */
 export async function createBoardCardForNewProject(
   project: VaultFolder,
   guideHumanId: string,
-  organizationId: string = NOPAL_ORGANIZATION_ID,
+  organizationId: string = project.organization_id ?? NOPAL_ORGANIZATION_ID,
 ): Promise<void> {
   const anchor = await getOrgBoardAnchor(organizationId);
   if (!anchor) return;

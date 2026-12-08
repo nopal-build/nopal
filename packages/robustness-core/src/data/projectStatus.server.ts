@@ -140,7 +140,10 @@ export async function recomputeProjectStatus(projectFolder: VaultFolder): Promis
     computed = "completed";
   } else {
     const { isProjectCardInEndPhase } = await getGuideProjectsBoardModule();
-    computed = (await isProjectCardInEndPhase(projectFolder._id)) ? "completed" : "active";
+    // Its own Organization's board: each Organization has one.
+    computed = (await isProjectCardInEndPhase(projectFolder._id, projectFolder.organization_id ?? undefined))
+      ? "completed"
+      : "active";
   }
   if (computed === current) return;
 
