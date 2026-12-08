@@ -1,4 +1,27 @@
+# nopal.build — webapp/public/robots.txt
+# Everyone may crawl. AI search/answer bots are named explicitly so it's
+# unambiguous that Nopal wants to be found and cited in AI answers.
+
 User-agent: *
 Allow: /
 
-Sitemap: https://nopal.design/sitemap.xml
+# AI search / answer bots (these are the ones that get you cited)
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+Sitemap: https://nopal.build/sitemap.xml
