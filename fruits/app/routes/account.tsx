@@ -26,7 +26,7 @@ import { redirect, useFetcher, useLoaderData, useRevalidator } from "react-route
 import { startRegistration } from "@simplewebauthn/browser";
 import { displayName } from "robustness-core/data/humanNames";
 import { isPotentialClient, updateHumanName } from "robustness-core/data/humans.server";
-import { getOrganization, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
+import { getOrganization, organizationOf } from "robustness-core/data/organizations.server";
 import { deletePasskey, getPasskeyById, getPasskeysByHuman } from "robustness-core/data/passkeys.server";
 import { getImpersonationStatus, getUser } from "../modules/auth/auth.server";
 import { AuthShell } from "../components/AuthShell";
@@ -58,7 +58,11 @@ async function potentialClient(request: Request) {
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const { user, viewedBy } = await potentialClient(request);
-  const [organization, passkeys] = await Promise.all([getOrganization(NOPAL_ORGANIZATION_ID), getPasskeysByHuman(user._id)]);
+  const [organization, passkeys] = await Promise.all([
+    // The one whose scheduler they booked their way in through.
+    organizationOf(user).then(({ organizationId }) => getOrganization(organizationId)),
+    getPasskeysByHuman(user._id),
+  ]);
 
   // The whole of what leaves the server: of a passkey, its name and age, never its key.
   return {

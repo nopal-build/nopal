@@ -1,4 +1,4 @@
-.PHONY: dev start trust-local-certs seed migrate migrate-prod compact-db clone-staging-db down stop reset clean deploy deploy-staging deploy-grafana restart restart-webapp restart-fruits restart-worker cli release-cli release-cli-dev update-cli-version
+.PHONY: dev start trust-local-certs seed migrate migrate-prod compact-db clone-staging-db down stop reset clean deploy deploy-staging deploy-grafana restart restart-webapp restart-fruits restart-worker install cli release-cli release-cli-dev update-cli-version
 
 # The dev containers run as you, so files they write into the repo are
 # yours, not root's (see bin/dev-as-host-user.sh).
@@ -240,6 +240,35 @@ restart-worker:
 ## is silently still running on a stale secret) or after pulling/merging
 ## changes that might need a rebuild.
 restart: restart-webapp restart-fruits restart-worker
+
+## Reinstall the dev containers' packages from scratch: webapp, fruits
+## and the worker are removed, their node_modules volumes deleted, and
+## each comes back up running its own `pnpm install` into an empty
+## node_modules before its dev server starts. About a minute: the pnpm
+## stores (`*_pnpm_store`) are kept, so nothing is downloaded again that
+## was already there. The database and everything else are untouched.
+##
+## Why from scratch, not a plain `pnpm install`: the worker gets
+## `robustness-core`/`oxmarkdown-core` as COPIES (`injectWorkspacePackages`,
+## pnpm-workspace.yaml), and a plain install that finds node_modules
+## already there says "Already up to date" and leaves those copies as
+## they were, however old. Nor do they follow the source while the worker
+## runs (webapp and fruits link to the source itself, and do). An empty
+## node_modules is the one thing that always copies them again. Run it
+## after changing or pulling changes to a workspace package the worker
+## uses, after a change to any package.json, or when a dev server says a
+## package or one of its `exports` is missing.
+##
+## Only the containers: the host's own node_modules (what `make deploy`'s
+## tests run against) is `pnpm install` on the host.
+install:
+	docker compose rm --stop --force webapp fruits worker
+	@PROJECT=$$(docker compose config --format json | grep -o '"name": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]+)"$$/\1/'); \
+	for v in $$(docker compose config --volumes | grep '_node_modules$$'); do \
+		id=$$(docker volume ls -q --filter "label=com.docker.compose.project=$$PROJECT" --filter "label=com.docker.compose.volume=$$v"); \
+		if [ -n "$$id" ]; then docker volume rm $$id; fi; \
+	done
+	docker compose up -d --wait --build webapp fruits worker
 
 ## Stop all containers (data is preserved in named volumes).
 down:

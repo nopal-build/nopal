@@ -91,6 +91,14 @@ export type Human = Data & {
    */
   unverifiedSince?: string | null;
   /**
+   * The Organization whose public scheduler a potential client booked
+   * their way in through: the one whose Org page lists them, and the one
+   * they are in until someone adds them to one (`organizationOf`,
+   * `organizations.server.ts`). Absent on a potential client made before
+   * there was a second Organization (2026-12-07): those are Nopal's.
+   */
+  unverifiedOrganizationId?: string | null;
+  /**
    * When this account first signed in with a code emailed to its primary
    * address, which shows the address is theirs. Absent until then, and on
    * accounts that signed in before this was recorded (2026-12-07), so its
@@ -204,17 +212,20 @@ export async function markEmailVerified(id: string): Promise<void> {
  * public meeting scheduler (`schedule.$schedulerId.tsx`), a potential
  * client (`Human.unverifiedSince`). Quiet on purpose, unlike
  * `inviteHuman` (fruits' `invites.server.ts`): no welcome email, no
- * invite token, no vault, no Organization membership, no project. The
- * caller has already looked for an account with this address
- * (`getHumanByEmail`); `undefined` when the write was refused, as it is
- * when someone else made that address's account a moment ago.
+ * invite token, no vault, no Organization membership, no project. It
+ * does keep which Organization's scheduler it was (`organizationId`, as
+ * `Human.unverifiedOrganizationId`). The caller has already looked for an
+ * account with this address (`getHumanByEmail`); `undefined` when the
+ * write was refused, as it is when someone else made that address's
+ * account a moment ago.
  */
-export async function createUnverifiedHuman(data: { email: string; name: string }): Promise<Human | undefined> {
+export async function createUnverifiedHuman(data: { email: string; name: string; organizationId: string }): Promise<Human | undefined> {
   const result = await upsert("humans", {
     email: data.email.trim().toLowerCase(),
     name: data.name.trim(),
     role: "Human" satisfies Role,
     unverifiedSince: new Date().toISOString(),
+    unverifiedOrganizationId: data.organizationId,
   });
   const record = Array.isArray(result) ? result[0] : result;
   return record ? formatRecord(record as unknown as Human) : undefined;

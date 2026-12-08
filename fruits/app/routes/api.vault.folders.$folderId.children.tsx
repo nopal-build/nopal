@@ -10,7 +10,7 @@ import {
 } from "robustness-core/data/vault.server";
 import { nameSyncedAuthors } from "robustness-core/data/syncedAuthors.server";
 import { isStaff } from "robustness-core/data/humans.server";
-import { getOrganizationRole, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
+import { organizationOf } from "robustness-core/data/organizations.server";
 
 /**
  * GET /api/vault/folders/:folderId/children
@@ -56,10 +56,10 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     // sidebar), for the CLI (`nopal garden`/`nopal kanban`) just as much
     // as the web Vault. Surfaced only for an org Guide (or platform
     // Admin/Super) — same gate `canViewFolderOrgAware` already applies
-    // once you're actually inside it.
-    const orgRole = await getOrganizationRole(user._id, NOPAL_ORGANIZATION_ID);
+    // once you're actually inside it. Their own Organization's.
+    const { organizationId, role: orgRole } = await organizationOf(user);
     if (isStaff(user) || orgRole === "Guide") {
-      const org = await getOrgRootFolder(NOPAL_ORGANIZATION_ID);
+      const org = await getOrgRootFolder(organizationId);
       if (org) folders.push(org);
     }
     return Response.json({ folders, files: [] });

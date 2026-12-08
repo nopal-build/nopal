@@ -27,13 +27,13 @@ import { GROUPS, groupOf, type Group } from "robustness-core/data/features";
 import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
 import { inviteToProject } from "./projectInvites.server";
 import { displayName } from "robustness-core/data/humanNames";
-import { getOrganizationRolesForHumans } from "robustness-core/data/organizations.server";
+import { getOrganizationRolesForHumans, organizationOf } from "robustness-core/data/organizations.server";
 
 export type PersonRow = {
   id: string;
   name: string;
   email: string;
-  /** Their role on the Nopal Organization (see `organizations.server.ts`),
+  /** Their role on the viewer's Organization (see `organizations.server.ts`),
    * or `null` if they're not a member of it — used only as the DEFAULT
    * group offered when a Guide adds them to a project; a project's own
    * `sharing` list is unaffected either way (Phase B, garden/3-growing/
@@ -92,13 +92,18 @@ export async function peopleOnMany(
  * they know (what the share modal offered), so a guide isn't handed the
  * whole directory. A full email typed still finds anyone with an account
  * (`inviteToProject` looks them up), or invites someone new. Each row
- * carries its Nopal org role (one batched lookup, not one per person) so
+ * carries its role in the viewer's Organization (one batched lookup,
+ * not one per person) so
  * the "Add" control can default to it instead of always `Client`. */
 export async function candidatesFor(viewer: Human, everyone?: Human[]): Promise<PersonRow[]> {
   const humans = (isStaff(viewer) ? (everyone ?? (await getHumans())?.data ?? []) : await getRelatedHumans(viewer)).filter(
     (h) => h._id !== viewer._id,
   );
-  const organizationRoles = await getOrganizationRolesForHumans(humans.map((h) => h._id));
+  const { organizationId } = await organizationOf(viewer);
+  const organizationRoles = await getOrganizationRolesForHumans(
+    humans.map((h) => h._id),
+    organizationId,
+  );
   return humans.map((h) => personRow(h, organizationRoles)).sort((a, b) => a.name.localeCompare(b.name));
 }
 

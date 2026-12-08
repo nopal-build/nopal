@@ -23,10 +23,9 @@ import { cancelBooking, createBooking, listUpcomingBookings, listBusy, type Book
 import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
-  getOrganization,
+  getOrganizations,
   getOrganizationRolesForHumans,
   isOrganizationHoliday,
-  NOPAL_ORGANIZATION_ID,
   type MeetingScheduler,
   type Organization,
 } from "robustness-core/data/organizations.server";
@@ -39,13 +38,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type FoundScheduler = { organization: Organization; scheduler: MeetingScheduler; settings: SchedulerSettings };
 
-/** The scheduler with this id and its settings, or `null`. Cheap: the
- * page decides who may see it before working out any times. */
+/** The scheduler with this id, the Organization it is one of, and its
+ * settings, or `null`. Cheap: the page decides who may see it before
+ * working out any times. Its address names no Organization (a
+ * scheduler's id is its own), so every Organization's are looked
+ * through; what is booked there is that Organization's. */
 export async function findScheduler(schedulerId: string | undefined): Promise<FoundScheduler | null> {
-  const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
-  const scheduler = (organization?.schedulers ?? []).find((s) => s.id === schedulerId);
-  if (!organization || !scheduler) return null;
-  return { organization, scheduler, settings: schedulerSettings(scheduler) };
+  for (const organization of await getOrganizations()) {
+    const scheduler = (organization.schedulers ?? []).find((s) => s.id === schedulerId);
+    if (scheduler) return { organization, scheduler, settings: schedulerSettings(scheduler) };
+  }
+  return null;
 }
 
 export type SchedulerOffer = FoundScheduler & {
@@ -64,7 +67,7 @@ export async function schedulerOffer(found: FoundScheduler, now = Date.now()): P
   // Only a current, unsuspended Guide is offered. The Org page already
   // keeps a scheduler to Guides; this is the page's own check.
   const [roles, humans] = await Promise.all([
-    getOrganizationRolesForHumans(scheduler.humanIds),
+    getOrganizationRolesForHumans(scheduler.humanIds, organization._id),
     Promise.all(scheduler.humanIds.map((id) => getHumanById(id))),
   ]);
   const guides = humans.filter((h): h is Human => !!h && !h.suspendedAt && roles.get(h._id) === "Guide");
@@ -291,7 +294,7 @@ export async function bookPublicMeeting(
 
   const existing = await getHumanByEmail(email);
   if (existing?.suspendedAt) return { ok: false, error: FAILED };
-  const made = existing ? undefined : await createUnverifiedHuman({ email, name });
+  const made = existing ? undefined : await createUnverifiedHuman({ email, name, organizationId: offer.organization._id });
   // Refused: someone made this address's account in the same moment. Use theirs.
   const booker = existing ?? made ?? (await getHumanByEmail(email));
   if (!booker) return { ok: false, error: FAILED };

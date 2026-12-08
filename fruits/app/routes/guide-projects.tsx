@@ -8,6 +8,9 @@
 // files in this app don't import plain CSS directly (that component
 // does, for `.gp-kanban` etc. — see its own file).
 //
+// The board is the viewer's own Organization's (`organizationOf`): each
+// Organization has one.
+//
 // Gated on org Guide (or platform Admin/Super) — both to VIEW the page
 // at all and to MOVE a card. The real access-control work already lives
 // in `canActAsProjectOwner`/`canViewFolderOrgAware`
@@ -21,11 +24,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { isStaff, getHumansById } from "robustness-core/data/humans.server";
-import {
-  getOrganizationMembers,
-  getOrganizationRole,
-  NOPAL_ORGANIZATION_ID,
-} from "robustness-core/data/organizations.server";
+import { getOrganizationMembers, organizationOf } from "robustness-core/data/organizations.server";
 import {
   getOrgBoardAnchor,
   listBoardPhases,
@@ -40,18 +39,19 @@ export const meta: MetaFunction = () => [{ title: "O.No · All Projects" }];
 async function requireOrgGuide(request: Request) {
   const user = await getUser(request);
   if (!user) throw redirect("/login");
-  const allowed = isStaff(user) || (await getOrganizationRole(user._id)) === "Guide";
+  const { organizationId, role } = await organizationOf(user);
+  const allowed = isStaff(user) || role === "Guide";
   if (!allowed) throw data("Forbidden — Guides only", { status: 403 });
-  return user;
+  return { user, organizationId };
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const user = await requireOrgGuide(request);
+  const { user, organizationId } = await requireOrgGuide(request);
   const memberships = await listProjectsFor(user._id);
   const nav = await navFor(user._id, memberships);
   const userOut = { name: user.name ?? null, email: user.email, role: user.role };
 
-  const anchor = await getOrgBoardAnchor(NOPAL_ORGANIZATION_ID);
+  const anchor = await getOrgBoardAnchor(organizationId);
   if (!anchor) {
     return { user: userOut, ...nav, viewerId: user._id, setUp: false as const, phases: [], guides: [] };
   }
@@ -59,7 +59,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const phases = await listBoardPhases(anchor);
   const cardsByPhase = await Promise.all(phases.map((phase) => listPhaseCards(phase)));
 
-  const members = await getOrganizationMembers(NOPAL_ORGANIZATION_ID);
+  const members = await getOrganizationMembers(organizationId);
   const guideMembers = members.filter((m) => m.role === "Guide");
   const guideHumans = await getHumansById(guideMembers.map((m) => m.human_id));
   const guideById = new Map(guideHumans.map((h) => [h._id, h]));

@@ -3,7 +3,8 @@
 // GET /api/org/holidays — the Organization's observed holidays
 // (`organizations.server.ts`), as JSON. Same gate as the `/org` web page
 // itself (`org.tsx`'s own `requireOrgAccess`): a platform Admin/Super, or
-// a Human who's specifically a Guide on the Nopal Organization. The
+// a Human who's specifically a Guide of their own Organization, whose
+// holidays these are (`organizationOf`). The
 // direct machine-readable hook for `nopal org holidays`
 // (`crates/cli/src/org.rs`) — same intent as `/api/performance/*`'s own
 // header comment: an agent or script reads this instead of parsing the
@@ -13,15 +14,16 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { getUserFromRequest } from "../modules/auth/auth.server";
 import { isStaff } from "robustness-core/data/humans.server";
-import { getOrganization, getOrganizationRole, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
+import { getOrganization, organizationOf } from "robustness-core/data/organizations.server";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await getUserFromRequest(request);
   if (!user) return Response.json({ error: "Not authenticated" }, { status: 401 });
-  const allowed = isStaff(user) || (await getOrganizationRole(user._id)) === "Guide";
+  const { organizationId, role } = await organizationOf(user);
+  const allowed = isStaff(user) || role === "Guide";
   if (!allowed) return Response.json({ error: "Forbidden — Guides only" }, { status: 403 });
 
-  const organization = await getOrganization(NOPAL_ORGANIZATION_ID);
+  const organization = await getOrganization(organizationId);
   return Response.json({
     organizationName: organization?.name ?? null,
     holidays: [...(organization?.holidays ?? [])].sort((a, b) => a.date.localeCompare(b.date)),

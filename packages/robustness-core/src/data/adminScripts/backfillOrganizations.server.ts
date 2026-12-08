@@ -11,11 +11,19 @@
 // so this also covers new Humans until that's wired in; project folders ARE
 // already stamped at creation by `createVaultFolder`).
 //
-// For every Human with no `organization_members` row on Nopal: adds one.
-// Default role (Austin, 2026-11-02): platform `role` Super/Admin -> org
-// role Guide; platform `role` Human -> org role Client. A rough default,
+// For every Human in no Organization at all: adds them to one. Default
+// role (Austin, 2026-11-02): platform `role` Super/Admin -> org role
+// Guide; platform `role` Human -> org role Client. A rough default,
 // meant to be hand-corrected afterward (direct DB edit — no org-management
 // UI yet) for anyone it miscategorizes, e.g. a Human-platform-role Crafter.
+//
+// Which one (2026-12-07, when the NopaliTwo test Organization arrived):
+// the Organization of whoever invited them, followed up the chain of
+// invites; Nopal when that leads nowhere. So someone a NopaliTwo Guide
+// invited isn't swept into Nopal, and neither is anyone already in
+// another Organization. A potential client (`Human.unverifiedSince`) is
+// left alone: they aren't a member of anything until someone vouches for
+// them.
 //
 // For every `projects/<name>` Vault folder (and its descendants, since
 // `organization_id` denormalizes the same way `vault_root_key` already
@@ -26,7 +34,7 @@
 
 import { query, formatRecord, merge } from "../generic.server";
 import { NOPAL_ORGANIZATION_ID, setOrganizationMemberRole, getOrganizationsForHuman } from "../organizations.server";
-import type { Human } from "../humans.server";
+import { isPotentialClient, type Human } from "../humans.server";
 import type { VaultFolder } from "../vault.types";
 import type { AdminScriptRunOpts, AdminScriptResult } from "./types";
 
@@ -61,18 +69,41 @@ function defaultRoleFor(human: Human): "Guide" | "Client" {
   return human.role === "Super" || human.role === "Admin" ? "Guide" : "Client";
 }
 
+/** The Organization someone in none should join: their inviter's, or
+ * that inviter's inviter's, and so on; Nopal when nobody up the chain is
+ * in one. Read from who is a member NOW, so the answer doesn't depend on
+ * the order this run happens to reach people in. */
+async function organizationToJoin(human: Human, humansById: Map<string, Human>): Promise<string> {
+  const seen = new Set([human._id]);
+  let inviter = human.invitedByHumanId ? humansById.get(human.invitedByHumanId) : undefined;
+  while (inviter && !seen.has(inviter._id)) {
+    const [first] = await getOrganizationsForHuman(inviter._id);
+    if (first) return first.organization_id;
+    seen.add(inviter._id);
+    inviter = inviter.invitedByHumanId ? humansById.get(inviter.invitedByHumanId) : undefined;
+  }
+  return NOPAL_ORGANIZATION_ID;
+}
+
 export async function run({ dryRun, log }: AdminScriptRunOpts): Promise<AdminScriptResult> {
   const humans = await allHumans();
-  log(`Checking ${humans.length} human(s) for Nopal org membership…${dryRun ? " (dry run)" : ""}`);
+  const humansById = new Map(humans.map((h) => [h._id, h]));
+  log(`Checking ${humans.length} human(s) for an Organization…${dryRun ? " (dry run)" : ""}`);
+
+  // Decided for everyone before anyone is added, so nobody's answer is
+  // changed by a membership this same run wrote a moment earlier.
+  const toAdd: { human: Human; organizationId: string }[] = [];
+  for (const human of humans) {
+    if (isPotentialClient(human)) continue;
+    if ((await getOrganizationsForHuman(human._id)).length > 0) continue;
+    toAdd.push({ human, organizationId: await organizationToJoin(human, humansById) });
+  }
 
   let membersAdded = 0;
-  for (const human of humans) {
-    const memberships = await getOrganizationsForHuman(human._id);
-    if (memberships.some((m) => m.organization_id === NOPAL_ORGANIZATION_ID)) continue;
-
+  for (const { human, organizationId } of toAdd) {
     const role = defaultRoleFor(human);
-    log(`  ${dryRun ? "would add" : "adding"} ${human.name ?? human.email} (${human._id}) to Nopal as ${role}`);
-    if (!dryRun) await setOrganizationMemberRole(human._id, role);
+    log(`  ${dryRun ? "would add" : "adding"} ${human.name ?? human.email} (${human._id}) to "${organizationId}" as ${role}`);
+    if (!dryRun) await setOrganizationMemberRole(human._id, role, organizationId);
     membersAdded++;
   }
 
@@ -87,7 +118,7 @@ export async function run({ dryRun, log }: AdminScriptRunOpts): Promise<AdminScr
     foldersStamped++;
   }
 
-  const summary = `${membersAdded} human(s) added to Nopal, ${foldersStamped} project folder(s) stamped.`;
+  const summary = `${dryRun ? "Dry run, nothing written — " : ""}${membersAdded} human(s) ${dryRun ? "would be " : ""}added to an Organization, ${foldersStamped} project folder(s) ${dryRun ? "would be " : ""}stamped.`;
   log(summary);
   return { summary };
 }

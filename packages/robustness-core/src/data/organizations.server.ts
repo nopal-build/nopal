@@ -5,10 +5,11 @@
  * pre-fills a project's `sharing` entry) and Phase C (an org Guide reaches
  * every one of the org's projects automatically) — see the seed.
  *
- * Exactly one Organization exists today: Nopal, hard-coded below as the
- * default used anywhere an Organization is needed/expected until a second
- * one is ever created (migration `0014_organizations.surql` seeds its row
- * at this exact id).
+ * Nopal (migration `0014_organizations.surql` seeds its row) is the
+ * default anywhere an Organization isn't named. There is a second one,
+ * NopaliTwo, for trying sign-ups and onboarding in production without
+ * adding to Nopal (the "Ensure Test Organization" admin script makes it).
+ * Which of them a person is in is `organizationOf`.
  */
 
 import {
@@ -83,7 +84,7 @@ export type MeetingScheduler = {
   durations?: number[] | null;
 };
 
-/** The one hard-coded Organization — see this module's own doc above. */
+/** The default Organization — see this module's own doc above. */
 export const NOPAL_ORGANIZATION_ID = "nopal";
 
 export type OrganizationMember = Data & {
@@ -105,6 +106,16 @@ export async function getOrganization(
 export async function getOrganizations(): Promise<Organization[]> {
   const result = await query<[Organization[]]>(`SELECT * FROM organizations ORDER BY name ASC`);
   return (result?.[0] ?? []).map(formatRecord);
+}
+
+/** Makes an Organization at this exact id, or returns the one already
+ * there untouched (its name, holidays and schedulers included). */
+export async function ensureOrganization(organizationId: string, name: string): Promise<Organization | undefined> {
+  const existing = await getOrganization(organizationId);
+  if (existing) return existing;
+  const result = await upsert(new RecordId("organizations", organizationId), { name, created_at: new Date().toISOString() });
+  const record = Array.isArray(result) ? result[0] : result;
+  return record ? formatRecord(record as unknown as Organization) : undefined;
 }
 
 async function findMembership(
@@ -129,12 +140,30 @@ export async function getOrganizationRole(
   return member?.role ?? null;
 }
 
-/** Every Organization id `humanId` is a Guide on — in practice today
- * either `[]` or `[NOPAL_ORGANIZATION_ID]`, since Nopal is the only
- * Organization, but written against the general shape so a second
- * Organization needs no change here. Used everywhere Phase C's "an org
- * Guide reaches every one of their Organization's projects, no
- * `sharing` entry needed" (garden/3-growing/organizations.md) has to
+/**
+ * The Organization `human` is in, and their role in it: whose Org page,
+ * All Projects board and schedulers they see, and which Organization a
+ * project they start belongs to.
+ *
+ * It is the first Organization they were added to. Someone added to none
+ * is Nopal's (role `null`), as everyone was before there was a second
+ * one; except a potential client, who is the Organization's whose
+ * scheduler they booked (`Human.unverifiedOrganizationId`). Nobody
+ * chooses between two yet: someone added to a second Organization goes on
+ * acting in the first.
+ */
+export async function organizationOf(human: {
+  _id: string;
+  unverifiedOrganizationId?: string | null;
+}): Promise<{ organizationId: string; role: Group | null }> {
+  const [first] = await getOrganizationsForHuman(human._id);
+  if (first) return { organizationId: first.organization_id, role: first.role };
+  return { organizationId: human.unverifiedOrganizationId || NOPAL_ORGANIZATION_ID, role: null };
+}
+
+/** Every Organization id `humanId` is a Guide on. Used everywhere Phase
+ * C's "an org Guide reaches every one of their Organization's projects,
+ * no `sharing` entry needed" (garden/3-growing/organizations.md) has to
  * check several projects/folders at once rather than one. */
 export async function getOrganizationIdsWhereGuide(humanId: string): Promise<string[]> {
   const result = await query<[OrganizationMember[]]>(
