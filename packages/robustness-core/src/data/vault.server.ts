@@ -50,7 +50,7 @@ import {
   type VaultFolderTypeKey,
 } from "./vaultFolderTypes";
 import { isVaultRootFolder, canViewFolder } from "./vault.types";
-import type { Role } from "./humans.server";
+import { getHumanById, type Role } from "./humans.server";
 // File Referencing & Renaming (`fileReferences.server.ts`), `project-n02`
 // seeding (`projectN02.server.ts`), and `website` seeding/publish/settings
 // (`website.server.ts`) all import several read helpers back from THIS
@@ -427,7 +427,7 @@ export async function createVaultFolder(data: {
    * its descendants — left unset for anything else. Omit to inherit from
    * the parent, same as `folder_type`; a brand-new project with nothing
    * inherited belongs to the Organization its owner (`human_id`) is in
-   * (`organizationOf`: Nopal, for someone added to none).
+   * (`organizationOf`).
    */
   organization_id?: string | null;
   /** Use this EXACT id instead of letting SurrealDB generate one — see
@@ -491,7 +491,10 @@ export async function createVaultFolder(data: {
   // Organization never lands among Nopal's.
   let organizationId: string | null = data.organization_id ?? parent?.organization_id ?? null;
   if (isNewProject && !organizationId) {
-    organizationId = (await organizationOf({ _id: data.human_id })).organizationId;
+    // The account, not just its id: for an owner added to no Organization
+    // it says which one they came in through.
+    const owner = await getHumanById(data.human_id);
+    organizationId = (await organizationOf(owner ?? { _id: data.human_id })).organizationId;
   }
 
   // Same inherit-from-parent trick as vault_root_key/folder_type: a new

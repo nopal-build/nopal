@@ -164,7 +164,7 @@ const REGISTRY: AdminScriptDefinition[] = [
     name: "backfill-organizations",
     label: "Backfill Organizations",
     description:
-      "Adds every Human who is in no Organization to one — their inviter's, else Nopal (role defaulted from platform role: Super/Admin -> Guide, Human -> Client — hand-correct any it miscategorizes; potential clients are left alone) — and stamps organization_id = Nopal onto every project folder that doesn't have one yet. Idempotent.",
+      "Adds every Human who is in no Organization to one — the one whose project they were invited to, else Nopal (role defaulted from platform role: Super/Admin -> Guide, Human -> Client — hand-correct any it miscategorizes; potential clients are left alone) — and stamps organization_id = Nopal onto every project folder that doesn't have one yet. Idempotent.",
     run: runBackfillOrganizations,
   },
   {
@@ -194,7 +194,7 @@ const REGISTRY: AdminScriptDefinition[] = [
     name: "ensure-test-organization",
     label: "Ensure Test Organization (NopaliTwo)",
     description:
-      "Sets up NopaliTwo, a second Organization for trying sign-ups and onboarding in production without adding to Nopal: the Organization itself, a Guide account each for Gerald, Austin and Lucas at <name>+nopalitwo@nopal.build (platform role Human; no email is sent — they sign in at /login with a code, so the addresses must receive mail), its own Projects board, and a starter project so its Guides have the Maker. Idempotent.",
+      "Sets up NopaliTwo, a second Organization for trying sign-ups and onboarding in production without adding to Nopal: the Organization itself, a Guide account each for Gerald, Austin and Lucas at <name>+nopalitwo@nopal.build (platform role Human; no email is sent — they sign in at /login with a code, so the addresses must receive mail), its own Projects board, and a starter project so its Guides have the Maker. Mail that comes out of NopaliTwo only ever goes to nopal.build addresses. Idempotent.",
     run: runEnsureTestOrganization,
   },
 ];

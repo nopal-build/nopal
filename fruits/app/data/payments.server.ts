@@ -26,6 +26,7 @@ import { termsFor } from "robustness-core/data/billingTerms";
 import { sendEmail } from "../util/email.server";
 import { PaymentRequest } from "../emails/paymentRequest";
 import { displayName } from "robustness-core/data/humanNames";
+import { NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
 
 /** The Clients on a project, the people who may pay its bills. */
 export async function clientsOn(folder: VaultFolder): Promise<Human[]> {
@@ -118,6 +119,7 @@ export async function sendPaymentRequest(input: {
   await Promise.all(
     clients.map((client) =>
       sendEmail({
+        organizationId: folder.organization_id ?? NOPAL_ORGANIZATION_ID,
         to: [client.email],
         subject: `${guideName} sent a bill for ${folder.name}`,
         react: PaymentRequest({

@@ -25,6 +25,10 @@
 //     Organization's Guide guides every project in it, so this one is
 //     enough for all three to start more from.
 //
+// Mail that comes out of NopaliTwo goes only to nopal.build addresses
+// (`mailDomainsOf`, `organizations.server.ts`), so a sign-up tried here
+// with a made-up address reaches nobody; try them with `+tag` addresses.
+//
 // Sends no email. They sign in at /login with a code sent to the address,
 // so each of the three has to be able to receive mail: a `+nopalitwo`
 // address reaches the inbox of the plain one wherever the mail provider
@@ -35,7 +39,13 @@
 
 import { createHuman, getHumanByEmail, type Human } from "../humans.server";
 import { provisionNewUserVault } from "../dailyLog.server";
-import { ensureOrganization, getOrganization, getOrganizationsForHuman, setOrganizationMemberRole } from "../organizations.server";
+import {
+  ensureOrganization,
+  getOrganization,
+  getOrganizationsForHuman,
+  setOrganizationMemberRole,
+  NOPALITWO_ORGANIZATION_ID,
+} from "../organizations.server";
 import { createVaultFolder, ensureVaultRootFolders } from "../vault.server";
 import { listEveryProject } from "../projectSharing.server";
 import { openSeedRound } from "../seedPackets.server";
@@ -43,7 +53,7 @@ import { createBoardCardForNewProject } from "../guideProjectsBoard.server";
 import { ensureKanbanBoardFor } from "./ensureOrgKanbanBoard.server";
 import type { AdminScriptRunOpts, AdminScriptResult } from "./types";
 
-export const TEST_ORGANIZATION = { id: "nopalitwo", name: "NopaliTwo" } as const;
+export const TEST_ORGANIZATION = { id: NOPALITWO_ORGANIZATION_ID, name: "NopaliTwo" } as const;
 
 // The name says which account it is wherever the two sit side by side
 // (an admin's list of everyone, a "Login as user" picker).

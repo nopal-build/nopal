@@ -14,7 +14,7 @@ import { getHumansById } from "robustness-core/data/humans.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { getProjectSharing, resolveRole } from "robustness-core/data/projectSharing.server";
 import { getFolderById } from "robustness-core/data/vault.server";
-import { getOrganizationMembers } from "robustness-core/data/organizations.server";
+import { getOrganizationMembers, NOPAL_ORGANIZATION_ID } from "robustness-core/data/organizations.server";
 import { GUIDING_ROLE } from "robustness-core/data/sharingRoles.server";
 import { getPlan, isOnHold, type BillingPlan, type PlanNotice } from "robustness-core/data/billingPlans.server";
 import { MENU_PLAN_LABELS, cardFeeCents, formatUsd } from "robustness-core/data/billingRules";
@@ -346,6 +346,8 @@ export async function sendPlanNotices(notices: PlanNotice[], origin: string): Pr
                 ? { label: "Pay the bill", url: signedPayLink(origin, b.payChargeId, person._id) }
                 : b;
           await sendEmail({
+            // The project's: a NopaliTwo project's news goes only where NopaliTwo's mail may.
+            organizationId: folder.organization_id ?? NOPAL_ORGANIZATION_ID,
             to: [person.email],
             subject: mail.subject,
             react: BillingNotice({ name: displayName(person), lines: mail.lines, button }),

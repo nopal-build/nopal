@@ -91,13 +91,16 @@ export type Human = Data & {
    */
   unverifiedSince?: string | null;
   /**
-   * The Organization whose public scheduler a potential client booked
-   * their way in through: the one whose Org page lists them, and the one
-   * they are in until someone adds them to one (`organizationOf`,
-   * `organizations.server.ts`). Absent on a potential client made before
-   * there was a second Organization (2026-12-07): those are Nopal's.
+   * The Organization this account came in through: the one whose project
+   * they were invited to (`inviteHuman`, fruits), or whose public
+   * scheduler they booked (`createUnverifiedHuman`). It is the one they
+   * are in until someone adds them to one (`organizationOf`,
+   * `organizations.server.ts`), so it decides whose Org page lists a
+   * potential client and whose rule about email applies to them
+   * (`mailDomainsOf`). Absent on an account made before there was a
+   * second Organization (2026-12-07): those are Nopal's.
    */
-  unverifiedOrganizationId?: string | null;
+  originOrganizationId?: string | null;
   /**
    * When this account first signed in with a code emailed to its primary
    * address, which shows the address is theirs. Absent until then, and on
@@ -187,6 +190,7 @@ export async function createHuman(data: {
   role: Role;
   inviteNote?: string;
   invitedByHumanId?: string;
+  originOrganizationId?: string;
 }): Promise<Human | undefined> {
   const result = await upsert("humans", {
     ...data,
@@ -214,7 +218,7 @@ export async function markEmailVerified(id: string): Promise<void> {
  * `inviteHuman` (fruits' `invites.server.ts`): no welcome email, no
  * invite token, no vault, no Organization membership, no project. It
  * does keep which Organization's scheduler it was (`organizationId`, as
- * `Human.unverifiedOrganizationId`). The caller has already looked for an
+ * `Human.originOrganizationId`). The caller has already looked for an
  * account with this address (`getHumanByEmail`); `undefined` when the
  * write was refused, as it is when someone else made that address's
  * account a moment ago.
@@ -225,7 +229,7 @@ export async function createUnverifiedHuman(data: { email: string; name: string;
     name: data.name.trim(),
     role: "Human" satisfies Role,
     unverifiedSince: new Date().toISOString(),
-    unverifiedOrganizationId: data.organizationId,
+    originOrganizationId: data.organizationId,
   });
   const record = Array.isArray(result) ? result[0] : result;
   return record ? formatRecord(record as unknown as Human) : undefined;

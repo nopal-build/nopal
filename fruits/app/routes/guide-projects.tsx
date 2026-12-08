@@ -20,6 +20,13 @@
 // which those already gate correctly. No bespoke permission code here;
 // this route's own `requireOrgGuide` is purely a page-level 403, same
 // shape `maker_.projects.tsx` already uses for its own Guide-only gate.
+//
+// Each card also carries `lastActivityAt`, for the board's "Last
+// activity" filter: when a Daily Log Card was last written to the real
+// project -- the same fact the landing page orders by (`lastAddedTo`,
+// `dashboard.server.ts`). A project nobody has logged to yet dates from
+// its own creation, so a just-started one counts as recent; a card whose
+// project no longer resolves dates from the card file itself.
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
@@ -31,6 +38,8 @@ import {
   listPhaseCards,
 } from "robustness-core/data/guideProjectsBoard.server";
 import { listProjectsFor } from "robustness-core/data/projectSharing.server";
+import { lastAddedTo } from "robustness-core/data/dashboard.server";
+import { getFoldersByIds } from "robustness-core/data/vault.server";
 import { navFor } from "../data/nav.server";
 import { GuideProjectsBoard } from "../components/guide-projects/GuideProjectsBoard";
 
@@ -59,6 +68,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const phases = await listBoardPhases(anchor);
   const cardsByPhase = await Promise.all(phases.map((phase) => listPhaseCards(phase)));
 
+  const projectIds = [
+    ...new Set(
+      cardsByPhase.flatMap((cards) => cards.map((c) => c.projectFolderId)).filter((id): id is string => id !== null),
+    ),
+  ];
+  const [lastAdded, projectFolders] = await Promise.all([lastAddedTo(projectIds), getFoldersByIds(projectIds)]);
+  const projectCreatedAt = new Map(projectFolders.map((f) => [f._id, f.created_at]));
+
   const members = await getOrganizationMembers(organizationId);
   const guideMembers = members.filter((m) => m.role === "Guide");
   const guideHumans = await getHumansById(guideMembers.map((m) => m.human_id));
@@ -82,6 +99,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
         guideId: card.guideHumanId,
         guideName: card.guideHumanId ? guideLabel(card.guideHumanId) : null,
         projectFolderId: card.projectFolderId,
+        lastActivityAt:
+          (card.projectFolderId &&
+            (lastAdded.get(card.projectFolderId) ?? projectCreatedAt.get(card.projectFolderId))) ||
+          card.file.created_at,
       })),
     })),
   };

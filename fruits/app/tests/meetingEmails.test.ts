@@ -258,6 +258,11 @@ describe("sendMeetingEmails", () => {
     }
   });
 
+  it("sends each as the mail of the Organization the meeting was booked in", async () => {
+    await sendMeetingEmails({ ...publicMeeting, booking: booking({ organization_id: "nopalitwo" }) });
+    expect(mail.sendEmail.mock.calls.map(([sent]) => sent.organizationId)).toEqual(["nopalitwo", "nopalitwo"]);
+  });
+
   it("still sends the other, and doesn't throw, when one can't be sent", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mail.sendEmail.mockRejectedValueOnce(new Error("mail is down"));

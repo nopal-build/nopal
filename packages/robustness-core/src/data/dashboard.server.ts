@@ -220,8 +220,10 @@ function daysAgo(days: number): string {
  * queries in all, whatever the number of projects. */
 /** The newest Card's `updated_at` per project. Reduced here rather than
  * in the query: SurrealDB's grouped max over these strings returned
- * nothing usable (2026-10-01). */
-async function lastAddedTo(projectIds: string[]): Promise<Map<string, string>> {
+ * nothing usable (2026-10-01). Exported for the Guide Projects board's
+ * "Last activity" filter (`fruits/app/routes/guide-projects.tsx`), so
+ * both pages date a project by the same fact. */
+export async function lastAddedTo(projectIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (projectIds.length === 0) return out;
   const result = await query<[{ project_folder_id: string; updated_at: string | null }[]]>(

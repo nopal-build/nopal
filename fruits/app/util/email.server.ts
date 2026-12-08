@@ -5,10 +5,17 @@
 // see the auth.server.ts `configureAuth` seam in
 // packages/robustness-core/src/auth/ for the same reasoning). Not shared;
 // keep both in sync by hand if you touch how mail actually gets sent.
+//
+// One difference, on purpose: mail from this app is some Organization's
+// (`organizationId`), and an Organization can be held to certain domains
+// (`mailDomainsOf`: the NopaliTwo test Organization only ever writes to
+// nopal.build). webapp's mail (the contact form, the WC waiver) is no
+// Organization's, so its copy has no such thing.
 import { render } from "@react-email/render";
 import { ReactNode, ReactElement } from "react";
 import { createTransport } from "nodemailer";
 import { Resend } from "resend";
+import { mailDomainsOf, mayEmail } from "robustness-core/data/organizations.server";
 
 export type EmailAttachment = {
   filename: string;
@@ -17,6 +24,11 @@ export type EmailAttachment = {
 };
 
 export type SendEmailBody = {
+  /** The Organization this mail comes out of: the one whose project,
+   * scheduler or account it is about. Required, so that nothing new can
+   * send without saying; `sendEmail` holds the mail to that
+   * Organization's domains. */
+  organizationId: string;
   to: string[];
   subject: string;
   react: ReactNode;
@@ -39,12 +51,31 @@ const smtpTransport = isDev
     })
   : undefined;
 
+
+/**
+ * Sends one email, to whichever of `to` its Organization may write to.
+ * An address it may not is left off, and when that is all of them
+ * nothing is sent: logged, not thrown, and `undefined` comes back, as it
+ * does when no mail provider is set up. Whatever the email was about has
+ * happened either way.
+ */
 export async function sendEmail({
-  to,
+  organizationId,
+  to: asked,
   subject,
   react,
   attachments,
 }: SendEmailBody) {
+  const to = asked.filter((address) => mayEmail(organizationId, address));
+  const held = asked.filter((address) => !mayEmail(organizationId, address));
+  if (held.length > 0) {
+    console.log(`[email] Not sent: "${organizationId}" only emails ${(mailDomainsOf(organizationId) ?? []).join(", ")}.`, {
+      notSentTo: held,
+      subject,
+    });
+    if (to.length === 0) return;
+  }
+
   if (smtpTransport) {
     console.log("[email] Sending via SMTP (Mailpit)...", {
       host: process.env.SMTP_HOST ?? "localhost",

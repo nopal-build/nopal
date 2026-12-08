@@ -18,6 +18,8 @@ import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import type { GuideProjectsLoaderData } from "../../routes/guide-projects";
+import { useGuideProjectsFilterPrefs } from "../../hooks/useGuideProjectsFilterPrefs";
+import { ACTIVITY_FILTER_OPTIONS, isActivityFilter, matchesActivityFilter } from "../../util/guideProjectsFilters";
 import "./guideProjects.css";
 
 type Phase = GuideProjectsLoaderData["phases"][number];
@@ -77,7 +79,7 @@ function CardTile({
 export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) {
   const { viewerId, setUp, guides, phases } = data;
   const revalidator = useRevalidator();
-  const [filter, setFilter] = useState("all");
+  const [prefs, setPrefs] = useGuideProjectsFilterPrefs(viewerId);
   const [movingFileId, setMovingFileId] = useState<string | null>(null);
 
   const filterOptions = useMemo(
@@ -88,8 +90,12 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
     ],
     [guides],
   );
+  // A remembered "<guide>'s Projects" whose guide has since left the list
+  // shows everything rather than an empty board under a blank dropdown.
+  const filter = filterOptions.some((o) => o.value === prefs.filter) ? prefs.filter : "all";
 
   function matchesFilter(card: Card): boolean {
+    if (!matchesActivityFilter(card.lastActivityAt, prefs.activity)) return false;
     if (filter === "all") return true;
     if (filter === "mine") return card.guideId === viewerId;
     const guideId = filter.startsWith("guide:") ? filter.slice("guide:".length) : null;
@@ -138,8 +144,16 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
                     size="small"
                     name="filter"
                     value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
+                    onChange={(e) => setPrefs({ filter: e.target.value })}
                     options={filterOptions}
+                  />
+                  <Select
+                    label="Last activity"
+                    size="small"
+                    name="activity"
+                    value={prefs.activity}
+                    onChange={(e) => isActivityFilter(e.target.value) && setPrefs({ activity: e.target.value })}
+                    options={ACTIVITY_FILTER_OPTIONS}
                   />
                 </div>
                 <div className="gp-kanban">

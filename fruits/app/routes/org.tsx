@@ -100,7 +100,7 @@ type OrgMember = { id: string; name: string; email: string; role: Group };
 // lives at the bare `/org`; anything unrecognised falls back to it.
 // Potential clients aren't members of the Organization: they are the
 // accounts people made for themselves by booking one of its public
-// meeting schedulers (`Human.unverifiedOrganizationId`), which nobody
+// meeting schedulers (`Human.originOrganizationId`), which nobody
 // has vouched for yet (`Human.unverifiedSince`).
 // They are listed here so the people who would vouch for them can see
 // who they are; nothing on this page changes one into a client yet.
@@ -196,7 +196,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       const sinceDay = new Intl.DateTimeFormat("en-US", { timeZone: user.timezone || "America/Chicago", month: "long", day: "numeric", year: "numeric" });
       const potentialClients: PotentialClient[] = allHumans
         // This Organization's: one made before a second existed is Nopal's.
-        .filter((h) => isPotentialClient(h) && (h.unverifiedOrganizationId || NOPAL_ORGANIZATION_ID) === organizationId)
+        .filter((h) => isPotentialClient(h) && (h.originOrganizationId || NOPAL_ORGANIZATION_ID) === organizationId)
         .sort((a, b) => (b.unverifiedSince ?? "").localeCompare(a.unverifiedSince ?? ""))
         .map((h) => {
           const next = meetings?.find((m) => m.booker.id === h._id);

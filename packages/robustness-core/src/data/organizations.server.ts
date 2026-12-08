@@ -9,7 +9,8 @@
  * default anywhere an Organization isn't named. There is a second one,
  * NopaliTwo, for trying sign-ups and onboarding in production without
  * adding to Nopal (the "Ensure Test Organization" admin script makes it).
- * Which of them a person is in is `organizationOf`.
+ * Which of them a person is in is `organizationOf`. NopaliTwo's mail goes
+ * only to addresses at nopal.build (`mailDomainsOf`).
  */
 
 import {
@@ -87,6 +88,47 @@ export type MeetingScheduler = {
 /** The default Organization — see this module's own doc above. */
 export const NOPAL_ORGANIZATION_ID = "nopal";
 
+/** The test Organization — see this module's own doc above. */
+export const NOPALITWO_ORGANIZATION_ID = "nopalitwo";
+
+// In code, not on the Organization's row: a rule that keeps test mail
+// from reaching strangers shouldn't be one a failed read, or an edit to
+// the row, can switch off.
+const MAIL_DOMAINS: Record<string, readonly string[]> = {
+  [NOPALITWO_ORGANIZATION_ID]: ["nopal.build"],
+};
+
+/**
+ * The domains an Organization's mail may go to, or `null` when it may go
+ * anywhere (Nopal, and any Organization not named here).
+ *
+ * NopaliTwo is for trying things in production, where a made-up address
+ * ("test@frank.com") is somebody's real one. So nothing that comes out
+ * of it is sent anywhere but nopal.build: an invite to one of its
+ * projects, a meeting booked through one of its schedulers, a bill on
+ * one of its projects, a sign-in code for an account that is its own.
+ * A `+tag` address ("gerald+client@nopal.build") is at nopal.build, so
+ * there are as many test addresses as anyone needs.
+ *
+ * Kept by `sendEmail` (fruits' `email.server.ts`), the one place mail
+ * leaves the app from, which every sender tells which Organization the
+ * mail is from.
+ */
+export function mailDomainsOf(organizationId: string): readonly string[] | null {
+  return MAIL_DOMAINS[organizationId] ?? null;
+}
+
+/** Whether an Organization's mail may go to this address (`mailDomainsOf`).
+ * The whole domain has to match: "x@nopal.build.example" and
+ * "x@mail.nopal.build" are somewhere else. */
+export function mayEmail(organizationId: string, address: string): boolean {
+  const domains = mailDomainsOf(organizationId);
+  if (!domains) return true;
+  const at = address.lastIndexOf("@");
+  if (at < 1 || /[\s<>,;]/.test(address)) return false;
+  return domains.includes(address.slice(at + 1).toLowerCase());
+}
+
 export type OrganizationMember = Data & {
   organization_id: string;
   human_id: string;
@@ -146,19 +188,23 @@ export async function getOrganizationRole(
  * project they start belongs to.
  *
  * It is the first Organization they were added to. Someone added to none
- * is Nopal's (role `null`), as everyone was before there was a second
- * one; except a potential client, who is the Organization's whose
- * scheduler they booked (`Human.unverifiedOrganizationId`). Nobody
- * chooses between two yet: someone added to a second Organization goes on
- * acting in the first.
+ * (role `null`) is in the one they came in through
+ * (`Human.originOrganizationId`: whose project they were invited to, or
+ * whose scheduler they booked), and Nopal's when that isn't recorded, as
+ * everyone was before there was a second one. Nobody chooses between two
+ * yet: someone added to a second Organization goes on acting in the
+ * first.
+ *
+ * Pass the account itself where there is one: given only an id, someone
+ * added to no Organization reads as Nopal's.
  */
 export async function organizationOf(human: {
   _id: string;
-  unverifiedOrganizationId?: string | null;
+  originOrganizationId?: string | null;
 }): Promise<{ organizationId: string; role: Group | null }> {
   const [first] = await getOrganizationsForHuman(human._id);
   if (first) return { organizationId: first.organization_id, role: first.role };
-  return { organizationId: human.unverifiedOrganizationId || NOPAL_ORGANIZATION_ID, role: null };
+  return { organizationId: human.originOrganizationId || NOPAL_ORGANIZATION_ID, role: null };
 }
 
 /** Every Organization id `humanId` is a Guide on. Used everywhere Phase

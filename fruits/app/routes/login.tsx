@@ -22,6 +22,7 @@ import {
   isSafeRedirectPath,
 } from "../modules/auth/auth.server";
 import { getHumanByEmail } from "robustness-core/data/humans.server";
+import { mailDomainsOf, mayEmail, organizationOf } from "robustness-core/data/organizations.server";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
@@ -49,6 +50,17 @@ export async function action({ request }: ActionFunctionArgs) {
     );
   }
   if (user.suspendedAt) return redirect("/login-error");
+
+  // Said here rather than sent on to wait for a code `sendEmail` won't
+  // send: an account in the NopaliTwo test Organization at an address
+  // that Organization may not write to (`mailDomainsOf`).
+  const { organizationId } = await organizationOf(user);
+  if (!mayEmail(organizationId, email.trim())) {
+    return data(
+      { error: `This is a test account, and codes for it are only sent to addresses at ${(mailDomainsOf(organizationId) ?? []).join(" or ")}.` },
+      { status: 400 },
+    );
+  }
 
   // Strategy sends TOTP and throws redirect to /verify (redirectTo, if any,
   // rides along in a short-lived cookie so /verify's success lands there).
