@@ -73,7 +73,8 @@ append-only, same as the graph it protects.
 | [0031](0031-a-photo-is-its-own-node-and-never-re-reads-its-day.md) | A photo is its own node, linked to the words it belongs to, and never re-reads its day. |
 | [0032](0032-dictated-words-land-where-typing-would.md) | Dictated words land where typing would. The button draws nothing but itself. |
 | [0033](0033-the-budget-is-one-sheet-everyone-reads-and-guides-write.md) | The budget is one sheet everyone on the project reads, and guides write. Amends 0028. |
+| [0034](0034-paid-is-what-the-payments-come-to-and-a-line-is-closed-out.md) | Paid is what the payments come to, and a line is closed out. Amends 0033. |
 
 0001 to 0017, 0019 and 0020 are GraphLog decisions (`graphlog` skill);
-0018 and 0021 to 0033 cover the whole repo. This directory isn't GraphLog-specific and future ADRs from
+0018 and 0021 to 0034 cover the whole repo. This directory isn't GraphLog-specific and future ADRs from
 other parts of Nopal belong here too, continuing the same numbering.

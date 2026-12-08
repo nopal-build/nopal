@@ -32,8 +32,12 @@ export const ledger = style({
 /** A row, or a block of rows, with its share drawn behind it. */
 export const share = style({ position: "relative", isolation: "isolate" });
 
-/** How tall the curve into and out of a share is, in pixels. */
-const SHARE_CAP = 16;
+/** How tall the curve into and out of a share is, in pixels. Tall
+ * enough that on a one-line row the two curves nearly meet, so a run of
+ * rows reads as one flowing outline and not as steps (Austin,
+ * 2026-12-08: "a flowing mountain range over jagged"). */
+const SHARE_CAP = 34;
+
 
 /** The drawing: against the right edge, where the figures are, as wide
  * as the ledger, in the text's own colour let down to a tint, so it
@@ -45,13 +49,37 @@ export const shareLayer = style({
   bottom: 0,
   right: 0,
   width: "100cqw",
+  // Every layer keeps a sharp edge: ranges of hills in the distance,
+  // each with its own clean profile. A blur was tried (2026-12-08) and
+  // turned them into one faint blob; the flow comes from the tall
+  // curves between rows, not from softening the line.
   zIndex: -1,
   pointerEvents: "none",
   display: "flex",
   flexDirection: "column",
   color: semanticColors.textPrimary,
-  opacity: 0.07,
+  // The far range: barely there.
+  opacity: 0.05,
 });
+
+/** A second drawing over the first: how much of the share is spent.
+ * Same shape and edge, so the near range fills in against the far one.
+ * `shareSpent` is money paid so far; `shareDone` is a row that is
+ * finished. Each adds to the tint under it, and the three steps are
+ * set well apart so they read as layers: about 5%, 14% and 25% of the
+ * text's colour (Austin, 2026-12-08). */
+export const shareSpent = style([shareLayer, { opacity: 0.09 }]);
+export const shareDone = style([shareLayer, { opacity: 0.2 }]);
+
+/** The same three for a row drawn inside another row's share (a line
+ * in an open group): the group's drawing is already behind it, so
+ * these only pick the line out, at about half strength. Without them
+ * an open line would be twice as dark as its group. The darkest the
+ * sheet gets is a closed-out line open inside a closed-out group,
+ * about a third of the text's colour. */
+export const shareLayerNested = style([shareLayer, { opacity: 0.03 }]);
+export const shareSpentNested = style([shareLayer, { opacity: 0.045 }]);
+export const shareDoneNested = style([shareLayer, { opacity: 0.1 }]);
 
 export const shareCap = style({ display: "block", flex: `0 1 ${SHARE_CAP}px`, width: "100%", minHeight: 0 });
 

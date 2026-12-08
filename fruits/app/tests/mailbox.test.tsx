@@ -17,7 +17,8 @@ import { describe, expect, it } from "vitest";
 import { canManageLetters, letterShareRefusal } from "robustness-core/data/letters.server";
 import { resolveRole } from "robustness-core/data/projectSharing.server";
 import { Pack } from "../components/stamps-candidates/Pack";
-import { MailList, MAILBOX_EMPTY, MAILBOX_LABEL, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET } from "../components/ProjectMailbox";
+import { MemoryRouter } from "react-router";
+import { MailList, SignalList, signalWords, MAILBOX_EMPTY, MAILBOX_LABEL, MAILBOX_SAYS_NEW, MAILBOX_SAYS_QUIET, PACK_BUDGET_HEADING } from "../components/ProjectMailbox";
 import { LetterSendControl, sendAsk } from "../components/LetterSendControl";
 import { DESK_EMPTY, DESK_DRAFTS_LABEL, DESK_LETTERS_LABEL, LETTER_FROM_YOU, LETTER_TO_EVERYONE, LETTER_DELETE_DRAFT_ASK, LETTER_FOR_ASK, LETTER_FOR_LABEL, LETTER_START, LettersView, NewLetterModal, letterStartFromLine, stackLine, type LetterTabRow } from "../components/LettersView";
 import { LetterReflection, ReflectionTwirl, REFLECT_KEEP, REFLECT_KEEP_ASK, REFLECT_KEPT_NOTE, REFLECT_KEPT_SUGGESTION, REFLECT_INVITE, REFLECT_LABEL, REFLECT_PLACEHOLDER, REFLECT_THEN_WRITE, REFLECT_WRITE_BACK } from "../components/LetterReflection";
@@ -35,7 +36,7 @@ const mail = [
 ];
 
 describe("the mailbox", () => {
-  const draw = (waiting: boolean) => renderToStaticMarkup(<Pack letterWaiting={waiting} onOpen={() => {}} label={MAILBOX_LABEL} description={waiting ? MAILBOX_SAYS_NEW : MAILBOX_SAYS_QUIET} />);
+  const draw = (waiting: boolean) => renderToStaticMarkup(<Pack letterWaiting={waiting} onOpen={() => {}} description={waiting ? MAILBOX_SAYS_NEW : MAILBOX_SAYS_QUIET} />);
   const drawing = (html: string) => /<svg[\s\S]*?<\/svg>/.exec(html)?.[0] ?? "";
 
   it("is a pack, drawn with nothing waiting and with a letter set on it: the same pack either way", () => {
@@ -50,7 +51,8 @@ describe("the mailbox", () => {
     for (const html of [quiet, withMail]) {
       expect(html).toContain("data-pack");
       expect(html).toContain("<svg");
-      expect(html).toContain(`>${MAILBOX_LABEL}<`);
+      // No word under it on the project's page (2026-12-08): the drawing speaks.
+      expect(html).not.toContain("<span");
       expect(html).toContain('stroke-linecap="round"');
     }
     // The pack itself does not change: take the letter away and the two
@@ -71,8 +73,10 @@ describe("the mailbox", () => {
 
   it("carries no number: nothing to put a count in, and no digit in its words", () => {
     const text = (html: string) => html.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, "");
-    expect(text(draw(true))).toBe(MAILBOX_LABEL);
-    expect(text(draw(false))).toBe(MAILBOX_LABEL);
+    expect(text(draw(true))).toBe("");
+    expect(text(draw(false))).toBe("");
+    // A caller that wants a word under the drawing can still give one.
+    expect(text(renderToStaticMarkup(<Pack letterWaiting={false} onOpen={() => {}} label="Tap me" description="Pack." />))).toBe("Tap me");
     expect(MAILBOX_SAYS_NEW + MAILBOX_SAYS_QUIET + MAILBOX_LABEL).not.toMatch(/\d/);
     const src = readFileSync(path.join(here, "../components/stamps-candidates/Pack.tsx"), "utf8");
     expect(src).not.toMatch(/count|badge|length/i);
@@ -81,10 +85,44 @@ describe("the mailbox", () => {
 
   it("is always on the project's page: mounted with no condition around it, in place of the tile", () => {
     const page = route("newspaper.$folderId.tsx");
-    expect(page).toContain("<ProjectMailbox mail={mail} />");
+    expect(page).toMatch(/<ProjectMailbox mail=\{mail\} [^>]*\/>/);
     expect(page).not.toMatch(/&&\s*<ProjectMailbox/);
     expect(page).not.toContain("LettersTile");
     expect(page).not.toMatch(/\(steep \|\| seeding\?\.mine[^)]*\) && \(\s*<Cluster/);
+  });
+
+  it("a guide's pack raises a pennant for the Budget's signals: its own drawing, and the letter still means a letter", () => {
+    const flag = (letter: boolean, up: boolean) => renderToStaticMarkup(<Pack letterWaiting={letter} pennantUp={up} onOpen={() => {}} description="Pack." />);
+    expect(flag(false, false)).toBe(draw(false).replace(/aria-label="[^"]*"/, 'aria-label="Pack."'));
+    expect(flag(false, true)).toContain('data-pack-pennant="up"');
+    expect(flag(false, true)).not.toContain("data-pack-letter");
+    expect((flag(true, true).match(/data-pack-letter/g) ?? []).length).toBe(1);
+    expect((flag(true, true).match(/data-pack-pennant-drawing/g) ?? []).length).toBe(1);
+    // The page hands it a yes or a no from the signals it was sent, and
+    // sends them only to whoever keeps the budget.
+    const project = readFileSync(path.join(here, "../components/ProjectMailbox.tsx"), "utf8");
+    expect(project).toContain("pennantUp={signals.length > 0}");
+    const page = route("newspaper.$folderId.tsx");
+    expect(page).toMatch(/sheet && features\.includes\("budget"\) \? budgetSignals\(sheet\) : \[\]/);
+  });
+
+  it("lists each signal above the mail in words, each opening the Budget; nothing when there are none", () => {
+    const signals = [
+      { target: "systems.hvac", name: "HVAC", level: "past-cost" as const, paid: 110000, cost: 100000, past: 100000 },
+      { target: "site.prep", name: "Site prep and earthwork", level: "no-cost" as const, paid: 900, cost: null, past: null },
+    ];
+    expect(renderToStaticMarkup(<SignalList signals={[]} />)).toBe("");
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SignalList signals={signals} budgetPath="/newspaper/p?tab=budget" />
+      </MemoryRouter>,
+    );
+    expect(html).toContain(PACK_BUDGET_HEADING);
+    expect(html).toContain("HVAC: $110,000 paid, over its cost of $100,000.");
+    expect(html).toContain("Site prep and earthwork: $900 paid, and no cost on the line yet.");
+    expect((html.match(/href="\/newspaper\/p\?tab=budget"/g) ?? []).length).toBe(2);
+    expect(signalWords({ ...signals[0], level: "past-yay", past: 80000 })).toBe("HVAC: $110,000 paid, past its yay! of $80,000.");
+    expect(signalWords({ ...signals[0], level: "past-oops", past: 120000 })).toBe("HVAC: $110,000 paid, past its oops of $120,000.");
   });
 
   it("opened and empty, says so in a line", () => {

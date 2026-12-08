@@ -1,6 +1,6 @@
 # ADR-033 — The budget is one sheet everyone on the project reads, and guides write.
 
-**Status:** Accepted, 2026-12-02. Amends ADR-028. Builds on ADR-020 and ADR-024.
+**Status:** Accepted, 2026-12-02. Amends ADR-028. Builds on ADR-020 and ADR-024. Amended by ADR-034 (2026-12-07): "paid" is no longer a basis, payments count toward a line's paid to date and carry a route in place of `paid_by`, a line can be closed out, and the sheet can be read as of a day. Where this text says otherwise, ADR-034 stands.
 
 **Context.** ADR-028's Budget was the April estimate's 17 lines, keyed by a slug of their names, pasted in once, and visible to guides alone. Nopal has kept a project's costs four ways before it (the Sunny V1 sheet with confidence, Gerald's CSI control estimate, the Notion bank budget, the April estimate), each built for a reason and none of them right. Where it is headed (Austin, 2026-12-02): every project's costs on one sheet from the first vague guess to the last paid invoice, "open book, just easy enough for the clients to view cleanly", where "guesses get replaced by estimates, get replaced by invoices" and the spread between low and high narrows as they do. No production budget existed when this was decided, so nothing was migrated.
 

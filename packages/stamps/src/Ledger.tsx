@@ -1,6 +1,6 @@
 // packages/stamps/src/Ledger.tsx
 import type { CSSProperties, ReactNode } from "react";
-import { columnsVar, share as shareClass, shareBody, shareCap, shareLayer, figure, figureLabel, figureLabelled, headCell, ledger, phoneBreak, name as nameClass, row, type LedgerRowVariants } from "./ledger.css";
+import { columnsVar, share as shareClass, shareBody, shareCap, shareDone, shareDoneNested, shareLayer, shareLayerNested, shareSpent, shareSpentNested, figure, figureLabel, figureLabelled, headCell, ledger, phoneBreak, name as nameClass, row, type LedgerRowVariants } from "./ledger.css";
 
 type LedgerProps = {
   /** The figure columns' widths, left to right, in any CSS length;
@@ -80,6 +80,19 @@ type LedgerShareProps = {
    * outline comes down to nothing there. */
   before?: number;
   after?: number;
+  /** How much of the ledger's width is spent, on the same scale as
+   * `share`: drawn over it, darker, with the rows' above and below
+   * (`spentBefore`, `spentAfter`) the way `before` and `after` are. It
+   * can be more than `share`: an overrun stands out past the lighter
+   * edge. Left out, nothing is drawn. */
+  spent?: number;
+  spentBefore?: number;
+  spentAfter?: number;
+  /** The row is finished: its spent drawing is a step darker. */
+  done?: boolean;
+  /** The row sits inside another row's share (a line in an open
+   * group): drawn at about half strength over what is behind it. */
+  nested?: boolean;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -96,27 +109,36 @@ const unit = (n: number | undefined) => (n === undefined || !Number.isFinite(n) 
  * each other. It is a picture of the figures beside it and says nothing
  * they don't; it is hidden from a screen reader.
  */
-export function LedgerShare({ share, before, after, className, style, children }: LedgerShareProps) {
+export function LedgerShare({ share, before, after, spent, spentBefore, spentAfter, done, nested, className, style, children }: LedgerShareProps) {
+  const spentClass = nested ? (done ? shareDoneNested : shareSpentNested) : done ? shareDone : shareSpent;
+  return (
+    <div className={`${shareClass} ${className ?? ""}`.trim()} style={style}>
+      <ShareDrawing className={nested ? shareLayerNested : shareLayer} share={share} before={before} after={after} />
+      {spent !== undefined && <ShareDrawing className={spentClass} share={spent} before={spentBefore} after={spentAfter} />}
+      {children}
+    </div>
+  );
+}
+
+/** One outline: a body as wide as the share, its ends curving halfway
+ * to the rows above and below. */
+function ShareDrawing({ className, share, before, after }: { className: string; share: number; before?: number; after?: number }) {
   const s = unit(share);
   const top = before === undefined ? 0 : (unit(before) + s) / 2;
   const bottom = after === undefined ? 0 : (unit(after) + s) / 2;
+  if (!(s > 0 || top > 0 || bottom > 0)) return null;
   // Drawn from the right edge: a share of 1 reaches x = 0.
   const x = (v: number) => (100 - v * 100).toFixed(2);
   const cap = (from: number, to: number) => `M100,0 L${x(from)},0 C${x(from)},5 ${x(to)},5 ${x(to)},10 L100,10 Z`;
   return (
-    <div className={`${shareClass} ${className ?? ""}`.trim()} style={style}>
-      {(s > 0 || top > 0 || bottom > 0) && (
-        <div className={shareLayer} aria-hidden="true">
-          <svg className={shareCap} viewBox="0 0 100 10" preserveAspectRatio="none">
-            <path d={cap(top, s)} fill="currentColor" />
-          </svg>
-          <div className={shareBody} style={{ width: `${s * 100}%` }} />
-          <svg className={shareCap} viewBox="0 0 100 10" preserveAspectRatio="none">
-            <path d={cap(s, bottom)} fill="currentColor" />
-          </svg>
-        </div>
-      )}
-      {children}
+    <div className={className} aria-hidden="true">
+      <svg className={shareCap} viewBox="0 0 100 10" preserveAspectRatio="none">
+        <path d={cap(top, s)} fill="currentColor" />
+      </svg>
+      <div className={shareBody} style={{ width: `${s * 100}%` }} />
+      <svg className={shareCap} viewBox="0 0 100 10" preserveAspectRatio="none">
+        <path d={cap(s, bottom)} fill="currentColor" />
+      </svg>
     </div>
   );
 }

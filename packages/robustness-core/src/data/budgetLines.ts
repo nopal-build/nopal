@@ -221,13 +221,25 @@ export const CSI_UNMAPPED: readonly string[] = ["00000", "13000"];
 /** Codes that sit on two lines: doors, outside and in. */
 export const CSI_SHARED: readonly string[] = ["08000"];
 
-/** What a number is based on, picked by the guide. The number's colour
- * follows it. None of them needs a linked document. */
+/** What a number is based on. The number's colour follows it. None of
+ * them needs a linked document. `paid` is read and never written now:
+ * until 2026-12-07 a guide could pick it, and it meant both "this is
+ * final" and "this money moved". What was paid is the line's payments
+ * and done is the line closed out (ADR-034); entries saved as `paid`
+ * before then still show as they were saved. */
 export const BASES = ["guess", "estimate", "invoice", "paid"] as const;
 export type Basis = (typeof BASES)[number];
 
+/** What a guide picks from for a new cost. */
+export const ENTRY_BASES = ["guess", "estimate", "invoice"] as const;
+export type EntryBasis = (typeof ENTRY_BASES)[number];
+
 export function isBasis(v: unknown): v is Basis {
   return typeof v === "string" && (BASES as readonly string[]).includes(v);
+}
+
+export function isEntryBasis(v: unknown): v is EntryBasis {
+  return typeof v === "string" && (ENTRY_BASES as readonly string[]).includes(v);
 }
 
 export function budgetGroup(id: string): BudgetGroupDef | null {

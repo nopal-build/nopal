@@ -36,8 +36,8 @@ import {
   refusePayment,
   refuseSplit,
   isCalendarDay,
-  PAID_BY,
-  type PaidBy,
+  isRoute,
+  type Route,
   type BudgetChange,
   type BudgetChangeKind,
   type BudgetSheet,
@@ -45,7 +45,7 @@ import {
 } from "./budgetSheet";
 
 const TABLE = "budget_changes";
-const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void"];
+const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void", "close", "reopen"];
 export const LINE_NAME_LIMIT = 80;
 
 let tableEnsured = false;
@@ -80,7 +80,8 @@ function formatChange(raw: Record<string, unknown>): BudgetChange | null {
     ...(typeof raw.group_id === "string" ? { group_id: raw.group_id } : {}),
     ...(typeof raw.name === "string" ? { name: raw.name } : {}),
     ...(typeof raw.split_id === "string" ? { split_id: raw.split_id } : {}),
-    ...(PAID_BY.includes(raw.paid_by as PaidBy) ? { paid_by: raw.paid_by as PaidBy } : {}),
+    ...(isRoute(raw.route) ? { route: raw.route } : {}),
+    ...(raw.paid_by === "client" ? { paid_by: "client" as const } : {}),
   };
 }
 
@@ -99,8 +100,10 @@ export async function listBudgetChanges(projectFolderId: string): Promise<Budget
   return result[0].flatMap((r) => formatChange(r) ?? []);
 }
 
-export async function loadBudget(projectFolderId: string): Promise<BudgetSheet | null> {
-  return budgetFromChanges(await listBudgetChanges(projectFolderId));
+/** The sheet as it stands, or as of an earlier day (`asOf`). Every
+ * write reads it as it stands. */
+export async function loadBudget(projectFolderId: string, opts: { asOf?: string } = {}): Promise<BudgetSheet | null> {
+  return budgetFromChanges(await listBudgetChanges(projectFolderId), opts);
 }
 
 type NewRow = Omit<BudgetChange, "_id" | "created_at" | "project_folder_id" | "author_human_id">;
@@ -213,27 +216,42 @@ export async function hideLine(input: Who & { lineId: string; hidden: boolean; l
   return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.hidden ? "hide" : "unhide", target: line.id, date: input.today }]));
 }
 
-/** A payment on a line: an amount somebody paid on a day (today, a cost
- * the client paid themselves). Kept under the line's cost; it changes
- * no cost and no total. */
-export async function addPayment(input: Who & { lineId: string; amount: number; date?: string; note?: string; paidBy: string }): Promise<BudgetResult> {
+/** A payment on a line: an amount paid on a day and the route it took.
+ * Kept under the line's cost; it changes no cost and no total of costs,
+ * and counts toward the line's paid to date. */
+export async function addPayment(input: Who & { lineId: string; amount: number; date?: string; note?: string; route: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
   const date = input.date ?? input.today;
-  const bad = refusePayment(sheet, input.lineId, { amount: input.amount, date, note: input.note, paidBy: input.paidBy }, input.today);
+  const bad = refusePayment(sheet, input.lineId, { amount: input.amount, date, note: input.note, route: input.route }, input.today);
   if (bad) return { ok: false, error: bad, status: 400 };
   const note = (input.note ?? "").trim();
-  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "payment", target: input.lineId, amount: input.amount, date, paid_by: input.paidBy as PaidBy, ...(note ? { note } : {}) }]));
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "payment", target: input.lineId, amount: input.amount, date, route: input.route as Route, ...(note ? { note } : {}) }]));
+}
+
+/** A line is closed out (nothing more is expected on it), or open
+ * again. A mark and nothing else: the cost stays the guide's, the
+ * payments stay what was paid, and neither has to match the other. */
+export async function closeOutLine(input: Who & { lineId: string; closedOut: boolean }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.hidden) return { ok: false, error: `${line.name} is hidden on this project.`, status: 400 };
+  if (line.closedOut === input.closedOut) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.closedOut ? "close" : "reopen", target: line.id, date: input.today }]));
 }
 
 /** Takes a payment back. The row stays (the table is append-only) and a
- * `void` row naming it is added; the sheet shows neither. */
+ * `void` row naming it is added; the sheet shows neither. The void is
+ * dated the payment's own day, not today: read as of any earlier day,
+ * a payment that was typed wrong and removed is not there either. */
 export async function voidPayment(input: Who & { paymentId: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
-  const found = sheet.groups.some((g) => g.lines.some((l) => l.payments.some((p) => p.id === input.paymentId)));
+  const found = sheet.groups.flatMap((g) => g.lines.flatMap((l) => l.payments)).find((p) => p.id === input.paymentId);
   if (!found) return { ok: false, error: "That payment isn't on this budget.", status: 404 };
-  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "void", target: input.paymentId, date: input.today }]));
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "void", target: input.paymentId, date: found.date }]));
 }
 
 /** A line this project has and the standard list doesn't. It takes its

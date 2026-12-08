@@ -2,13 +2,13 @@ import type { ActionFunctionArgs } from "react-router";
 import { getUserFromRequest } from "../modules/auth/auth.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
-import { addLine, addPayment, hideLine, loadBudget, markBeyondBuild, saveEntry, splitGroup, startBudget, voidPayment, type BudgetResult } from "robustness-core/data/budget.server";
+import { addLine, addPayment, closeOutLine, hideLine, loadBudget, markBeyondBuild, saveEntry, splitGroup, startBudget, voidPayment, type BudgetResult } from "robustness-core/data/budget.server";
 import { linkDocument, listBudgetLinks, unlinkDocument } from "robustness-core/data/budgetLinks.server";
 import { findLine, refuseLink, type SplitLineInput } from "robustness-core/data/budgetSheet";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
 import { markDate } from "robustness-core/data/graphLogMarks.server";
 
-const ACTS = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "link", "unlink"] as const;
+const ACTS = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "close", "reopen", "link", "unlink"] as const;
 type Act = (typeof ACTS)[number];
 
 /**
@@ -22,8 +22,9 @@ type Act = (typeof ACTS)[number];
  *   entry    target, amount, confidence, basis,   a number on a line, or on a group
  *            note?, date?                         before its lines carry any
  *   split    groupId, lines[], date?              a group's number spread across its lines, at once
- *   payment  lineId, amount, paidBy, date?, note?  a payment on a line (the client paid it)
+ *   payment  lineId, amount, route, date?, note?  a payment on a line, and the route it took
  *   void-payment  paymentId                       takes one back
+ *   close / reopen  lineId                        a line closed out, or open again
  *   mark     lineId, beyondBuild                 beyond the build, or not
  *   hide / unhide   lineId                        a line off this project's sheet, or back
  *   add-line groupId, name                        a line only this project has
@@ -89,8 +90,9 @@ async function act({ request }: ActionFunctionArgs) {
     return reply(await hideLine({ ...who, lineId, hidden: what === "hide", linkedCount }));
   }
   if (what === "payment") {
-    return reply(await addPayment({ ...who, lineId: str(body.lineId), amount: body.amount as number, date: day(body.date), note: typeof body.note === "string" ? body.note : undefined, paidBy: str(body.paidBy) }), true);
+    return reply(await addPayment({ ...who, lineId: str(body.lineId), amount: body.amount as number, date: day(body.date), note: typeof body.note === "string" ? body.note : undefined, route: str(body.route) }), true);
   }
+  if (what === "close" || what === "reopen") return reply(await closeOutLine({ ...who, lineId: str(body.lineId), closedOut: what === "close" }));
   if (what === "void-payment") return reply(await voidPayment({ ...who, paymentId: str(body.paymentId) }));
   if (what === "add-line") return reply(await addLine({ ...who, groupId: str(body.groupId), name: str(body.name) }), true);
 

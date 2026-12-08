@@ -24,8 +24,8 @@ vi.mock("robustness-core/data/generic.server", () => ({
   },
 }));
 
-import { addLine, hideLine, loadBudget, markBeyondBuild, saveEntry, splitGroup, startBudget } from "robustness-core/data/budget.server";
-import { findGroup, findLine, groupSums } from "robustness-core/data/budgetSheet";
+import { addLine, addPayment, closeOutLine, hideLine, loadBudget, voidPayment, markBeyondBuild, saveEntry, splitGroup, startBudget } from "robustness-core/data/budget.server";
+import { findGroup, findLine, groupSums, paymentsTotal } from "robustness-core/data/budgetSheet";
 
 const who = { projectFolderId: "p", authorHumanId: "austin", today: "2026-12-02" };
 const inserts = () => db.statements.filter((s) => s === "INSERT").length;
@@ -153,6 +153,64 @@ describe("marks, hides and added lines", () => {
     expect(await hideLine({ ...who, lineId: "contractor.insurance", hidden: true, linkedCount: 0 })).toMatchObject({ ok: false, status: 400 });
     expect(await hideLine({ ...who, lineId: "site.demo", hidden: true, linkedCount: 1 })).toMatchObject({ ok: false, status: 400 });
     expect(inserts()).toBe(n);
+  });
+});
+
+describe("payments and closing out", () => {
+  it("a payment is one row with its route, and changes no cost", async () => {
+    await entry("systems.hvac", 75000, 0.8);
+    const n = inserts();
+    expect(await addPayment({ ...who, lineId: "systems.hvac", amount: 20000, date: "2026-08-01", note: " Deposit ", route: "gc" })).toEqual({ ok: true });
+    expect(inserts()).toBe(n + 1);
+    const written = db.rows[db.rows.length - 1];
+    expect([written.kind, written.target, written.amount, written.date, written.route, written.note, written.paid_by]).toEqual(["payment", "systems.hvac", 20000, "2026-08-01", "gc", "Deposit", undefined]);
+    const sheet = (await loadBudget("p"))!;
+    expect(paymentsTotal(findLine(sheet, "systems.hvac")!)).toBe(20000);
+    expect(findLine(sheet, "systems.hvac")!.current!.amount).toBe(75000);
+  });
+
+  it("a payment with no route, or one that isn't a route, is refused and writes nothing", async () => {
+    const n = inserts();
+    for (const route of ["", "client paid", "paid"]) expect(await addPayment({ ...who, lineId: "systems.hvac", amount: 20000, route })).toMatchObject({ ok: false, status: 400 });
+    expect(inserts()).toBe(n);
+  });
+
+  it("an entry based on paid is refused and writes nothing", async () => {
+    const n = inserts();
+    expect(await saveEntry({ ...who, target: "systems.hvac", amount: 75000, confidence: 1, basis: "paid" })).toMatchObject({ ok: false, status: 400 });
+    expect(inserts()).toBe(n);
+  });
+
+  it("closing out and reopening are rows of their own; saying the same thing twice, or closing a hidden line, writes nothing", async () => {
+    const n = inserts();
+    expect(await closeOutLine({ ...who, lineId: "systems.hvac", closedOut: true })).toEqual({ ok: true });
+    expect(await closeOutLine({ ...who, lineId: "systems.hvac", closedOut: true })).toEqual({ ok: true });
+    expect(inserts()).toBe(n + 1);
+    expect(findLine((await loadBudget("p"))!, "systems.hvac")!.closedOut).toBe(true);
+    expect(await closeOutLine({ ...who, lineId: "systems.hvac", closedOut: false })).toEqual({ ok: true });
+    expect(db.rows.slice(-2).map((r) => r.kind)).toEqual(["close", "reopen"]);
+    await hideLine({ ...who, lineId: "systems.plumbing", hidden: true, linkedCount: 0 });
+    const m = inserts();
+    expect(await closeOutLine({ ...who, lineId: "systems.plumbing", closedOut: true })).toMatchObject({ ok: false, status: 400 });
+    expect(await closeOutLine({ ...who, lineId: "no.such", closedOut: true })).toMatchObject({ ok: false, status: 404 });
+    expect(inserts()).toBe(m);
+  });
+
+  it("taking a payment back is a row dated the payment's own day, so it is gone from every day's view", async () => {
+    await addPayment({ ...who, lineId: "systems.hvac", amount: 35000, date: "2026-05-01", route: "gc" });
+    const made = findLine((await loadBudget("p"))!, "systems.hvac")!.payments[0];
+    expect(await voidPayment({ ...who, paymentId: made.id })).toEqual({ ok: true });
+    const written = db.rows[db.rows.length - 1];
+    expect([written.kind, written.target, written.date]).toEqual(["void", made.id, "2026-05-01"]);
+    expect(paymentsTotal(findLine((await loadBudget("p", { asOf: "2026-06-01" }))!, "systems.hvac")!)).toBe(0);
+    expect(paymentsTotal(findLine((await loadBudget("p"))!, "systems.hvac")!)).toBe(0);
+  });
+
+  it("the sheet as of an earlier day is read from the same rows", async () => {
+    await entry("systems.hvac", 75000, 0.8);
+    await addPayment({ ...who, lineId: "systems.hvac", amount: 20000, date: "2026-08-01", route: "gc" });
+    expect(paymentsTotal(findLine((await loadBudget("p", { asOf: "2026-07-31" }))!, "systems.hvac")!)).toBe(0);
+    expect(paymentsTotal(findLine((await loadBudget("p", { asOf: "2026-08-01" }))!, "systems.hvac")!)).toBe(20000);
   });
 });
 
