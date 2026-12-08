@@ -15,7 +15,11 @@
 //
 // Either way, once the meeting is written the booker and the Guide are
 // each emailed it, with a calendar file (`meetingEmails.server.ts`).
-import { createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
+//
+// Someone who has a meeting can also move it (`moveMeeting`): they pick
+// another time on the same page, which books the new time and then gives
+// the old one back.
+import { cancelBooking, createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
@@ -27,6 +31,7 @@ import {
   type Organization,
 } from "robustness-core/data/organizations.server";
 import { listProjectsFor } from "robustness-core/data/projectSharing.server";
+import { getFoldersByIds } from "robustness-core/data/vault.server";
 import { availableSlots, pickPerson, schedulerSettings, type OpenSlot, type SchedulerSettings } from "robustness-core/data/schedulerSlots";
 import { sendMeetingEmails } from "./meetingEmails.server";
 
@@ -99,8 +104,9 @@ export type BookingAnswer = { ok: true; booking: Booking; guideName: string } | 
 const GONE = "That time is no longer open. Pick another.";
 const FAILED = "Something went wrong and the meeting wasn't scheduled. Please try again.";
 
-/** What was asked for, read off a form. */
-export type Asked = { start: string; minutes: number; timeZone: string | null };
+/** What was asked for, read off a form, and the address the app was
+ * asked at ("https://o.nopal.build"), for the links in the emails. */
+export type Asked = { start: string; minutes: number; timeZone: string | null; origin: string };
 
 /** The IANA timezone a browser said it is in, or `null` for anything `Intl` doesn't know. */
 export function knownTimeZone(value: unknown): string | null {
@@ -113,16 +119,13 @@ export function knownTimeZone(value: unknown): string | null {
   }
 }
 
-/** Books `asked` with whichever of `candidates` takes it (`pickPerson`),
- * for `booker`, and emails them both. The one place a meeting is written
- * from this page. */
-async function book(
-  offer: SchedulerOffer,
-  asked: Asked,
-  booker: Human,
-  candidates: SchedulerOffer["guides"],
-  project: { id: string; name: string } | null,
-): Promise<BookingAnswer> {
+type Project = { id: string; name: string } | null;
+type Written = { ok: true; booking: Booking; guide: SchedulerOffer["guides"][number] } | { ok: false; error: string };
+
+/** Writes the meeting `asked` for, with whichever of `candidates` takes
+ * it (`pickPerson`), for `booker`. The one place a meeting is written
+ * from this page. Tells nobody: that is the caller's. */
+async function write(offer: SchedulerOffer, asked: Asked, booker: Human, candidates: SchedulerOffer["guides"], project: Project): Promise<Written> {
   const startMs = Date.parse(asked.start);
   if (Number.isNaN(startMs) || !offer.settings.durations.includes(asked.minutes)) return { ok: false, error: GONE };
   // The times are worked out again here: what the page showed may be minutes old.
@@ -143,15 +146,67 @@ async function book(
     bookerTimezone: asked.timeZone,
   });
   if (!result.ok) return { ok: false, error: result.reason === "taken" ? GONE : FAILED };
+  return { ok: true, booking: result.booking, guide };
+}
+
+/** Books `asked` for `booker` and emails them and the Guide who took it. */
+async function book(offer: SchedulerOffer, asked: Asked, booker: Human, candidates: SchedulerOffer["guides"], project: Project): Promise<BookingAnswer> {
+  const written = await write(offer, asked, booker, candidates, project);
+  if (!written.ok) return written;
   // Only the try that got the time reaches here, so each meeting is emailed once.
   await sendMeetingEmails({
-    booking: result.booking,
-    guide: guide.human,
+    booking: written.booking,
+    guide: written.guide.human,
     booker,
     organizationName: offer.organization.name,
     projectName: project?.name ?? null,
+    origin: asked.origin,
   });
-  return { ok: true, booking: result.booking, guideName: guide.name };
+  return { ok: true, booking: written.booking, guideName: written.guide.name };
+}
+
+/**
+ * Moves a meeting `booker` booked (`from`) to the time `asked` for, on
+ * the scheduler it was booked through. `guideId` is the Guide they
+ * picked on a private scheduler's page; without one (a public page) it
+ * goes to whichever Guide is free, as a new booking does, so it may
+ * change hands. The project it was about comes with it.
+ *
+ * The new time is booked first and the old one given back after, so
+ * they are never left with neither. The cost: while both stand, the old
+ * one still takes its Guide's time, so a new time that overlaps the old
+ * one with the same Guide isn't offered (an hour at 10:00 can't move to
+ * 10:30). The caller has checked `from` is theirs and still scheduled.
+ */
+export async function moveMeeting(
+  offer: SchedulerOffer,
+  asked: Asked & { booker: Human; guideId: string | null; from: Booking },
+): Promise<BookingAnswer> {
+  const { booker, from } = asked;
+  const candidates = offer.guides.filter((g) => g.human._id !== booker._id && (!asked.guideId || g.human._id === asked.guideId));
+  const [folder] = from.project_id ? await getFoldersByIds([from.project_id]) : [];
+  const written = await write(offer, asked, booker, candidates, folder ? { id: folder._id, name: folder.name } : null);
+  if (!written.ok) return written;
+
+  // Nothing to give back when the old one went in the meantime (its Guide
+  // cancelled it): they keep the new one either way.
+  try {
+    await cancelBooking(from._id, booker._id);
+  } catch (err) {
+    console.error(`[meeting] meeting ${from._id} was moved to ${written.booking._id} but is still scheduled:`, err);
+  }
+
+  const guide = written.guide.human;
+  await sendMeetingEmails({
+    booking: written.booking,
+    guide,
+    booker,
+    organizationName: offer.organization.name,
+    projectName: folder?.name ?? null,
+    origin: asked.origin,
+    movedFrom: { booking: from, guide: from.guide_id === guide._id ? guide : ((await getHumanById(from.guide_id)) ?? null) },
+  });
+  return { ok: true, booking: written.booking, guideName: written.guide.name };
 }
 
 /** The projects someone can say a meeting is about: the ones they are on. */

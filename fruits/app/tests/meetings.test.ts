@@ -1,7 +1,7 @@
 /**
- * The Org page's upcoming meetings and cancelling one (`meetings.server.ts`),
- * with the database stood in for: what each row says, who may cancel, and
- * who is emailed when one is.
+ * The Org page's upcoming meetings, someone's own, and cancelling one
+ * (`meetings.server.ts`), with the database stood in for: what each row
+ * says, who may cancel and until when, and who is emailed when one is.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Booking } from "robustness-core/data/bookings.server";
@@ -26,12 +26,19 @@ vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
 }));
 vi.mock("robustness-core/data/organizations.server", () => ({
   NOPAL_ORGANIZATION_ID: "nopal",
-  getOrganization: vi.fn(async () => ({ _id: "nopal", name: "Nopal" })),
+  getOrganization: vi.fn(async () => ({
+    _id: "nopal",
+    name: "Nopal",
+    schedulers: [
+      { id: "leads", name: "Potential Lead", humanIds: [], visibility: "public" },
+      { id: "clients", name: "Clients", humanIds: [] },
+    ],
+  })),
 }));
 vi.mock("robustness-core/data/vault.server", () => ({ getFoldersByIds: db.getFoldersByIds }));
 vi.mock("../util/email.server", () => ({ sendEmail: db.sendEmail }));
 
-import { cancelMeeting, upcomingMeetings } from "../data/meetings.server";
+import { cancelMeeting, myUpcomingMeetings, upcomingMeetings } from "../data/meetings.server";
 
 const austin = { _id: "austin", name: "Austin Tester", email: "austin@nopal.example", role: "Human", timezone: "America/Phoenix" } as Human;
 const gerald = { _id: "gerald", name: "Gerald Lee", email: "gerald@nopal.example", role: "Human", timezone: "America/Phoenix" } as Human;
@@ -42,6 +49,7 @@ const booking = (over: Partial<Booking> = {}) =>
   ({
     _id: "b1",
     organization_id: "nopal",
+    scheduler_id: "leads",
     scheduler_name: "Potential Lead",
     kind: "public",
     guide_id: "austin",
@@ -75,7 +83,7 @@ describe("upcomingMeetings", () => {
         schedulerName: "Potential Lead",
         kind: "public",
         guide: { name: "Austin Tester", own: true },
-        booker: { name: "Pat Lead", email: "pat@example.com" },
+        booker: { id: "pat", name: "Pat Lead", email: "pat@example.com" },
         projectName: null,
         location: "https://zoom.us/j/123",
         canCancel: true,
@@ -88,7 +96,7 @@ describe("upcomingMeetings", () => {
         schedulerName: "Potential Lead",
         kind: "private",
         guide: { name: "Gerald Lee", own: false },
-        booker: { name: "Pat Lead", email: "pat@example.com" },
+        booker: { id: "pat", name: "Pat Lead", email: "pat@example.com" },
         projectName: "Crouch Casita",
         location: null,
         // Another Guide's meeting: Austin sees it and can't cancel it.
@@ -110,7 +118,7 @@ describe("upcomingMeetings", () => {
   it("still lists a meeting whose booker's account is gone", async () => {
     db.listUpcomingBookings.mockResolvedValue([booking({ booked_by_id: "nobody" })]);
     const [row] = await upcomingMeetings(austin);
-    expect(row.booker).toEqual({ name: "Someone no longer here", email: null });
+    expect(row.booker).toEqual({ id: "nobody", name: "Someone no longer here", email: null });
     expect(row.cancelTells).toEqual([]);
   });
 
@@ -125,6 +133,44 @@ describe("upcomingMeetings", () => {
   it("throws rather than saying there are none when the meetings can't be read", async () => {
     db.listUpcomingBookings.mockRejectedValue(new Error("bookings: the upcoming read failed"));
     await expect(upcomingMeetings(austin)).rejects.toThrow();
+  });
+});
+
+describe("myUpcomingMeetings", () => {
+  const before = new Date("2026-12-09T16:00:00.000Z");
+  const client = { _id: "cam", name: "Cam Client", email: "cam@example.com", role: "Human" } as Human;
+
+  it("lists only the meetings they booked, in the timezone they booked in, with what they can still do", async () => {
+    db.listUpcomingBookings.mockResolvedValue([booking(), booking({ _id: "b2", booked_by_id: "someone-else" })]);
+    expect(await myUpcomingMeetings(lead, before)).toEqual([
+      {
+        id: "b1",
+        when: "Wednesday, December 9 at 12:00 PM EST",
+        minutes: 45,
+        guideName: "Austin Tester",
+        location: "https://zoom.us/j/123",
+        projectName: null,
+        canCancel: true,
+        changeHref: "/schedule/leads?change=b1",
+      },
+    ]);
+  });
+
+  it("offers nothing to do about a meeting that has started", async () => {
+    db.listUpcomingBookings.mockResolvedValue([booking()]);
+    const [meeting] = await myUpcomingMeetings(lead, new Date("2026-12-09T17:00:00.000Z"));
+    expect(meeting).toMatchObject({ canCancel: false, changeHref: null });
+  });
+
+  it("offers no change of time when the scheduler is gone, or is private and they are a potential client", async () => {
+    db.listUpcomingBookings.mockResolvedValue([booking({ scheduler_id: "deleted" }), booking({ _id: "b2", scheduler_id: "clients" })]);
+    expect((await myUpcomingMeetings(lead, before)).map((m) => [m.canCancel, m.changeHref])).toEqual([
+      [true, null],
+      [true, null],
+    ]);
+    // Someone who has been vouched for can open a private scheduler's page.
+    db.listUpcomingBookings.mockResolvedValue([booking({ _id: "b2", scheduler_id: "clients", booked_by_id: "cam" })]);
+    expect((await myUpcomingMeetings(client, before))[0].changeHref).toBe("/schedule/clients?change=b2");
   });
 });
 
@@ -148,9 +194,29 @@ describe("cancelMeeting", () => {
   });
 
   it("refuses another Guide, and cancels nothing", async () => {
-    expect(await cancelMeeting("b1", gerald)).toEqual({ ok: false, error: "Only the Guide a meeting is with, or an admin, can cancel it." });
+    expect(await cancelMeeting("b1", gerald)).toEqual({ ok: false, error: "Only someone in a meeting, or an admin, can cancel it." });
     expect(db.cancelBooking).not.toHaveBeenCalled();
     expect(db.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("lets the person who booked it cancel until it starts, and emails the Guide only", async () => {
+    expect(await cancelMeeting("b1", lead, new Date("2026-12-09T16:59:00.000Z"))).toEqual({ ok: true });
+    expect(db.cancelBooking).toHaveBeenCalledWith("b1", "pat");
+    expect(sentTo()).toEqual(["austin@nopal.example"]);
+    expect(db.sendEmail.mock.calls[0][0].subject).toBe("Meeting with Pat Lead cancelled: Wednesday, December 9 at 10:00 AM MST");
+  });
+
+  it("refuses the person who booked it once it has started, though its Guide still can", async () => {
+    const started = new Date("2026-12-09T17:00:00.000Z");
+    expect(await cancelMeeting("b1", lead, started)).toEqual({ ok: false, error: "That meeting has already started." });
+    expect(db.cancelBooking).not.toHaveBeenCalled();
+    expect(await cancelMeeting("b1", austin, started)).toEqual({ ok: true });
+  });
+
+  it("refuses a potential client someone else's meeting", async () => {
+    db.getBooking.mockResolvedValue(booking({ booked_by_id: "someone-else" }));
+    expect(await cancelMeeting("b1", lead)).toEqual({ ok: false, error: "Only someone in a meeting, or an admin, can cancel it." });
+    expect(db.cancelBooking).not.toHaveBeenCalled();
   });
 
   it("refuses a meeting that isn't there, or isn't this Organization's", async () => {

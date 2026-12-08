@@ -4,7 +4,7 @@ import { Authenticator } from "remix-auth";
 import { TOTPStrategy } from "remix-auth-totp";
 import { redirect } from "react-router";
 import { sessionStorage } from "./session.server";
-import { Human, getHumanByEmail, getHumanById } from "../data/humans.server";
+import { Human, getHumanByEmail, getHumanById, isPotentialClient, markEmailVerified } from "../data/humans.server";
 import { recordImpersonationEvent } from "../data/impersonationEvents.server";
 import {
   getApiTokenByHash,
@@ -33,9 +33,61 @@ export type SendTotpEmail = (params: SendTotpEmailParams) => Promise<void>;
 
 let sendTotpEmailImpl: SendTotpEmail | null = null;
 
-/** Safe to call more than once (e.g. a dev-server hot reload) -- the last call wins. */
-export function configureAuth(options: { sendTotpEmail: SendTotpEmail }): void {
+/**
+ * What a potential client (`isPotentialClient`: an account nobody has
+ * vouched for yet) may reach, for the app that has pages for them. Each
+ * app names its own paths; this module holds the rule (`boxed`).
+ *
+ * `rule` answers for one request path:
+ *   - "in": one of their pages. The route gets their account.
+ *   - "home": a sign-in page. They are signed in, so they are sent to
+ *     `home` instead of being shown a login form.
+ *   - "out": everything else. The route is told nobody is signed in, so
+ *     it does what it does for any visitor without an account: a public
+ *     page still opens, a protected one refuses or sends them to sign in
+ *     (which lands them on `home`).
+ *
+ * "out" is the answer for any path the app doesn't name, so a route
+ * added later is closed to them without anyone remembering to close it.
+ */
+export type PotentialClientBox = {
+  /** Their landing page. Has to be one `rule` answers "in" for. */
+  home: string;
+  rule: (pathname: string) => "in" | "home" | "out";
+};
+
+let potentialClientBox: PotentialClientBox | null = null;
+
+/** Safe to call more than once (e.g. a dev-server hot reload) -- the last call wins.
+ * An app that passes no `potentialClientBox` has no pages for a potential
+ * client: they are signed out everywhere in it. */
+export function configureAuth(options: { sendTotpEmail: SendTotpEmail; potentialClientBox?: PotentialClientBox }): void {
   sendTotpEmailImpl = options.sendTotpEmail;
+  potentialClientBox = options.potentialClientBox ?? null;
+}
+
+/**
+ * The account a route may see for this request: `human`, unless they are
+ * a potential client somewhere they may not be (`PotentialClientBox`).
+ * Every way a route learns who is signed in comes through here.
+ */
+function boxed(human: Human, request: Request): Human | null {
+  if (!isPotentialClient(human)) return human;
+  if (!potentialClientBox) return null;
+  // A page's data request (`/meetings.data`, `/_root.data` for `/`) is for that page.
+  const raw = new URL(request.url).pathname.replace(/\.data$/, "");
+  const pathname = raw === "/_root" ? "/" : raw;
+  // Whatever `rule` says, never send them from their landing page to itself.
+  if (pathname === potentialClientBox.home) return human;
+  const rule = potentialClientBox.rule(pathname);
+  if (rule === "in") return human;
+  if (rule === "home") throw redirect(potentialClientBox.home);
+  return null;
+}
+
+/** Where a fresh sign-in lands when nothing asked for somewhere else. */
+function landingFor(human: Human): string {
+  return isPotentialClient(human) && potentialClientBox ? potentialClientBox.home : AFTER_LOGIN_PATH;
 }
 
 const IMPERSONATION_DURATION_MS = 24 * 60 * 60 * 1000; // 1 day
@@ -114,6 +166,16 @@ authenticator.use(
       // success path below) sends them straight to /login-error instead of
       // through the strategy's normal failureRedirect-to-/verify handling.
       if (human.suspendedAt) throw redirect("/login-error");
+      // The code went to `email` and came back: the address is theirs. Only
+      // the primary address is recorded, and a failure here doesn't stop the
+      // sign-in.
+      if (!human.emailVerifiedAt && email.trim().toLowerCase() === human.email.toLowerCase()) {
+        try {
+          await markEmailVerified(human._id);
+        } catch (e) {
+          console.error("Failed to record a verified email:", e);
+        }
+      }
       // Set user in session; strategy will catch this Response, add _totp clearing cookie, and re-throw
       const session = await sessionStorage.getSession(
         request.headers.get("cookie"),
@@ -134,13 +196,14 @@ authenticator.use(
 
       // If `/login` was reached via a `redirectTo` (e.g. from `/cli-login`),
       // it stashed the target in its own short-lived cookie — honor it here
-      // instead of the default (`AFTER_LOGIN_PATH`, the Daily Log), then clear that cookie.
+      // instead of the default (`landingFor`: the Daily Log, or a potential
+      // client's own page), then clear that cookie.
       const redirectTo = getRedirectToCookie(request);
       const headers = new Headers();
       headers.append("Set-Cookie", await sessionStorage.commitSession(session));
       if (redirectTo) headers.append("Set-Cookie", buildRedirectCookie(null));
 
-      throw redirect(redirectTo ?? AFTER_LOGIN_PATH, { headers });
+      throw redirect(redirectTo ?? landingFor(human), { headers });
     },
   ),
   "TOTP",
@@ -222,7 +285,7 @@ export async function getUser(request: Request): Promise<Human | null> {
     }
   }
 
-  return current;
+  return boxed(current, request);
 }
 
 /**
@@ -290,7 +353,8 @@ async function resolveBearerHuman(
   if (!token || !isApiTokenValid(token)) return null;
 
   const human = await getHumanById(token.humanId);
-  if (!human || human.suspendedAt) return null;
+  // A potential client has no use for a token: nothing they may reach takes one.
+  if (!human || human.suspendedAt || isPotentialClient(human)) return null;
 
   // Best-effort — never let a logging failure block the actual request.
   touchApiTokenLastUsed(token._id).catch((e) =>

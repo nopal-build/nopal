@@ -25,6 +25,14 @@
 // What is offered and how it is booked is `schedulerBooking.server.ts`; the
 // action books by the same rules the loader showed.
 //
+// Someone who already has a meeting from this scheduler can move it here:
+// their own meetings page (`meetings.tsx`) links to `?change=<meeting>`.
+// The page then says which meeting is being changed, and picking a time
+// moves it (`moveMeeting`) instead of booking another, and takes them
+// back to their meetings, which say it has moved. That needs to know
+// who is asking, so it is the one case a public scheduler's page asks for
+// a sign-in.
+//
 // Open times come from each Guide's own weekly hours and timezone (their
 // Profile's Availability section) minus the Organization's holidays and
 // the meetings they are already in (`bookings.server.ts`), between the
@@ -41,12 +49,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect, useFetcher, useLoaderData } from "react-router";
 import { combinedSlots, durationLabel } from "robustness-core/data/schedulerSlots";
+import { getBooking, type Booking } from "robustness-core/data/bookings.server";
+import { isPotentialClient, type Human } from "robustness-core/data/humans.server";
 import { getUser } from "../modules/auth/auth.server";
 import {
   bookableProjects,
   bookPrivateMeeting,
   bookPublicMeeting,
   findScheduler,
+  moveMeeting,
   knownTimeZone,
   schedulerOffer,
 } from "../data/schedulerBooking.server";
@@ -72,26 +83,45 @@ const plain = sprinkles({ m: 0 });
 
 /** The scheduler, and who is looking. A private scheduler is for someone
  * signed in: anyone else signs in first and is brought back here
- * (`login.tsx`'s `redirectTo`). It is not for an account nobody has
- * verified yet (`Human.unverifiedSince`: they came in through a public
- * scheduler), who gets the same 404 as for a scheduler that doesn't
+ * (`login.tsx`'s `redirectTo`). It is not for a potential client
+ * (`Human.unverifiedSince`: they came in through a public scheduler and
+ * nobody has vouched for them yet), who gets the same 404 as for a scheduler that doesn't
  * exist. A public one never asks who is looking, so it behaves the same
- * for a Guide trying it as for a stranger. */
+ * for a Guide trying it as for a stranger.
+ *
+ * `changing` is the meeting being moved (`?change=`) and whose it is:
+ * one this person booked through this scheduler, still scheduled and not
+ * yet started. Anything else in `?change=` sends them to their meetings. */
 async function schedulerFor(request: Request, schedulerId: string | undefined) {
   const found = await findScheduler(schedulerId);
   if (!found) throw new Response("Not Found", { status: 404 });
-  if (found.settings.visibility === "public") return { found, user: null };
-  const user = await getUser(request);
-  if (!user) {
-    const url = new URL(request.url);
-    throw redirect(`/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`);
+  const url = new URL(request.url);
+  const toSignIn = () => redirect(`/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`);
+
+  const changeId = url.searchParams.get("change");
+  let changing: { booking: Booking; by: Human } | null = null;
+  if (changeId) {
+    const by = await getUser(request);
+    if (!by) throw toSignIn();
+    const booking = await getBooking(changeId).catch(() => null);
+    const theirs =
+      booking?.status === "scheduled" &&
+      booking.booked_by_id === by._id &&
+      booking.scheduler_id === found.scheduler.id &&
+      Date.parse(booking.starts_at) > Date.now();
+    if (!booking || !theirs) throw redirect("/meetings");
+    changing = { booking, by };
   }
-  if (user.unverifiedSince) throw new Response("Not Found", { status: 404 });
-  return { found, user };
+
+  if (found.settings.visibility === "public") return { found, user: null, changing };
+  const user = await getUser(request);
+  if (!user) throw toSignIn();
+  if (isPotentialClient(user)) throw new Response("Not Found", { status: 404 });
+  return { found, user, changing };
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const { found, user } = await schedulerFor(request, params.schedulerId);
+  const { found, user, changing } = await schedulerFor(request, params.schedulerId);
   const offer = await schedulerOffer(found);
   const { visibility, minNoticeDays, maxDaysAhead, durations } = offer.settings;
 
@@ -118,6 +148,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : [{ name: null as string | null, guideId: null as string | null, own: false, slots: combinedSlots(offer.guides.map((g) => g.slots)) }],
     // What a signed-in visitor can say the meeting is about.
     projects: user ? await bookableProjects(user) : [],
+    // The meeting being moved, if one is: theirs, so they know all of this already.
+    changing: changing ? { start: changing.booking.starts_at, minutes: changing.booking.minutes } : null,
   };
 }
 
@@ -126,13 +158,21 @@ type ActionResult =
   | { ok: false; error: string };
 
 export async function action({ request, params }: ActionFunctionArgs): Promise<ActionResult> {
-  const { found, user } = await schedulerFor(request, params.schedulerId);
+  const { found, user, changing } = await schedulerFor(request, params.schedulerId);
   const form = await request.formData();
   const field = (name: string) => String(form.get(name) ?? "");
-  const asked = { start: field("start"), minutes: Number(field("minutes")), timeZone: knownTimeZone(form.get("timeZone")) };
+  const asked = {
+    start: field("start"),
+    minutes: Number(field("minutes")),
+    timeZone: knownTimeZone(form.get("timeZone")),
+    origin: new URL(request.url).origin,
+  };
 
   const offer = await schedulerOffer(found);
-  const answer = user
+  const answer = changing
+    ? // On a private page they picked a Guide; on a public one whoever is free takes it.
+      await moveMeeting(offer, { ...asked, booker: changing.by, guideId: user ? field("guide") : null, from: changing.booking })
+    : user
     ? await bookPrivateMeeting(offer, { ...asked, booker: user, guideId: field("guide"), projectId: field("project") || null })
     : await bookPublicMeeting(offer, {
         ...asked,
@@ -143,6 +183,9 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<A
         ip: request.headers.get("x-real-ip") ?? "unknown",
       });
   if (!answer.ok) return answer;
+  // A moved meeting is shown where their meetings are. (This page couldn't
+  // show it: the meeting in `?change=` is no longer one to change.)
+  if (changing) throw redirect("/meetings?moved=1");
 
   // The whole of what leaves the server. Someone signed in is told who
   // the meeting is with and where to join; a public booking is told
@@ -349,6 +392,7 @@ export default function SchedulerPage() {
     defaultTimeZone,
     lists,
     projects,
+    changing,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
@@ -368,7 +412,8 @@ export default function SchedulerPage() {
   }, []);
   const format = useMemo(() => formatsFor(timeZone), [timeZone]);
 
-  const [duration, setDuration] = useState(durations[0]);
+  // A meeting being moved starts on its own length, if that is still offered.
+  const [duration, setDuration] = useState(changing && durations.includes(changing.minutes) ? changing.minutes : durations[0]);
   const [picked, setPicked] = useState<{ list: number; start: string } | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -537,13 +582,15 @@ export default function SchedulerPage() {
             {/* A public page names nobody. */}
             {pickedName && ` with ${pickedName}`}
           </p>
-          {visibility === "private" && (
+          {/* What is sent from here: a private booking, or a move on either kind of page. */}
+          {(visibility === "private" || changing) && (
             <>
               <input type="hidden" name="start" value={current.start} />
               <input type="hidden" name="minutes" value={duration} />
               <input type="hidden" name="timeZone" value={timeZone} />
               <input type="hidden" name="guide" value={lists[current.list].guideId ?? ""} />
-              {projects.length > 0 && (
+              {/* A moved meeting stays about what it was about. */}
+              {!changing && projects.length > 0 && (
                 <div style={{ maxWidth: "22rem" }}>
                   <Select
                     label="Project (optional)"
@@ -557,7 +604,11 @@ export default function SchedulerPage() {
             </>
           )}
           <Cluster gap={3} align="center">
-            {visibility === "public" ? (
+            {changing ? (
+              <button type="submit" className={button({ variant: "secondary" })} disabled={pending}>
+                {pending ? "Moving…" : "Move meeting"}
+              </button>
+            ) : visibility === "public" ? (
               <button type="button" className={button({ variant: "secondary" })} onClick={() => showForm(true)}>
                 Schedule
               </button>
@@ -620,6 +671,19 @@ export default function SchedulerPage() {
             pickedDay={current ? format.dateKey(current.start) : null}
           />
         </Cluster>
+
+        {changing && (
+          <Surface className={sprinkles({ p: 4 })} role="note">
+            <p className={`${textSize.sm} ${plain}`}>
+              You are changing your meeting on <strong>{format.long(changing.start)}</strong>, {durationLabel(changing.minutes)}. Pick a new
+              time below, or{" "}
+              <a href="/meetings" style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
+                keep it as it is
+              </a>
+              .
+            </p>
+          </Surface>
+        )}
 
         {/* Only a private scheduler with no Guide on it: a public one always has its one list. */}
         {lists.length === 0 && (

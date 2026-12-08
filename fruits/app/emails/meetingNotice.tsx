@@ -9,13 +9,15 @@ export type MeetingNoticeProps = {
   rows: { label: string; value: string; href?: string }[];
   /** Anything else worth a line, under the facts. */
   notes: string[];
+  /** Somewhere to go from the email, under the notes. */
+  button?: { label: string; url: string };
 };
 
 /** News of a meeting booked through a scheduler: that it is scheduled
  * (to the person who booked it and to the Guide it is with), or that it
  * was cancelled. The wording is the app's (`meetingEmails.server.ts`); a
  * scheduled meeting's calendar file rides along as an attachment. */
-export function MeetingNotice({ name, intro, rows, notes }: MeetingNoticeProps) {
+export function MeetingNotice({ name, intro, rows, notes, button }: MeetingNoticeProps) {
   return (
     <div
       style={{
@@ -81,6 +83,24 @@ export function MeetingNotice({ name, intro, rows, notes }: MeetingNoticeProps) 
             {note}
           </p>
         ))}
+
+        {button && (
+          <a
+            href={button.url}
+            style={{
+              display: "inline-block",
+              marginTop: "16px",
+              background: "#5da06d",
+              color: "#fff9f1",
+              padding: "10px 20px",
+              borderRadius: "6px",
+              textDecoration: "none",
+              fontWeight: "bold",
+            }}
+          >
+            {button.label}
+          </a>
+        )}
       </div>
     </div>
   );

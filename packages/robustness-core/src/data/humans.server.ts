@@ -72,21 +72,31 @@ export type Human = Data & {
   /** Who suspended this account, for the audit trail shown alongside it. */
   suspendedBy?: string;
   /**
-   * When this account was made by someone typing their own name and email
-   * into a public meeting scheduler (`createUnverifiedHuman`), rather than
-   * by an invite: nobody has checked that the address is theirs or who
-   * they are. Absent on every invited account. They can sign in (the code
-   * goes to that address), and are meant to reach nothing but their own
-   * name and email until staff verify them.
+   * Set while nobody at the Organization has vouched for this account:
+   * it is a POTENTIAL CLIENT (`isPotentialClient`), made by someone
+   * typing their own name and email into a public meeting scheduler
+   * (`createUnverifiedHuman`). The value is when it was made.
    *
-   * BARELY ENFORCED YET (2026-12-04): one thing reads this field, a
-   * private meeting scheduler's page, which refuses them
-   * (`schedule.$schedulerId.tsx`). Everything else in the app treats
-   * them as any other account. What an unverified account can reach once
-   * signed in, and how one is verified, is the next piece of the
-   * scheduler work.
+   * An account is "human verified" when someone invited it or a Guide
+   * has approved it (Gerald, 2026-12-07). Every invited account is, so
+   * this is absent on them. Nothing approves a potential client yet:
+   * how one becomes a client isn't designed.
+   *
+   * Not the same question as whether the address is theirs: that is
+   * `emailVerifiedAt`.
+   *
+   * A potential client can sign in and is boxed in: `getUser`
+   * (`auth/auth.server.ts`) gives a route their account only on the few
+   * pages the app lists for them, and nothing at all through a token.
    */
   unverifiedSince?: string | null;
+  /**
+   * When this account first signed in with a code emailed to its primary
+   * address, which shows the address is theirs. Absent until then, and on
+   * accounts that signed in before this was recorded (2026-12-07), so its
+   * absence proves nothing about an older account.
+   */
+  emailVerifiedAt?: string | null;
   /** IANA timezone (e.g. `"America/Phoenix"`) every `availability`
    * start/end is interpreted in. `null`/absent until this Human first
    * sets their own "professor's hours" (the Profile page's Availability
@@ -178,10 +188,21 @@ export async function createHuman(data: {
   return record ? formatRecord(record as unknown as Human) : undefined;
 }
 
+/** Whether nobody has vouched for this account yet (`Human.unverifiedSince`). */
+export function isPotentialClient(human: Pick<Human, "unverifiedSince">): boolean {
+  return !!human.unverifiedSince;
+}
+
+/** Records that this account's primary address is theirs, the first time
+ * they show it (`Human.emailVerifiedAt`). */
+export async function markEmailVerified(id: string): Promise<void> {
+  await merge("humans", id, { emailVerifiedAt: new Date().toISOString() });
+}
+
 /**
  * Makes an account for someone who gave their own name and email on a
- * public meeting scheduler (`schedule.$schedulerId.tsx`), marked
- * unverified (`Human.unverifiedSince`). Quiet on purpose, unlike
+ * public meeting scheduler (`schedule.$schedulerId.tsx`), a potential
+ * client (`Human.unverifiedSince`). Quiet on purpose, unlike
  * `inviteHuman` (fruits' `invites.server.ts`): no welcome email, no
  * invite token, no vault, no Organization membership, no project. The
  * caller has already looked for an account with this address

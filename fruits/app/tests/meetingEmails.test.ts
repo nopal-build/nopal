@@ -21,6 +21,8 @@ const client = { _id: "cam", name: "Cam Client", email: "cam@example.com" } as H
 const booking = (over: Partial<Booking> = {}) =>
   ({
     _id: "b1",
+    guide_id: "austin",
+    booked_by_id: "pat",
     scheduler_name: "Potential Lead",
     kind: "public",
     starts_at: "2026-12-09T17:00:00.000Z",
@@ -29,7 +31,7 @@ const booking = (over: Partial<Booking> = {}) =>
     booker_timezone: "America/New_York",
     ...over,
   }) as Booking;
-const publicMeeting = { booking: booking(), guide, booker: lead, organizationName: "Nopal", projectName: null };
+const publicMeeting = { booking: booking(), guide, booker: lead, organizationName: "Nopal", projectName: null, origin: "https://o.nopal.example" };
 const now = new Date("2026-12-07T19:30:00.000Z");
 
 describe("meetingTime", () => {
@@ -58,8 +60,8 @@ describe("meetingMessages", () => {
     expect(toGuide.email.rows[0]).toEqual({ label: "When", value: "Wednesday, December 9 at 10:00 AM MST" });
   });
 
-  it("tells the booker who it is with and where to join, and never the Guide's address", () => {
-    const [toBooker] = meetingMessages(publicMeeting, now);
+  it("tells the booker who it is with, where to join and how to manage it, and never the Guide's address", () => {
+    const [toBooker, toGuide] = meetingMessages(publicMeeting, now);
     expect(toBooker.email).toEqual({
       name: "Pat",
       intro: "Your 45 min meeting with Austin Tester at Nopal is scheduled.",
@@ -69,8 +71,11 @@ describe("meetingMessages", () => {
         { label: "With", value: "Austin Tester" },
         { label: "Where", value: "https://zoom.us/j/123", href: "https://zoom.us/j/123" },
       ],
-      notes: ["The attached file adds it to your calendar."],
+      notes: ["The attached file adds it to your calendar.", "To cancel it or change the time, sign in with this email address."],
+      // The sign-in page with their address filled in: the code still has to reach them.
+      button: { label: "Manage this meeting", url: "https://o.nopal.example/login?email=pat%40example.com&redirectTo=%2Fmeetings" },
     });
+    expect(toGuide.email.button).toBeUndefined();
     expect(JSON.stringify(toBooker)).not.toContain("austin@nopal.example");
   });
 
@@ -82,13 +87,19 @@ describe("meetingMessages", () => {
     expect(toGuide.email.notes[0]).toMatch(/public page, so nobody has confirmed this address/);
   });
 
-  it("says so when a public booking used the email of an account that already exists", () => {
+  it("says when a potential client has shown the address is theirs by signing in", () => {
+    const signedIn = { ...lead, emailVerifiedAt: "2026-12-07T20:00:00.000Z" } as Human;
+    const [, toGuide] = meetingMessages({ ...publicMeeting, booker: signedIn }, now);
+    expect(toGuide.email.notes[0]).toMatch(/potential client: they have signed in with this address before, and no Guide has approved them/);
+  });
+
+  it("says so when a public booking used the email of an account that already exists", async () => {
     const [, toGuide] = meetingMessages({ ...publicMeeting, booker: client }, now);
     expect(toGuide.email.notes[0]).toMatch(/not signed in, with the email of an account that already exists/);
   });
 
   it("names the project of a private booking, and adds no note about the address", () => {
-    const meeting = { booking: booking({ kind: "private", booker_timezone: null }), guide, booker: client, organizationName: "Nopal", projectName: "Crouch Casita" };
+    const meeting = { ...publicMeeting, booking: booking({ kind: "private", booker_timezone: null }), booker: client, projectName: "Crouch Casita" };
     const [toBooker, toGuide] = meetingMessages(meeting, now);
     expect(toBooker.email.rows).toContainEqual({ label: "About", value: "Crouch Casita" });
     expect(toGuide.email.rows).toContainEqual({ label: "About", value: "Crouch Casita" });
@@ -126,7 +137,50 @@ describe("meetingMessages", () => {
     expect(html).toContain("Hi Pat,");
     expect(html).toContain("Wednesday, December 9 at 12:00 PM EST");
     expect(html).toContain('href="https://zoom.us/j/123"');
+    expect(html).toContain("Manage this meeting");
+    expect(html).toContain('href="https://o.nopal.example/login?email=pat%40example.com&amp;redirectTo=%2Fmeetings"');
     expect(html).not.toContain("austin@nopal.example");
+  });
+});
+
+describe("meetingMessages, for a meeting that was moved", () => {
+  const was = booking({ _id: "b0", starts_at: "2026-12-08T17:00:00.000Z", minutes: 30 });
+  const other = { _id: "gerald", name: "Gerald Lee", email: "gerald@nopal.example", timezone: "America/Chicago" } as Human;
+
+  it("tells the booker and the same Guide what it was and what it is now, with the new time's file", () => {
+    const messages = meetingMessages({ ...publicMeeting, movedFrom: { booking: was, guide } }, now);
+    expect(messages.map((m) => m.to)).toEqual(["pat@example.com", "austin@nopal.example"]);
+    const [toBooker, toGuide] = messages;
+    expect(toBooker.subject).toBe("Meeting moved: Wednesday, December 9 at 12:00 PM EST");
+    expect(toBooker.email.intro).toBe("Your meeting at Nopal has moved. It is now 45 min with Austin Tester.");
+    expect(toBooker.email.rows.slice(0, 2)).toEqual([
+      { label: "When", value: "Wednesday, December 9 at 12:00 PM EST" },
+      { label: "Was", value: "Tuesday, December 8 at 12:00 PM EST" },
+    ]);
+    expect(toBooker.email.notes).toContain("If the old time is in your calendar, it is still there: you'll need to remove it.");
+    expect(toBooker.email.button?.label).toBe("Manage this meeting");
+    expect(toBooker.calendar).toContain("DTSTART:20261209T170000Z");
+    expect(toGuide.subject).toBe("Pat Lead moved their meeting with you: Wednesday, December 9 at 10:00 AM MST");
+    expect(toGuide.email.intro).toBe("Pat Lead moved their meeting with you. It is now 45 min.");
+    expect(toGuide.email.rows[1]).toEqual({ label: "Was", value: "Tuesday, December 8 at 10:00 AM MST" });
+    expect(toGuide.calendar).toContain("UID:meeting-b1@nopal.build");
+  });
+
+  it("when it went to another Guide: a new meeting for them, and the one it was with is told it is off", () => {
+    const messages = meetingMessages({ ...publicMeeting, movedFrom: { booking: { ...was, guide_id: "gerald" }, guide: other } }, now);
+    expect(messages.map((m) => m.to)).toEqual(["pat@example.com", "austin@nopal.example", "gerald@nopal.example"]);
+    const [, toNew, toOld] = messages;
+    expect(toNew.subject).toBe("Pat Lead scheduled a meeting with you: Wednesday, December 9 at 10:00 AM MST");
+    expect(toNew.email.rows.some((row) => row.label === "Was")).toBe(false);
+    expect(toOld.subject).toBe("Meeting with Pat Lead cancelled: Tuesday, December 8 at 11:00 AM CST");
+    expect(toOld.email.intro).toBe("Pat Lead moved their meeting to another time, and it is no longer with you.");
+    expect(toOld.email.rows).toContainEqual({ label: "Length", value: "30 min" });
+    expect(toOld.calendar).toBeUndefined();
+  });
+
+  it("writes to nobody about a Guide whose account is gone", () => {
+    const messages = meetingMessages({ ...publicMeeting, movedFrom: { booking: { ...was, guide_id: "gone" }, guide: null } }, now);
+    expect(messages.map((m) => m.to)).toEqual(["pat@example.com", "austin@nopal.example"]);
   });
 });
 
@@ -157,6 +211,12 @@ describe("meetingCancelledMessages", () => {
     expect(to(guide)).toEqual(["pat@example.com"]);
     expect(to(lead)).toEqual(["austin@nopal.example"]);
     expect(to(admin)).toEqual(["pat@example.com", "austin@nopal.example"]);
+  });
+
+  it("tells the Guide when it was the booker who cancelled, without saying the booker was emailed", () => {
+    const [toGuide] = meetingCancelledMessages({ ...publicMeeting, cancelledBy: lead });
+    expect(toGuide.email.intro).toBe("Pat Lead cancelled their 45 min meeting with you.");
+    expect(toGuide.email.notes).toEqual(["If you added it to your calendar, it is still there: you'll need to remove it."]);
   });
 
   it("tells the Guide who cancelled it", () => {

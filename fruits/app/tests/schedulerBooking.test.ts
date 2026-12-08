@@ -3,7 +3,8 @@
  * the database stood in for: how many tries one address gets on a public
  * scheduler, which timezone names are kept, and what a public booking
  * refuses, whose account it books under, when it takes back an
- * account it made, and that a booked meeting is emailed once. The rule against a double booking is held against a
+ * account it made, that a booked meeting is emailed once, and how a
+ * meeting is moved to another time. The rule against a double booking is held against a
  * real database by `scripts/scheduler-walk.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,21 +16,29 @@ const db = vi.hoisted(() => ({
   createUnverifiedHuman: vi.fn(),
   deleteHuman: vi.fn(),
   sendMeetingEmails: vi.fn(),
+  cancelBooking: vi.fn(),
+  getHumanById: vi.fn(),
+  getFoldersByIds: vi.fn(),
 }));
+vi.mock("robustness-core/data/vault.server", () => ({ getFoldersByIds: db.getFoldersByIds }));
 vi.mock("../data/meetingEmails.server", () => ({ sendMeetingEmails: db.sendMeetingEmails }));
 vi.mock("robustness-core/data/bookings.server", () => ({
   createBooking: db.createBooking,
+  cancelBooking: db.cancelBooking,
   listUpcomingBookings: db.listUpcomingBookings,
   listBusy: vi.fn(),
 }));
 vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("robustness-core/data/humans.server")>()),
   getHumanByEmail: db.getHumanByEmail,
+  getHumanById: db.getHumanById,
   createUnverifiedHuman: db.createUnverifiedHuman,
   deleteHuman: db.deleteHuman,
 }));
 
-import { allowAttempt, bookPublicMeeting, knownTimeZone, type SchedulerOffer } from "../data/schedulerBooking.server";
+import type { Booking } from "robustness-core/data/bookings.server";
+import type { Human } from "robustness-core/data/humans.server";
+import { allowAttempt, bookPublicMeeting, knownTimeZone, moveMeeting, type SchedulerOffer } from "../data/schedulerBooking.server";
 
 const MINUTE = 60 * 1000;
 
@@ -51,6 +60,7 @@ describe("bookPublicMeeting", () => {
     start: START,
     minutes: 30,
     timeZone: "America/Phoenix",
+    origin: "https://o.nopal.example",
     name: " Pat Lead ",
     email: " Pat@Example.com ",
     trap: "",
@@ -85,6 +95,7 @@ describe("bookPublicMeeting", () => {
       booker: { _id: "new", email: "pat@example.com" },
       organizationName: "Nopal",
       projectName: null,
+      origin: "https://o.nopal.example",
     });
   });
 
@@ -160,6 +171,93 @@ describe("bookPublicMeeting", () => {
     db.createBooking.mockResolvedValue({ ok: false, reason: "failed" });
     expect((await bookPublicMeeting(offer, ask())).ok).toBe(false);
     expect(db.deleteHuman).not.toHaveBeenCalled();
+  });
+});
+
+describe("moveMeeting", () => {
+  const START = "2026-12-07T17:00:00.000Z";
+  const guide = (id: string, name: string, open = true) => ({ human: { _id: id }, name, slots: open ? [{ start: START, minutes: 60 }] : [] });
+  const offerWith = (visibility: "public" | "private", ...guides: ReturnType<typeof guide>[]) =>
+    ({
+      organization: { _id: "org", name: "Nopal" },
+      scheduler: { id: "leads", name: "Leads" },
+      settings: { visibility, location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30, 60] },
+      guides,
+    }) as unknown as SchedulerOffer;
+  const pat = { _id: "pat", email: "pat@example.com" } as Human;
+  const old = { _id: "old", guide_id: "zoe", booked_by_id: "pat", project_id: null, starts_at: "2026-12-08T17:00:00.000Z", minutes: 30 } as Booking;
+  const ask = (over: Partial<Parameters<typeof moveMeeting>[1]> = {}) => ({
+    start: START,
+    minutes: 30,
+    timeZone: "America/Phoenix",
+    origin: "https://o.nopal.example",
+    booker: pat,
+    guideId: null,
+    from: old,
+    ...over,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.createBooking.mockImplementation(async (b) => ({ ok: true, booking: { _id: "new", guide_id: b.guideId, booked_by_id: b.bookedById, project_id: b.projectId } }));
+    db.cancelBooking.mockResolvedValue({ ...old, status: "cancelled" });
+    db.getHumanById.mockImplementation(async (id: string) => ({ _id: id }));
+    db.getFoldersByIds.mockResolvedValue([]);
+  });
+
+  it("books the new time first, then gives the old one back, and sends one round of emails about the move", async () => {
+    const order: string[] = [];
+    db.createBooking.mockImplementation(async (b) => (order.push("book"), { ok: true, booking: { _id: "new", guide_id: b.guideId } }));
+    db.cancelBooking.mockImplementation(async () => (order.push("cancel"), old));
+    const answer = await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask());
+    expect(answer).toMatchObject({ ok: true, guideName: "Zoe" });
+    expect(order).toEqual(["book", "cancel"]);
+    expect(db.cancelBooking).toHaveBeenCalledWith("old", "pat");
+    expect(db.sendMeetingEmails).toHaveBeenCalledTimes(1);
+    expect(db.sendMeetingEmails).toHaveBeenCalledWith(
+      expect.objectContaining({ booking: expect.objectContaining({ _id: "new" }), booker: pat, movedFrom: { booking: old, guide: { _id: "zoe" } }, origin: "https://o.nopal.example" }),
+    );
+  });
+
+  it("on a public page hands it to whoever is free, and tells the Guide it was with", async () => {
+    await moveMeeting(offerWith("public", guide("zoe", "Zoe", false), guide("ana", "Ana")), ask());
+    expect(db.createBooking).toHaveBeenCalledWith(expect.objectContaining({ guideId: "ana", bookedById: "pat", kind: "public" }));
+    expect(db.getHumanById).toHaveBeenCalledWith("zoe");
+    expect(db.sendMeetingEmails).toHaveBeenCalledWith(expect.objectContaining({ guide: { _id: "ana" }, movedFrom: { booking: old, guide: { _id: "zoe" } } }));
+  });
+
+  it("on a private page keeps to the Guide they picked", async () => {
+    const offer = offerWith("private", guide("ana", "Ana"), guide("zoe", "Zoe"));
+    await moveMeeting(offer, ask({ guideId: "zoe" }));
+    expect(db.createBooking).toHaveBeenCalledWith(expect.objectContaining({ guideId: "zoe" }));
+    expect(await moveMeeting(offer, ask({ guideId: "nobody" }))).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+  });
+
+  it("keeps the meeting about the project it was about", async () => {
+    db.getFoldersByIds.mockResolvedValue([{ _id: "casita", name: "Crouch Casita" }]);
+    await moveMeeting(offerWith("private", guide("zoe", "Zoe")), ask({ guideId: "zoe", from: { ...old, project_id: "casita" } as Booking }));
+    expect(db.createBooking).toHaveBeenCalledWith(expect.objectContaining({ projectId: "casita" }));
+    expect(db.sendMeetingEmails).toHaveBeenCalledWith(expect.objectContaining({ projectName: "Crouch Casita" }));
+  });
+
+  it("leaves the old meeting alone, and tells nobody, when the new time can't be had", async () => {
+    db.createBooking.mockResolvedValue({ ok: false, reason: "taken" });
+    expect(await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask())).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+    expect((await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask({ minutes: 45 }))).ok).toBe(false);
+    expect(db.cancelBooking).not.toHaveBeenCalled();
+    expect(db.sendMeetingEmails).not.toHaveBeenCalled();
+  });
+
+  it("never moves it to a time with themselves", async () => {
+    expect((await moveMeeting(offerWith("public", guide("pat", "Pat")), ask())).ok).toBe(false);
+    expect(db.createBooking).not.toHaveBeenCalled();
+  });
+
+  it("keeps the new time when the old one can't be given back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.cancelBooking.mockRejectedValue(new Error("bookings: the cancel failed"));
+    expect((await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask())).ok).toBe(true);
+    expect(db.sendMeetingEmails).toHaveBeenCalledTimes(1);
   });
 });
 

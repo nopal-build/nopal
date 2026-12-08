@@ -27,7 +27,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, redirect, useFetcher, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
-import { getHumans, isStaff, type Human } from "robustness-core/data/humans.server";
+import { getHumans, isPotentialClient, isStaff, type Human } from "robustness-core/data/humans.server";
 import {
   getOrganization,
   getOrganizationMembers,
@@ -90,13 +90,32 @@ async function requireOrgAccess(request: Request) {
 
 type OrgMember = { id: string; name: string; email: string; role: Group };
 
-// The Members box's two cards (`?tab=`). Clients is the default, so it
+// The Members box's three cards (`?tab=`). Clients is the default, so it
 // lives at the bare `/org`; anything unrecognised falls back to it.
-type MembersTab = "clients" | "guides";
+// Potential clients aren't members of the Organization: they are the
+// accounts people made for themselves by booking a public meeting
+// scheduler, which nobody has vouched for yet (`Human.unverifiedSince`).
+// They are listed here so the people who would vouch for them can see
+// who they are; nothing on this page changes one into a client yet.
+type MembersTab = "clients" | "potential" | "guides";
 const MEMBERS_TABS: { key: MembersTab; label: string; to: string }[] = [
   { key: "clients", label: "Clients", to: "/org" },
+  { key: "potential", label: "Potential clients", to: "/org?tab=potential" },
   { key: "guides", label: "Guides", to: "/org?tab=guides" },
 ];
+const MEMBERS_TAB_KEYS = new Set<string>(MEMBERS_TABS.map((t) => t.key));
+
+type PotentialClient = {
+  id: string;
+  name: string;
+  email: string;
+  /** The day they booked their way in, in the viewer's timezone. */
+  since: string;
+  /** Whether they have signed in with a code sent to that address. */
+  emailVerified: boolean;
+  /** Their next meeting, in words, if they have one coming up. */
+  nextMeeting: string | null;
+};
 // Tall enough for about ten rows before the box scrolls.
 const MEMBERS_BOX_MAX_HEIGHT = 360;
 const MEETINGS_BOX_MAX_HEIGHT = 460;
@@ -109,7 +128,8 @@ function asOrgMember(human: Human, role: Group): OrgMember {
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await requireOrgAccess(request);
   const url = new URL(request.url);
-  const tab: MembersTab = url.searchParams.get("tab") === "guides" ? "guides" : "clients";
+  const asked = url.searchParams.get("tab") ?? "";
+  const tab: MembersTab = MEMBERS_TAB_KEYS.has(asked) ? (asked as MembersTab) : "clients";
   return withRequestPerf(
     { app: "fruits", route: url.pathname, method: request.method, humanId: user._id },
     async () => {
@@ -158,16 +178,37 @@ export async function loader({ request }: LoaderFunctionArgs) {
           .map((h) => asOrgMember(h, roleByHumanId.get(h._id) ?? "Client")),
       }));
 
+      // `null` when they couldn't be read: the page says so, rather than "none".
+      const meetings = await upcomingMeetings(user).catch((err) => {
+        console.error("[org] upcoming meetings couldn't be read:", err);
+        return null;
+      });
+
+      // The newest first. Each one's next meeting is the first of theirs in
+      // `meetings`, which is soonest first.
+      const sinceDay = new Intl.DateTimeFormat("en-US", { timeZone: user.timezone || "America/Chicago", month: "long", day: "numeric", year: "numeric" });
+      const potentialClients: PotentialClient[] = allHumans
+        .filter(isPotentialClient)
+        .sort((a, b) => (b.unverifiedSince ?? "").localeCompare(a.unverifiedSince ?? ""))
+        .map((h) => {
+          const next = meetings?.find((m) => m.booker.id === h._id);
+          return {
+            id: h._id,
+            name: h.name || h.email,
+            email: h.email,
+            since: sinceDay.format(new Date(h.unverifiedSince ?? 0)),
+            emailVerified: !!h.emailVerifiedAt,
+            nextMeeting: next ? `${next.when} with ${next.guide.own ? "you" : next.guide.name}` : null,
+          };
+        });
+
       return {
         user: { name: user.name ?? null, email: user.email, role: user.role },
         ...nav,
         organizationName: organization?.name ?? DEFAULT_TITLE_NAME,
         isAdmin: isStaff(user),
-        // `null` when they couldn't be read: the page says so, rather than "none".
-        meetings: await upcomingMeetings(user).catch((err) => {
-          console.error("[org] upcoming meetings couldn't be read:", err);
-          return null;
-        }),
+        meetings,
+        potentialClients,
         holidays,
         tab,
         clients,
@@ -793,6 +834,34 @@ function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: bool
   );
 }
 
+/** The Potential clients tab: who has booked their way in and not been
+ * vouched for, newest first, with whether their address is confirmed and
+ * their next meeting. Read only: nothing here makes one a client yet. */
+function PotentialClientsList({ people, meetingsUnread }: { people: PotentialClient[]; meetingsUnread: boolean }) {
+  if (people.length === 0) {
+    return (
+      <p className={subtleText} style={subtle}>
+        None yet. Someone who books a public meeting scheduler shows up here.
+      </p>
+    );
+  }
+  return (
+    <Stack gap={3}>
+      {people.map((p) => (
+        <Stack key={p.id} gap={1}>
+          <Cluster gap={3} align="center" style={{ justifyContent: "space-between" }}>
+            <NameAndEmail name={p.name} email={p.email} />
+            <Badge variant={p.emailVerified ? "accent" : "neutral"}>{p.emailVerified ? "Email confirmed" : "Email not confirmed"}</Badge>
+          </Cluster>
+          <span className={textSize.xs} style={subtle}>
+            Since {p.since}. {meetingsUnread ? "" : p.nextMeeting ? `Next meeting: ${p.nextMeeting}.` : "No meeting coming up."}
+          </span>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 /** The "Add a Guide" modal's content (opened from the link under the
  * Guides tab's list) — every Human not
  * already a Guide (including someone not an org member at all yet;
@@ -877,7 +946,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, meetings, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
+  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -922,7 +991,11 @@ export default function Org() {
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Members</h2>
             <CardTabs tabs={MEMBERS_TABS} active={tab} label="Members" maxHeight={MEMBERS_BOX_MAX_HEIGHT}>
               <Stack gap={4}>
-                <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+                {tab === "potential" ? (
+                  <PotentialClientsList people={potentialClients} meetingsUnread={meetings === null} />
+                ) : (
+                  <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+                )}
                 {/* A link, not a header button: adding a Guide is rare. */}
                 {tab === "guides" && isAdmin && (
                   <button

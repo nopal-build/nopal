@@ -5,7 +5,12 @@
 // each with the meeting as a calendar file (`meetingCalendar.ts`).
 // `schedulerBooking.server.ts` sends them once the meeting is written.
 //
-// Cancelled (the Org page, `org.tsx`): one to each of those two except
+// Moved (the person who booked it picked another time, `moveMeeting`): the
+// same two, saying what it was and what it is now, with the new time's
+// calendar file. When the new time is with another Guide, the one it was
+// with is told it is off their calendar.
+//
+// Cancelled (the Org page, or their own meetings page): one to each of those two except
 // whoever cancelled it, who has just watched it go. No calendar file: a
 // plain event can't be taken back out of a calendar by a second file,
 // so the email says to remove it.
@@ -14,18 +19,22 @@
 // browser was showing times in, the Guide's is their Profile's.
 //
 // What each is told:
-//   - the booker: who it is with, when, where to join, and the project.
+//   - the booker: who it is with, when, where to join, the project, and
+//     a link to sign in and cancel it or change its time (`meetings.tsx`).
 //     Never the Guide's email address. This goes to whatever address was
 //     typed on a public scheduler, confirmed or not: those meetings are
 //     for leads, and the address is how they get the place to join
 //     (Gerald, 2026-12-07).
 //   - the Guide: who booked, their email, when, where, the project, and,
-//     for a public booking, that nobody has shown the address is theirs.
+//     for a public booking, what is known of who typed the address: that
+//     nobody has shown it is theirs, that they have (a potential client
+//     who has signed in), or that it belongs to an account that was
+//     already here.
 //
 
 import type { Booking } from "robustness-core/data/bookings.server";
 import { displayName, firstName } from "robustness-core/data/humanNames";
-import type { Human } from "robustness-core/data/humans.server";
+import { isPotentialClient, type Human } from "robustness-core/data/humans.server";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
 import { MeetingNotice, type MeetingNoticeProps } from "../emails/meetingNotice";
 import { sendEmail } from "../util/email.server";
@@ -34,14 +43,29 @@ import { meetingCalendarFile } from "./meetingCalendar";
 // What a time is shown in when its reader's zone isn't known: the Profile page's default.
 const FALLBACK_TIME_ZONE = "America/Chicago";
 
-export type BookedMeeting = {
+export type MeetingPeople = {
   booking: Booking;
   guide: Human;
   booker: Human;
   organizationName: string;
+};
+
+export type BookedMeeting = MeetingPeople & {
   /** The name of the project the meeting is about, if it is about one. */
   projectName: string | null;
+  /** This app's own address ("https://o.nopal.build"), for the link back to it. */
+  origin: string;
+  /** The meeting this one replaces, when the booker moved it, and the
+   * Guide that one was with (`null` if their account is gone). */
+  movedFrom?: { booking: Booking; guide: Human | null };
 };
+
+/** Where the booker signs in to see, cancel or move their meetings. A
+ * link to the sign-in page, not a way round it: the code still goes to
+ * their address. */
+export function manageUrl(origin: string, email: string): string {
+  return `${origin}/login?email=${encodeURIComponent(email)}&redirectTo=${encodeURIComponent("/meetings")}`;
+}
 
 /** "Wednesday, December 9 at 10:00 AM MST", in the first of `timeZones`
  * that is set and that `Intl` knows. */
@@ -65,9 +89,15 @@ const isLink = (value: string) => /^https?:\/\/\S+$/.test(value);
 
 export type MeetingMessage = { to: string; subject: string; email: MeetingNoticeProps; calendar?: string };
 
-/** The two messages, worded: the booker's first, then the Guide's. */
+/** The messages about a meeting that was booked, or moved to a new time
+ * (`movedFrom`), worded: the booker's first, then the Guide's, then,
+ * for a move to another Guide, the one it was with. */
 export function meetingMessages(meeting: BookedMeeting, now = new Date()): MeetingMessage[] {
-  const { booking, guide, booker, organizationName, projectName } = meeting;
+  const { booking, guide, booker, organizationName, projectName, movedFrom } = meeting;
+  const was = movedFrom?.booking;
+  // The same Guide keeps a moved meeting; another Guide gets a new one.
+  const sameGuide = was?.guide_id === guide._id;
+  const oldNote = "If the old time is in your calendar, it is still there: you'll need to remove it.";
   const guideName = displayName(guide);
   const bookerName = displayName(booker);
   const length = durationLabel(booking.minutes);
@@ -89,26 +119,46 @@ export function meetingMessages(meeting: BookedMeeting, now = new Date()): Meeti
   const bookerWhen = meetingTime(booking.starts_at, booking.booker_timezone, guide.timezone);
   const guideWhen = meetingTime(booking.starts_at, guide.timezone);
 
-  return [
+  const wasRow = (...timeZones: (string | null | undefined)[]) => (was ? [{ label: "Was", value: meetingTime(was.starts_at, ...timeZones) }] : []);
+
+  const messages: MeetingMessage[] = [
     {
       to: booker.email,
-      subject: `Meeting scheduled: ${bookerWhen}`,
+      subject: `${was ? "Meeting moved" : "Meeting scheduled"}: ${bookerWhen}`,
       email: {
         name: firstName(booker),
-        intro: `Your ${length} meeting with ${guideName} at ${organizationName} is scheduled.`,
-        rows: [{ label: "When", value: bookerWhen }, { label: "Length", value: length }, { label: "With", value: guideName }, ...aboutRow, ...whereRow],
-        notes: [...(where ? [] : ["Where or how to join hasn't been set for this meeting yet."]), calendarNote],
+        intro: was
+          ? `Your meeting at ${organizationName} has moved. It is now ${length} with ${guideName}.`
+          : `Your ${length} meeting with ${guideName} at ${organizationName} is scheduled.`,
+        rows: [
+          { label: "When", value: bookerWhen },
+          ...wasRow(booking.booker_timezone, guide.timezone),
+          { label: "Length", value: length },
+          { label: "With", value: guideName },
+          ...aboutRow,
+          ...whereRow,
+        ],
+        notes: [
+          ...(where ? [] : ["Where or how to join hasn't been set for this meeting yet."]),
+          calendarNote,
+          ...(was ? [oldNote] : []),
+          "To cancel it or change the time, sign in with this email address.",
+        ],
+        button: { label: "Manage this meeting", url: manageUrl(meeting.origin, booker.email) },
       },
       calendar: file(`Meeting with ${guideName} (${organizationName})`, [`${length} with ${guideName} at ${organizationName}.`]),
     },
     {
       to: guide.email,
-      subject: `${bookerName} scheduled a meeting with you: ${guideWhen}`,
+      subject: `${bookerName} ${sameGuide ? "moved their meeting" : "scheduled a meeting"} with you: ${guideWhen}`,
       email: {
         name: firstName(guide),
-        intro: `${bookerName} scheduled a ${length} meeting with you through ${booking.scheduler_name}.`,
+        intro: sameGuide
+          ? `${bookerName} moved their meeting with you. It is now ${length}.`
+          : `${bookerName} scheduled a ${length} meeting with you through ${booking.scheduler_name}.`,
         rows: [
           { label: "When", value: guideWhen },
+          ...(sameGuide ? wasRow(guide.timezone) : []),
           { label: "Length", value: length },
           { label: "With", value: bookerName },
           { label: "Email", value: booker.email, href: `mailto:${booker.email}` },
@@ -118,21 +168,46 @@ export function meetingMessages(meeting: BookedMeeting, now = new Date()): Meeti
         notes: [
           ...(booking.kind !== "public"
             ? []
-            : booker.unverifiedSince
-              ? ["They booked from the public page, so nobody has confirmed this address is theirs."]
-              : ["This was booked from the public page, not signed in, with the email of an account that already exists."]),
+            : !isPotentialClient(booker)
+              ? ["This was booked from the public page, not signed in, with the email of an account that already exists."]
+              : booker.emailVerifiedAt
+                ? ["They are a potential client: they have signed in with this address before, and no Guide has approved them yet."]
+                : ["They booked from the public page, so nobody has confirmed this address is theirs."]),
           calendarNote,
+          ...(sameGuide ? [oldNote] : []),
         ],
       },
       calendar: file(`Meeting with ${bookerName}`, [`${length} with ${bookerName} (${booker.email}), through ${booking.scheduler_name}.`]),
     },
   ];
+
+  // Moved to another Guide: the one it was with has lost a meeting.
+  const oldGuide = movedFrom?.guide;
+  if (was && oldGuide && !sameGuide) {
+    const oldWhen = meetingTime(was.starts_at, oldGuide.timezone);
+    messages.push({
+      to: oldGuide.email,
+      subject: `Meeting with ${bookerName} cancelled: ${oldWhen}`,
+      email: {
+        name: firstName(oldGuide),
+        intro: `${bookerName} moved their meeting to another time, and it is no longer with you.`,
+        rows: [
+          { label: "Was", value: oldWhen },
+          { label: "Length", value: durationLabel(was.minutes) },
+          { label: "With", value: bookerName },
+          { label: "Email", value: booker.email, href: `mailto:${booker.email}` },
+        ],
+        notes: ["If you added it to your calendar, it is still there: you'll need to remove it."],
+      },
+    });
+  }
+  return messages;
 }
 
 /** The messages about a cancelled meeting: to the booker and to the
  * Guide, leaving out whoever cancelled it. The booker isn't told who
  * cancelled; the Guide is. */
-export function meetingCancelledMessages(meeting: BookedMeeting & { cancelledBy: Human }): MeetingMessage[] {
+export function meetingCancelledMessages(meeting: MeetingPeople & { cancelledBy: Human }): MeetingMessage[] {
   const { booking, guide, booker, organizationName, cancelledBy } = meeting;
   const guideName = displayName(guide);
   const bookerName = displayName(booker);
@@ -159,14 +234,18 @@ export function meetingCancelledMessages(meeting: BookedMeeting & { cancelledBy:
       subject: `Meeting with ${bookerName} cancelled: ${guideWhen}`,
       email: {
         name: firstName(guide),
-        intro: `${displayName(cancelledBy)} cancelled your ${length} meeting with ${bookerName}.`,
+        intro:
+          cancelledBy._id === booker._id
+            ? `${bookerName} cancelled their ${length} meeting with you.`
+            : `${displayName(cancelledBy)} cancelled your ${length} meeting with ${bookerName}.`,
         rows: [
           { label: "Was", value: guideWhen },
           { label: "Length", value: length },
           { label: "With", value: bookerName },
           { label: "Email", value: booker.email, href: `mailto:${booker.email}` },
         ],
-        notes: [`${bookerName} has been emailed that it is cancelled.`, calendarNote],
+        // The booker knows already when it was theirs to cancel.
+        notes: [...(cancelledBy._id === booker._id ? [] : [`${bookerName} has been emailed that it is cancelled.`]), calendarNote],
       },
     },
   ];
@@ -194,12 +273,13 @@ async function send(meetingId: string, messages: MeetingMessage[]): Promise<void
   );
 }
 
-/** A meeting was booked: tells the booker and the Guide. */
+/** A meeting was booked, or moved to a new time (`movedFrom`): tells the
+ * booker and the Guide, and the Guide it was moved away from. */
 export function sendMeetingEmails(meeting: BookedMeeting): Promise<void> {
   return send(meeting.booking._id, meetingMessages(meeting));
 }
 
 /** A meeting was cancelled: tells everyone in it but whoever cancelled. */
-export function sendMeetingCancelledEmails(meeting: BookedMeeting & { cancelledBy: Human }): Promise<void> {
+export function sendMeetingCancelledEmails(meeting: MeetingPeople & { cancelledBy: Human }): Promise<void> {
   return send(meeting.booking._id, meetingCancelledMessages(meeting));
 }
