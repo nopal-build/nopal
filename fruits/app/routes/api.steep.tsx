@@ -5,6 +5,7 @@ import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSha
 import { readingDate, saveSteepReading } from "robustness-core/data/steepReadings.server";
 import { getProjectStatus } from "robustness-core/data/projectStatus.server";
 import { isSteepPosition } from "robustness-core/data/steepScale";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 
 /**
  * POST /api/steep — one tap on the Steep-o-meter, `{ projectFolderId,
@@ -32,7 +33,8 @@ export async function action({ request }: ActionFunctionArgs) {
   const folder = await getFolderById(body.projectFolderId);
   // 404 for anything the person is not on, so a tap can't probe which
   // project ids exist.
-  if (!folder || !(await isProjectFolder(folder))) {
+  // A `project-n03` has no meter yet: the same 404.
+  if (!folder || !(await isProjectFolder(folder)) || isProjectN03Folder(folder)) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
   if (!(await getProjectRole(folder, user._id))) {

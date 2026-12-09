@@ -29,7 +29,7 @@ import { getProjectStatus, isProjectArchived } from "./projectStatus.server";
 import type { ProjectSharingEntry, ProjectStatus } from "./project.types";
 import { listProjectsFor, roleIn, type ProjectMembership } from "./projectSharing.server";
 import { CLIENT_ROLE } from "./sharingRoles.server";
-import { featuresOf } from "./features";
+import { featuresForProject, featuresOf } from "./features";
 import { EFFORTS_SIDECAR_FILE_NAME, readSidecarReadAndAsk } from "./effortReadings.server";
 import { listSteepReadings, type SteepReading } from "./steepReadings.server";
 import type { SteepPosition } from "./steepScale";
@@ -68,6 +68,9 @@ export type DashboardProjectInput = {
   archived: boolean;
   /** When a Card was last written to the project; null if none ever was. */
   lastAddedAt: string | null;
+  /** The project's folder type: a `project-n03` has no Steep-o-meter yet
+   * (`featuresForProject`). */
+  folderType?: string | null;
   sharing: ProjectSharingEntry[];
   /** The Efforts page's opening, in its own words. */
   read: string | null;
@@ -100,7 +103,8 @@ export type DashboardRow = {
    * `steepReadings` (Guide). */
   notes: SteepNote[];
   /** Whether this person taps the Steep-o-meter here: anyone on an active
-   * project. */
+   * project whose group has `steepTap` there (every group, except on a
+   * `project-n03`, which has no meter yet). */
   canTap: boolean;
   /** The viewer's own latest reading here, so the meter shows what they
    * tapped. The page decides whether it is today's. */
@@ -147,6 +151,7 @@ export function buildDashboard(input: {
       const onProject = readings.filter((r) => r.project_folder_id === project.id);
       const mineAll = onProject.filter((r) => r.human_id === viewerId);
       const mine = mineAll.length ? mineAll[mineAll.length - 1] : null;
+      const features = featuresForProject(featuresOf(role), project.folderType);
       return {
         id: project.id,
         name: project.name,
@@ -156,8 +161,8 @@ export function buildDashboard(input: {
         archived: project.archived,
         read: role === CLIENT_ROLE ? null : project.read,
         ask: role === CLIENT_ROLE ? null : project.ask,
-        notes: featuresOf(role).includes("steepReadings") ? clientNotes(project, onProject, viewerId, names) : [],
-        canTap: project.status === "active",
+        notes: features.includes("steepReadings") ? clientNotes(project, onProject, viewerId, names) : [],
+        canTap: project.status === "active" && features.includes("steepTap"),
         mine: mine ? { position: mine.position, date: mine.date } : null,
       };
     });
@@ -313,6 +318,7 @@ export async function loadDashboard(
     archived: isProjectArchived(f),
     statusAt: f.project_status_at ?? null,
     lastAddedAt: lastAdded.get(f._id) ?? null,
+    folderType: f.folder_type ?? null,
     sharing,
     ...readSidecarReadAndAsk(sidecars.get(f._id)),
   }));

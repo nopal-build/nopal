@@ -105,6 +105,8 @@
     "./data/project.server": "./src/data/project.server.ts",
     "./data/project.types": "./src/data/project.types.ts",
     "./data/projectN02.server": "./src/data/projectN02.server.ts",
+    "./data/projectN03": "./src/data/projectN03.ts",
+    "./data/projectN03.server": "./src/data/projectN03.server.ts",
     "./data/projectSharing.server": "./src/data/projectSharing.server.ts",
     "./data/projectStatus.server": "./src/data/projectStatus.server.ts",
     "./data/publicZip.server": "./src/data/publicZip.server.ts",

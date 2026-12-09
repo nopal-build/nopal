@@ -9,7 +9,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { guidesAny, listEveryProject, listProjectsFor, resolveRole } from "robustness-core/data/projectSharing.server";
-import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
+import { isProjectN03Folder, isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
 import { listChargesForProjects } from "robustness-core/data/billing.server";
 import { formatUsd } from "robustness-core/data/billingRules";
 import { listPlans } from "robustness-core/data/billingPlans.server";
@@ -41,7 +41,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const folders = (staff ? await listEveryProject() : memberships.filter((m) => resolveRole(m.role).guiding))
     .map((p) => p.folder)
-    .filter((f) => !isWebsiteFolder(f));
+    .filter((f) => !isWebsiteFolder(f) && !isProjectN03Folder(f));
   const ids = folders.map((f) => f._id);
   const [charges, plans] = await Promise.all([listChargesForProjects(ids), listPlans(ids)]);
   const ledger = await loadLedger({ projects: folders.map((f) => ({ id: f._id, name: f.name })), charges, plans });

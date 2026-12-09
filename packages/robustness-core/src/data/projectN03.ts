@@ -1,0 +1,533 @@
+/**
+ * `project-n03`: a project as a path of camps, kept as folders and files
+ * so a downloaded project reads on its own (see `vaultFolderTypes.ts`).
+ *
+ * ```text
+ * projects/<name>/        the project (folder type `project-n03`)
+ *   README.md             its people and status, as on any project
+ *   0-orient/             a camp; its number is its place on the path
+ *     camp.md             title, start, end (front matter), then its summary
+ *     1-a-card.md         a card kept in this camp
+ *     side-1-a-wander/    a side-quest, branching off this camp
+ *       quest.md
+ *       2-another-card.md
+ *   1-next/
+ * ```
+ *
+ * Structure is in the names, so moving a camp renames its folder. What
+ * points at a camp from outside the project (a link, a selection) uses
+ * the folder's id, which a rename doesn't change. A camp that came out of
+ * a side-quest (a fork) says so in its `camp.md`, by number, so it reads
+ * in a download too: `from: 2/side-1`.
+ *
+ * A camp's state is read from its two times and stored nowhere else:
+ * `start` alone is the camp in focus, both is a camp that had focus,
+ * neither is a camp still ahead.
+ *
+ * `readProjectN03` reads all of that from the folders and files a project
+ * holds. It reads what is there and refuses nothing: a folder or file
+ * whose name doesn't fit is passed over, since the Vault lets anyone who
+ * may write the project add one.
+ *
+ * Plain module (no `.server`): the screen reads the same names.
+ */
+
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { splitFrontmatter } from "./project.types";
+
+/** The file in a camp's folder that describes the camp. */
+export const CAMP_FILE = "camp.md";
+/** The file in a side-quest's folder that describes the side-quest. */
+export const QUEST_FILE = "quest.md";
+/** What a side-quest's folder name starts with, before its number. */
+export const SIDE_QUEST_PREFIX = "side-";
+/** The camp a new project opens with, in focus. */
+export const FIRST_CAMP_TITLE = "Orient";
+/** What a camp's folder is called after its number when its title has no
+ * letter or digit to make a slug from, and a side-quest's likewise. */
+const UNTITLED_CAMP_SLUG = "camp";
+const UNTITLED_QUEST_SLUG = "quest";
+
+/** `Some Name, here!` as `some-name-here`: what a folder made for
+ * something called `name` is called. */
+export function slug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Splits a name like `12-some-words` into its number and the rest, or
+ * null for a name that doesn't start with a number and a dash. */
+export function numbered(name: string): { number: number; slug: string } | null {
+  const match = /^(\d+)-(.*)$/.exec(name);
+  return match ? { number: Number(match[1]), slug: match[2] } : null;
+}
+
+/** The folder of the camp at `number` on the path, called `title`. */
+export function campFolderName(number: number, title: string): string {
+  return `${number}-${slug(title) || UNTITLED_CAMP_SLUG}`;
+}
+
+/** The folder of side-quest `number` of a camp, called `title`. */
+export function sideQuestFolderName(number: number, title: string): string {
+  return `${SIDE_QUEST_PREFIX}${number}-${slug(title) || UNTITLED_QUEST_SLUG}`;
+}
+
+export type CampMeta = {
+  title: string;
+  /** When the camp took focus. */
+  start?: string | null;
+  /** When focus moved on from it. */
+  end?: string | null;
+};
+
+/** A `camp.md`: its front matter, then `body`, the camp's summary. A time
+ * the camp doesn't have is left out, not written empty. */
+export function campFile(meta: CampMeta, body = ""): string {
+  const fields: Record<string, string> = { title: meta.title };
+  if (meta.start) fields.start = meta.start;
+  if (meta.end) fields.end = meta.end;
+  return `---\n${stringifyYaml(fields)}---\n${body}`;
+}
+
+// ─── Reading a project ───────────────────────────────────────────────────────
+
+/** Where a camp is on the path, read from its times (`campState`). */
+export type CampState = "reached" | "focus" | "upcoming";
+
+/** Names a side-quest: the number of its camp, and its number there. */
+export type SideQuestRef = { camp: number; sideQuest: number };
+
+/** A card: one markdown file kept in a camp or a side-quest. */
+export type Card = {
+  /** Its file's id. */
+  id: string;
+  /** Its number, counted across the whole project: a higher one is newer. */
+  number: number;
+  title: string;
+};
+
+/** A side-quest: a wander off one camp. */
+export type SideQuest = {
+  /** Its folder's id. */
+  id: string;
+  /** Its folder's name, as it is now: `side-1-a-wander`. */
+  folderName: string;
+  /** Its number among the side-quests of its camp. */
+  number: number;
+  title: string;
+  /** Its `quest.md`'s id, if it has one. */
+  about: string | null;
+  /** Newest first. */
+  cards: Card[];
+  /** The id of the camp that came out of it, if one did (a fork). */
+  ledTo: string | null;
+};
+
+/** A camp: one stop on the project's path. */
+export type Camp = {
+  /** Its folder's id. */
+  id: string;
+  /** Its folder's name, as it is now: `2-schematic-design`. */
+  folderName: string;
+  /** Its place on the path. Moving the camp changes it. */
+  number: number;
+  title: string;
+  /** Its `camp.md`'s id, if it has one. */
+  about: string | null;
+  /** When it took focus, as written. */
+  start: string | null;
+  /** When focus moved on from it, as written. */
+  end: string | null;
+  state: CampState;
+  /** The side-quest this camp came out of, if it was a fork. */
+  from: SideQuestRef | null;
+  /** Newest first. */
+  cards: Card[];
+  /** In number order. */
+  sideQuests: SideQuest[];
+};
+
+export type ProjectN03 = {
+  /** In path order. */
+  camps: Camp[];
+};
+
+/** A folder inside a project, as much of it as reading the project needs. */
+export type TreeFolder = { id: string; name: string; parentId: string | null };
+/** A file inside a project. `content` is its markdown, when it has any. */
+export type TreeFile = { id: string; name: string; folderId: string | null; content: string | null };
+
+/** Where a camp with these times is: in focus with a `start` alone,
+ * reached once it has an `end`, still ahead with neither. */
+export function campState(start: string | null, end: string | null): CampState {
+  if (end) return "reached";
+  return start ? "focus" : "upcoming";
+}
+
+/** The number and name of the card whose file is called `stem`. A card
+ * always has a number; a name is optional: `12-some-words`, or just `12`. */
+export function cardName(stem: string): { number: number; slug: string } | null {
+  return numbered(stem) ?? (/^\d+$/.test(stem) ? { number: Number(stem), slug: "" } : null);
+}
+
+/** Reads a reference like `2/side-1` (or `2/1`): a camp's number, then
+ * the number of one of its side-quests. */
+export function parseSideQuestRef(value: string): SideQuestRef | null {
+  const match = /^\s*(\d+)\s*\/\s*(?:side-)?(\d+)\s*$/.exec(value);
+  return match ? { camp: Number(match[1]), sideQuest: Number(match[2]) } : null;
+}
+
+
+/** The text of the first `#` heading in `markdown`. */
+export function firstHeading(markdown: string): string | null {
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!line.startsWith("#")) continue;
+    const heading = line.replace(/^#+/, "").trim();
+    if (heading) return heading;
+  }
+  return null;
+}
+
+/** `some-file-name` as `Some file name`. */
+export function humanize(slug: string): string {
+  const words = slug.replace(/[-_]/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A document's front matter as written, and the text after it. Front
+ * matter that can't be read is none: the document still has its text. */
+function readDocument(content: string | null): { meta: Record<string, unknown>; body: string } {
+  const { frontmatter, body } = splitFrontmatter(content ?? "");
+  if (frontmatter === null) return { meta: {}, body };
+  try {
+    const meta: unknown = parseYaml(frontmatter);
+    return { meta: meta && typeof meta === "object" && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {}, body };
+  } catch {
+    return { meta: {}, body };
+  }
+}
+
+/** A front matter value as a line of text, or null if it says nothing. */
+function said(value: unknown): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  return String(value).trim() || null;
+}
+
+/** A front matter value as a time, kept as written, or null for one that
+ * isn't a date at all. */
+function time(value: unknown): string | null {
+  const written = said(value);
+  return written !== null && !Number.isNaN(Date.parse(written)) ? written : null;
+}
+
+/** What to call a document: its front matter `title`, else its first
+ * heading, else its file or folder name (`slug`) made readable. */
+function titleOf(document: { meta: Record<string, unknown>; body: string } | null, slug: string): string {
+  return (document && (said(document.meta.title) ?? firstHeading(document.body))) || humanize(slug);
+}
+
+function byName<T extends { name: string }>(named: T[], name: string): T | undefined {
+  return named.find((f) => f.name.toLowerCase() === name);
+}
+
+/** `named` in name order: what two things with the same number fall back
+ * on, so the order they are read in never depends on how they arrived. */
+function inNameOrder<T extends { name: string }>(named: T[]): T[] {
+  return [...named].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The cards among `files` (in name order), newest first. `camp.md` and
+ * `quest.md` have no number, so they are not cards. A card with nothing
+ * to be called by (`7.md`, no title, no heading) goes by its number. */
+function readCards(files: TreeFile[]): Card[] {
+  const cards: Card[] = [];
+  for (const file of files) {
+    if (!file.name.toLowerCase().endsWith(".md")) continue;
+    const named = cardName(file.name.slice(0, -".md".length));
+    if (!named) continue;
+    const title = titleOf(readDocument(file.content), named.slug) || `Card ${named.number}`;
+    cards.push({ id: file.id, number: named.number, title });
+  }
+  return cards.sort((a, b) => b.number - a.number);
+}
+
+/**
+ * Reads the project whose folder is `projectFolderId` from every folder
+ * and file inside it. Camps come back in path order, each with its state,
+ * its cards and its side-quests; a side-quest that led to a camp names it.
+ */
+export function readProjectN03(projectFolderId: string, folders: TreeFolder[], files: TreeFile[]): ProjectN03 {
+  const foldersIn = (id: string) => inNameOrder(folders.filter((f) => f.parentId === id));
+  const filesIn = (id: string) => inNameOrder(files.filter((f) => f.folderId === id));
+
+  const camps: Camp[] = [];
+  for (const folder of foldersIn(projectFolderId)) {
+    const camp = numbered(folder.name);
+    if (!camp) continue;
+    const inside = filesIn(folder.id);
+    const about = byName(inside, CAMP_FILE);
+    const document = about ? readDocument(about.content) : null;
+    const start = time(document?.meta.start);
+    const end = time(document?.meta.end);
+    const from = said(document?.meta.from);
+
+    const sideQuests: SideQuest[] = [];
+    for (const child of foldersIn(folder.id)) {
+      if (!child.name.startsWith(SIDE_QUEST_PREFIX)) continue;
+      const quest = numbered(child.name.slice(SIDE_QUEST_PREFIX.length));
+      if (!quest) continue;
+      const questFiles = filesIn(child.id);
+      const questAbout = byName(questFiles, QUEST_FILE);
+      sideQuests.push({
+        id: child.id,
+        folderName: child.name,
+        number: quest.number,
+        title: titleOf(questAbout ? readDocument(questAbout.content) : null, quest.slug),
+        about: questAbout?.id ?? null,
+        cards: readCards(questFiles),
+        ledTo: null,
+      });
+    }
+    sideQuests.sort((a, b) => a.number - b.number);
+
+    camps.push({
+      id: folder.id,
+      folderName: folder.name,
+      number: camp.number,
+      title: titleOf(document, camp.slug),
+      about: about?.id ?? null,
+      start,
+      end,
+      state: campState(start, end),
+      from: from ? parseSideQuestRef(from) : null,
+      cards: readCards(inside),
+      sideQuests,
+    });
+  }
+  camps.sort((a, b) => a.number - b.number);
+
+  // A fork: the camp says which side-quest it came out of; the side-quest
+  // is told which camp that was. A reference to nothing joins nothing.
+  for (const camp of camps) {
+    if (!camp.from) continue;
+    const sideQuest = camps
+      .find((c) => c.number === camp.from!.camp)
+      ?.sideQuests.find((q) => q.number === camp.from!.sideQuest);
+    if (sideQuest && !sideQuest.ledTo) sideQuest.ledTo = camp.id;
+  }
+
+  return { camps };
+}
+
+/** The camp in focus. Only one is meant to be; if the files say more, it
+ * is the furthest of them along the path. */
+export function focusCamp(project: ProjectN03): Camp | null {
+  return [...project.camps].reverse().find((camp) => camp.state === "focus") ?? null;
+}
+
+/** The camp a project opens on: the one in focus, else the last one
+ * reached, else the first on the path. */
+export function openingCamp(project: ProjectN03): Camp | null {
+  return (
+    focusCamp(project) ?? [...project.camps].reverse().find((camp) => camp.state === "reached") ?? project.camps[0] ?? null
+  );
+}
+
+/** What is being looked at: a camp, or one of a camp's side-quests. */
+export type Place = { camp: Camp; sideQuest: SideQuest | null };
+
+/** The camp or side-quest whose folder is `id`, if the project has one. */
+export function findPlace(project: ProjectN03, id: string): Place | null {
+  for (const camp of project.camps) {
+    if (camp.id === id) return { camp, sideQuest: null };
+    const sideQuest = camp.sideQuests.find((q) => q.id === id);
+    if (sideQuest) return { camp, sideQuest };
+  }
+  return null;
+}
+
+// ─── Cards ───────────────────────────────────────────────────────────────────
+
+/** A document's text: what is left once its front matter is taken off.
+ * The front matter is the document's fields, not part of what it says. */
+export function documentBody(content: string | null): string {
+  return splitFrontmatter(content ?? "").body;
+}
+
+/** Every card in the project: its camps' and their side-quests'. */
+function allCards(project: ProjectN03): Card[] {
+  return project.camps.flatMap((camp) => [...camp.cards, ...camp.sideQuests.flatMap((sideQuest) => sideQuest.cards)]);
+}
+
+/** The card whose file is `id`, if the project has it. */
+export function findCard(project: ProjectN03, id: string): Card | null {
+  return allCards(project).find((card) => card.id === id) ?? null;
+}
+
+/** The number a new card takes: one past the highest in the project,
+ * wherever that card is kept. The first card is card 1. */
+export function nextCardNumber(project: ProjectN03): number {
+  return Math.max(0, ...allCards(project).map((card) => card.number)) + 1;
+}
+
+/** The file of card `number`, called `title`: `12-some-words.md`, or
+ * `12.md` for a title with no letter or digit in it. */
+export function cardFileName(number: number, title: string): string {
+  const name = slug(title);
+  return name ? `${number}-${name}.md` : `${number}.md`;
+}
+
+/** What a new card called `title` says to begin with: its title, as its
+ * heading, which is also what the card is then called (`titleOf`). */
+export function newCardContent(title: string): string {
+  return `# ${title}\n`;
+}
+
+// ─── Changing the map ────────────────────────────────────────────────────────
+//
+// What may be done to the path, worked out here from the project as read,
+// so the page offers exactly what the server will do. The path is meant
+// to read: the camps reached, the camp in focus, the camps still ahead.
+// A camp that has had focus stays where it is; only a camp still ahead
+// moves.
+
+/** A reference to a side-quest, as a `camp.md` writes it: `2/side-1`. */
+export function sideQuestRef(ref: SideQuestRef): string {
+  return `${ref.camp}/${SIDE_QUEST_PREFIX}${ref.sideQuest}`;
+}
+
+/**
+ * A document with some of its front matter fields set (a string) or
+ * taken out (null), every other field and all of its text as they were.
+ * Front matter that can't be read is replaced by the fields set here.
+ */
+export function withFields(markdown: string, changes: Record<string, string | null>): string {
+  const { meta, body } = readDocument(markdown);
+  const fields: Record<string, unknown> = { ...meta };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) delete fields[name];
+    else fields[name] = value;
+  }
+  if (Object.keys(fields).length === 0) return body;
+  return `---\n${stringifyYaml(fields)}---\n${body}`;
+}
+
+export type CampMove = "earlier" | "later";
+
+/** Which ways the camp `campId` can move along the path, one place at a
+ * time: only a camp still ahead moves, and never to before a camp that
+ * has had focus. */
+export function campMoves(project: ProjectN03, campId: string): Record<CampMove, boolean> {
+  const index = project.camps.findIndex((camp) => camp.id === campId);
+  const camp = project.camps[index];
+  if (!camp || camp.state !== "upcoming") return { earlier: false, later: false };
+  return {
+    earlier: index > 0 && project.camps[index - 1].state === "upcoming",
+    later: index < project.camps.length - 1,
+  };
+}
+
+/** The path, as camp ids, once `campId` has moved one place `direction`;
+ * null if it can't (`campMoves`). */
+export function orderAfterMove(project: ProjectN03, campId: string, direction: CampMove): string[] | null {
+  if (!campMoves(project, campId)[direction]) return null;
+  const order = project.camps.map((camp) => camp.id);
+  const index = order.indexOf(campId);
+  const other = direction === "earlier" ? index - 1 : index + 1;
+  [order[index], order[other]] = [order[other], order[index]];
+  return order;
+}
+
+/** Whether focus can move on to this camp: only to one still ahead.
+ * Focus never goes back to a camp that has had it. */
+export function canTakeFocus(camp: Camp): boolean {
+  return camp.state === "upcoming";
+}
+
+/**
+ * The path, as camp ids, once focus has moved on to `campId`: that camp
+ * comes to stand right after the last camp that has had focus, so the
+ * path still reads reached, in focus, ahead. Null if focus can't move
+ * there (`canTakeFocus`).
+ */
+export function orderAfterFocus(project: ProjectN03, campId: string): string[] | null {
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp || !canTakeFocus(camp)) return null;
+  const others = project.camps.filter((c) => c.id !== campId);
+  const lastWithFocus = others.reduce((last, c, index) => (c.state === "upcoming" ? last : index), -1);
+  const order = others.map((c) => c.id);
+  order.splice(lastWithFocus + 1, 0, campId);
+  return order;
+}
+
+/** What putting the camps in a new order takes: the folders to rename,
+ * and the forks to write again. */
+export type Renumbering = {
+  renames: { id: string; name: string }[];
+  forks: { campId: string; from: string }[];
+};
+
+/**
+ * What it takes for the camps to stand in `order` (camp ids, in path
+ * order; a camp left out is one being removed), numbered from 0 with no
+ * gaps. A camp whose number changes has its folder renamed, keeping the
+ * rest of its name; a camp that came out of a side-quest of such a camp
+ * has its `from` written again, since that names the camp by number.
+ */
+export function planRenumbering(project: ProjectN03, order: string[]): Renumbering {
+  const numberOf = new Map(order.map((id, index) => [id, index]));
+  const renames: Renumbering["renames"] = [];
+  const forks: Renumbering["forks"] = [];
+  for (const camp of project.camps) {
+    const number = numberOf.get(camp.id);
+    if (number === undefined) continue;
+    if (number !== camp.number) renames.push({ id: camp.id, name: `${number}-${numbered(camp.folderName)?.slug ?? ""}` });
+    if (!camp.from) continue;
+    const source = project.camps.find((c) => c.number === camp.from!.camp);
+    const sourceNumber = source ? numberOf.get(source.id) : undefined;
+    if (source && sourceNumber !== undefined && sourceNumber !== source.number) {
+      forks.push({ campId: camp.id, from: sideQuestRef({ camp: sourceNumber, sideQuest: camp.from.sideQuest }) });
+    }
+  }
+  return { renames, forks };
+}
+
+/** The number a new camp takes, at the end of the path: one past the
+ * highest there is. The first camp is camp 0. */
+export function nextCampNumber(project: ProjectN03): number {
+  return Math.max(-1, ...project.camps.map((camp) => camp.number)) + 1;
+}
+
+/** The number a new side-quest of `camp` takes: one past its highest.
+ * A camp's first side-quest is side-quest 1. */
+export function nextSideQuestNumber(camp: Camp): number {
+  return Math.max(0, ...camp.sideQuests.map((sideQuest) => sideQuest.number)) + 1;
+}
+
+/** The side-quests the camp `campId` could be said to have come out of:
+ * every other camp's, except one that already led to a different camp. */
+export function forkChoices(project: ProjectN03, campId: string): { camp: Camp; sideQuest: SideQuest }[] {
+  return project.camps
+    .filter((camp) => camp.id !== campId)
+    .flatMap((camp) => camp.sideQuests.map((sideQuest) => ({ camp, sideQuest })))
+    .filter(({ sideQuest }) => sideQuest.ledTo === null || sideQuest.ledTo === campId);
+}
+
+/** The side-quest the camp `campId` came out of, if its `from` names one
+ * that is there. */
+export function forkOf(project: ProjectN03, campId: string): SideQuest | null {
+  return project.camps.flatMap((camp) => camp.sideQuests).find((sideQuest) => sideQuest.ledTo === campId) ?? null;
+}
+
+/** Why a place can't be deleted from the page, or null if it can: a
+ * side-quest with no cards, or a camp still ahead with no cards and no
+ * side-quests. A camp that has had focus is part of what happened. */
+export function deleteRefusal(place: Place): string | null {
+  if (place.sideQuest) return place.sideQuest.cards.length ? "Delete its cards first." : null;
+  if (place.camp.state !== "upcoming") return "A camp that has had focus stays on the map.";
+  if (place.camp.cards.length) return "Delete its cards first.";
+  if (place.camp.sideQuests.length) return "Delete its side-quests first.";
+  return null;
+}

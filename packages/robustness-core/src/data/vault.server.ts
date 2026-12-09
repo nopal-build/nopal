@@ -34,10 +34,12 @@ import {
   canWriteToFolderType,
   canonicalFolderType,
   CONTAINER_FOLDER_TYPES,
+  creatorRolesOf,
   isContainerFolderTypeKey,
   isFolderTypePublishable,
   isFolderTypeShareable,
   isKanbanFolderTypeKey,
+  isProjectN03Folder,
   isSpaceFolderTypeKey,
   isSyncFamilyFolderType,
   isSyncFolderTypeKey,
@@ -87,6 +89,10 @@ function getProjectN02Module() {
 let websiteModule: Promise<typeof import("./website.server")> | undefined;
 function getWebsiteModule() {
   return (websiteModule ??= import("./website.server"));
+}
+let projectN03Module: Promise<typeof import("./projectN03.server")> | undefined;
+function getProjectN03Module() {
+  return (projectN03Module ??= import("./projectN03.server"));
 }
 // Same reasoning as the three above: both of these statically import
 // FROM this file already (guideProjectsBoard.server for vault CRUD,
@@ -536,6 +542,12 @@ export async function createVaultFolder(data: {
     const { applyWebsiteShape } = await getWebsiteModule();
     await applyWebsiteShape(folder);
   }
+  // And for a `project-n03` project: its README.md and its first camp,
+  // in focus — see `projectN03.server.ts`.
+  if (!data.deferAutoProvision && folder && isProjectN03Folder(folder) && folder.is_folder_type_root) {
+    const { applyProjectN03Shape } = await getProjectN03Module();
+    await applyProjectN03Shape(folder);
+  }
 
   return folder;
 }
@@ -580,7 +592,7 @@ export async function validateFolderTypeForParent(
   if (isContainerFolderTypeKey(folderType)) {
     const def = CONTAINER_FOLDER_TYPES[folderType];
     if (!canCreateFolderType(folderType, actingRole)) {
-      return `Only a ${def.creatableBy} may create a ${def.label} folder`;
+      return `Only a ${(creatorRolesOf(def) ?? []).join(" or ")} may create a ${def.label} folder`;
     }
     const isProjectsRoot = !parent.parent_folder_id && parent.vault_root_key === "projects";
     if (!isProjectsRoot) {
@@ -1615,8 +1627,11 @@ export async function getAccessibleProjectFolders(
   );
   const reached = (result?.[0] ?? []).map(formatRecord);
   const ids = new Set(reached.map((f) => f._id));
-  // A website is no place to move an entry to (`isWebsiteFolder`).
-  return reached.filter((f) => !!f.parent_folder_id && !ids.has(f.parent_folder_id) && !isWebsiteFolder(f));
+  // A website is no place to move an entry to (`isWebsiteFolder`); nor,
+  // yet, is a `project-n03`.
+  return reached.filter(
+    (f) => !!f.parent_folder_id && !ids.has(f.parent_folder_id) && !isWebsiteFolder(f) && !isProjectN03Folder(f),
+  );
 }
 
 /** Finds a folder's own `README.md` (case-insensitive), owned by `ownerId`

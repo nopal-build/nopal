@@ -15,6 +15,7 @@ import {
 import { canWriteToRoot } from "robustness-core/data/vaultRoots";
 import { canActAsProjectOwner, getProjectRole } from "robustness-core/data/projectSharing.server";
 import { isFileRefLocked, isVaultRootFolder } from "robustness-core/data/vault.types";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 
 export async function action({ request, params }: ActionFunctionArgs) {
   const user = await getUserFromRequest(request);
@@ -42,13 +43,17 @@ export async function action({ request, params }: ActionFunctionArgs) {
   // so THIS folder's own object-level mutations only need the ROOT policy,
   // not the (necessarily stricter) folder-type content policy.
   const isProjectAnchor = folder.is_folder_type_root && folder.folder_type === "project-n02";
+  // A `project-n03` project is owner-writable inside, so it needs no such
+  // carve-out for what it may hold; but the project itself is still its
+  // Guide's to rename, delete or publish, the same as any other project.
+  const isProjectN03Anchor = !!folder.is_folder_type_root && isProjectN03Folder(folder);
 
   // Renaming, deleting or publishing a whole project is its Owner's
   // (ADR-023); being the folder's creator decides nothing. Everything
   // inside it is Owner or Crafter (`canActAsProjectOwner`). 404 either
   // way, so a refusal says nothing about what's here.
   const ownershipOk =
-    isProjectAnchor && folder.vault_root_key === "projects"
+    (isProjectAnchor || isProjectN03Anchor) && folder.vault_root_key === "projects"
       ? !!(await getProjectRole(folder, user._id))?.guiding
       : await canActAsProjectOwner(user._id, folder.human_id, folder._id);
   if (!ownershipOk) {

@@ -36,7 +36,7 @@ import {
 import type { FileRef } from "./vault.types";
 import { parseCreatorRemoved, parseProjectSharing, withProjectSharing, type ProjectSharingEntry } from "./project.types";
 import { CLIENT_ROLE, GUIDING_ROLE, reachesProjectWork } from "./sharingRoles.server";
-import { featuresOf, groupOf, type Feature } from "./features";
+import { featuresForProject, featuresOf, groupOf, type Feature } from "./features";
 import { isLettersFolderType, isWebsiteFolder } from "./vaultFolderTypes";
 import { projectOnHold } from "./planHold.server";
 import { query, formatRecord } from "./generic.server";
@@ -160,7 +160,7 @@ export async function getProjectRole(
   const entry = (await getProjectSharing(projectFolder)).find((e) => e.human === humanId);
   // A name that isn't a group is no role at all.
   if (entry && groupOf(entry.role)) {
-    const role = resolveRole(entry.role);
+    const role = resolveRoleOn(projectFolder, entry.role);
     // Work on hold for money past due: a Client keeps the role (the pay
     // pages and the hold notice read it) but reaches none of the project.
     if (entry.role === CLIENT_ROLE && (await projectOnHold(projectFolder._id))) return { ...role, features: [] };
@@ -168,9 +168,17 @@ export async function getProjectRole(
   }
   if (projectFolder.organization_id) {
     const orgRole = await getOrganizationRole(humanId, projectFolder.organization_id);
-    if (orgRole === GUIDING_ROLE) return resolveRole(GUIDING_ROLE);
+    if (orgRole === GUIDING_ROLE) return resolveRoleOn(projectFolder, GUIDING_ROLE);
   }
   return null;
+}
+
+/** A role name resolved for one project: the group's features there
+ * (`featuresForProject`: a `project-n03` has only some of them so far),
+ * and the two flags read from those. */
+export function resolveRoleOn(projectFolder: Pick<VaultFolder, "folder_type">, role: string): ResolvedProjectRole {
+  const features = featuresForProject(featuresOf(role), projectFolder.folder_type);
+  return { role, features, isOwner: features.includes("edit"), guiding: features.includes("people") };
 }
 
 /** The role name `humanId` holds in a sharing list already in hand. */

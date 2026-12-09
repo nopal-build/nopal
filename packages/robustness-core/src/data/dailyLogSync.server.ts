@@ -28,7 +28,7 @@ import {
   type VaultFolder,
 } from "./vault.server";
 import { getDailyLogCards, listCardEntriesForProject } from "./dailyLog.server";
-import { isWebsiteFolder } from "./vaultFolderTypes";
+import { isProjectN03Folder, isWebsiteFolder } from "./vaultFolderTypes";
 import { extractFileAttachments } from "./sorter.server";
 import {
   authorNames,
@@ -56,6 +56,8 @@ function contentHash(content: string): string {
 export async function ensureProjectSyncsFolder(projectFolder: VaultFolder): Promise<VaultFolder> {
   // A website has no syncs (`isWebsiteFolder`): whatever got here is a bug.
   if (isWebsiteFolder(projectFolder)) throw new Error("A website has no syncs");
+  // Nor does a `project-n03`, yet.
+  if (isProjectN03Folder(projectFolder)) throw new Error("A project-n03 project has no syncs");
   // See `ensureSyncsFolder`'s own doc (vault.server.ts) for why this is
   // shared rather than reimplemented here — this used to have its own
   // copy of the oldest-first + deterministic-id logic, which is exactly
@@ -187,7 +189,7 @@ async function ensureMarksSyncFolder(projectFolder: VaultFolder): Promise<VaultF
  * exactly as it was until somebody marks something.
  */
 export async function syncMarksProjection(projectFolder: VaultFolder): Promise<{ written: number }> {
-  if (isWebsiteFolder(projectFolder)) return { written: 0 };
+  if (isWebsiteFolder(projectFolder) || isProjectN03Folder(projectFolder)) return { written: 0 };
   const marks = await listMarksForProject(projectFolder._id);
   // A project that has never been marked keeps the folder it never had.
   // One that has must be swept even when its last mark is gone, or a file
@@ -315,8 +317,10 @@ export async function runDailyLogSync(
 ): Promise<DailyLogSyncResult> {
   const projectFolder = await getFolderById(projectFolderId);
   if (!projectFolder) throw new Error("Project folder not found");
-  // A website takes no Cards and has no syncs.
-  if (isWebsiteFolder(projectFolder)) return { synced: [], unchanged: [], attachmentsCopied: [], incomplete: [] };
+  // A website takes no Cards and has no syncs; nor does a `project-n03`, yet.
+  if (isWebsiteFolder(projectFolder) || isProjectN03Folder(projectFolder)) {
+    return { synced: [], unchanged: [], attachmentsCopied: [], incomplete: [] };
+  }
 
   const dailyLogsFolder = await ensureDailyLogsSyncFolder(projectFolder);
   const { files: existingFiles } = await listFolderChildren(

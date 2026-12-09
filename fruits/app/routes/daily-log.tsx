@@ -38,7 +38,7 @@ import {
 import { getFolderById } from "robustness-core/data/vault.server";
 import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
 import { getProjectRole, listProjectsFor } from "robustness-core/data/projectSharing.server";
-import { featuresOf } from "robustness-core/data/features";
+import { featuresForProject, featuresOf } from "robustness-core/data/features";
 import { navFor } from "../data/nav.server";
 import { markOwnMutation } from "../hooks/useVaultEvents";
 // Pilot-route tracing, same discipline as `vault.tsx` and the Maker pages
@@ -66,9 +66,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
   );
 
   // Projects for "Add a card": every project whose group gets `dailyLog`
-  // (a Client does; an Observer doesn't write to the project).
+  // (a Client does; an Observer doesn't write to the project), there (a
+  // `project-n03` takes no Cards yet: `featuresForProject`).
   const memberships = await listProjectsFor(user._id);
-  const writable = memberships.filter((m) => featuresOf(m.role).includes("dailyLog"));
+  const writable = memberships.filter((m) => featuresForProject(featuresOf(m.role), m.folder.folder_type).includes("dailyLog"));
   // A Client's project on hold for a missing bank link takes no Cards.
   const held = await Promise.all(writable.map((m) => (m.role === CLIENT_ROLE ? projectOnHold(m.folder._id) : false)));
   const projectFolders = writable.filter((_, i) => !held[i]).map((m) => m.folder);

@@ -1,0 +1,457 @@
+/**
+ * `project-n03`: what a brand new one is given, and reading one back (see
+ * `projectN03.ts` for the layout, `vaultFolderTypes.ts` for the type). A
+ * new project gets a `README.md` and its first camp, Orient, in focus
+ * from the moment the project starts.
+ *
+ * Mirrors `website.server.ts`'s `applyWebsiteShape`, and its import cycle
+ * with `vault.server.ts`: this file imports that one statically, and that
+ * one reaches back here through a lazy `import()` (see the comment above
+ * the lazy imports in `vault.server.ts` for why that matters).
+ */
+
+import { createHash } from "node:crypto";
+import {
+  computeMdUpdate,
+  createFileRef,
+  createVaultFolder,
+  deleteFileRef,
+  deleteVaultFolderCascade,
+  getFileRefById,
+  getFolderById,
+  listFolderChildren,
+  moveVaultFolder,
+  updateFileRef,
+  updateVaultFolder,
+  type VaultFolder,
+} from "./vault.server";
+import { formatRecord, query } from "./generic.server";
+import type { FileRef } from "./vault.types";
+import { withReadmeBody } from "./project.types";
+import {
+  CAMP_FILE,
+  FIRST_CAMP_TITLE,
+  QUEST_FILE,
+  campFile,
+  campFolderName,
+  cardFileName,
+  deleteRefusal,
+  findCard,
+  findPlace,
+  newCardContent,
+  nextCampNumber,
+  nextCardNumber,
+  nextSideQuestNumber,
+  numbered,
+  orderAfterFocus,
+  orderAfterMove,
+  planRenumbering,
+  readProjectN03,
+  sideQuestFolderName,
+  sideQuestRef,
+  withFields,
+  type CampMove,
+  type ProjectN03,
+} from "./projectN03";
+import { isProjectN03Folder } from "./vaultFolderTypes";
+
+const README_NAME = "README.md";
+
+/**
+ * Gives a `project-n03` project what it starts with. Each part is made
+ * only if it is missing: a README if there is none, the first camp if the
+ * project has no camp at all. So it adds nothing to a project that has
+ * moved on from Orient. Does nothing for a folder that isn't a
+ * `project-n03` project itself.
+ */
+export async function applyProjectN03Shape(folder: VaultFolder, now: Date = new Date()): Promise<VaultFolder> {
+  if (!isProjectN03Folder(folder) || !folder.is_folder_type_root) return folder;
+  const { folders, files } = await listFolderChildren(folder.human_id, folder._id);
+
+  if (!files.some((f) => f.name.toLowerCase() === README_NAME.toLowerCase())) {
+    await createFileRef({
+      human_id: folder.human_id,
+      name: README_NAME,
+      content: `# ${folder.name}\n`,
+      content_type: "text/markdown",
+      folder_id: folder._id,
+    });
+  }
+
+  if (!folders.some((f) => numbered(f.name))) {
+    const camp = await createVaultFolder({
+      human_id: folder.human_id,
+      name: campFolderName(0, FIRST_CAMP_TITLE),
+      parent_folder_id: folder._id,
+    });
+    if (!camp) throw new Error("The project's first camp didn't save");
+    await createFileRef({
+      human_id: folder.human_id,
+      name: CAMP_FILE,
+      content: campFile({ title: FIRST_CAMP_TITLE, start: now.toISOString() }),
+      content_type: "text/markdown",
+      folder_id: camp._id,
+    });
+  }
+  return folder;
+}
+
+/**
+ * Reads a `project-n03` project's camps, side-quests and cards
+ * (`readProjectN03`) in three queries whatever its size: the camps, the
+ * side-quests inside them, and the markdown in all of those folders. A
+ * file that has been archived is on its way out and is not read. What
+ * each file says comes back beside the project, by the file's id, for
+ * the page to show the documents of the place being looked at.
+ */
+export async function loadProjectN03(
+  projectFolder: VaultFolder,
+): Promise<{ project: ProjectN03; content: Map<string, string> }> {
+  const humanId = projectFolder.human_id;
+  const childrenOf = async (parentIds: string[]): Promise<VaultFolder[]> => {
+    if (!parentIds.length) return [];
+    const result = await query<[VaultFolder[]]>(
+      `SELECT * FROM vault_folders WHERE human_id = $humanId AND parent_folder_id IN $parentIds`,
+      { humanId, parentIds },
+    );
+    return (result?.[0] ?? []).map(formatRecord);
+  };
+  const camps = await childrenOf([projectFolder._id]);
+  const sideQuests = await childrenOf(camps.map((f) => f._id));
+  const folders = [...camps, ...sideQuests];
+
+  const folderIds = folders.map((f) => f._id);
+  const filesResult = folderIds.length
+    ? await query<[FileRef[]]>(
+        `SELECT id, name, folder_id, content FROM file_refs
+         WHERE human_id = $humanId AND folder_id IN $folderIds
+           AND (archived_at = NONE OR archived_at = null)`,
+        { humanId, folderIds },
+      )
+    : null;
+  const files = (filesResult?.[0] ?? []).map(formatRecord);
+
+  const project = readProjectN03(
+    projectFolder._id,
+    folders.map((f) => ({ id: f._id, name: f.name, parentId: f.parent_folder_id })),
+    files.map((f) => ({ id: f._id, name: f.name, folderId: f.folder_id, content: f.content })),
+  );
+  return { project, content: new Map(files.map((f) => [f._id, f.content ?? ""])) };
+}
+
+// ─── Writing ─────────────────────────────────────────────────────────────────
+//
+// What someone who writes the project's content may change from its page.
+// Each of these reads the project again first and acts only on a place or
+// a card that is in it, so an id from an old page, or from another
+// project, changes nothing. Who may call them is the route's to decide
+// (`edit`, on the viewer's role).
+
+export type ProjectN03Write<T = unknown> = ({ ok: true } & T) | { ok: false; status: 400 | 404 | 409 | 500; error: string };
+
+const GONE: ProjectN03Write<never> = { ok: false, status: 404, error: "That isn't in this project anymore." };
+
+/** Saves a markdown file's new content. Yesterday's words go into its
+ * versions, as with any markdown file saved in the Vault
+ * (`computeMdUpdate`). */
+async function writeContent(file: FileRef, newContent: string): Promise<boolean> {
+  const { content, md_versions } = computeMdUpdate(file, newContent);
+  const content_hash = createHash("sha256").update(content, "utf8").digest("hex");
+  return !!(await updateFileRef(file._id, { content, md_versions, content_hash }));
+}
+
+/** Rewrites what a document says and keeps its front matter, where its
+ * title and a camp's times live. */
+async function writeBody(fileId: string, body: string): Promise<boolean> {
+  const file = await getFileRefById(fileId);
+  return !!file && writeContent(file, withReadmeBody(file.content ?? "", body));
+}
+
+/**
+ * Sets front matter fields of a camp's `camp.md` or a side-quest's
+ * `quest.md` (`fileName`), or takes them out (null), and keeps the rest
+ * of the file. A place with no such file yet is given one, with the
+ * title it already goes by written down.
+ */
+async function writeFields(
+  projectFolder: VaultFolder,
+  place: { id: string; about: string | null; title: string },
+  fileName: string,
+  changes: Record<string, string | null>,
+): Promise<boolean> {
+  if (place.about) {
+    const file = await getFileRefById(place.about);
+    return !!file && writeContent(file, withFields(file.content ?? "", changes));
+  }
+  const created = await createFileRef({
+    human_id: projectFolder.human_id,
+    name: fileName,
+    content: withFields("", { title: place.title, ...changes }),
+    content_type: "text/markdown",
+    folder_id: place.id,
+  });
+  return !!created;
+}
+
+/** Adds a card called `title` to the camp or side-quest whose folder is
+ * `placeId`, numbered one past the project's highest. */
+export async function addCard(
+  projectFolder: VaultFolder,
+  placeId: string,
+  rawTitle: string,
+): Promise<ProjectN03Write<{ cardId: string }>> {
+  const title = rawTitle.trim();
+  if (!title) return { ok: false, status: 400, error: "Give the card a title." };
+  const { project } = await loadProjectN03(projectFolder);
+  const place = findPlace(project, placeId);
+  if (!place) return GONE;
+  const created = await createFileRef({
+    human_id: projectFolder.human_id,
+    name: cardFileName(nextCardNumber(project), title),
+    content: newCardContent(title),
+    content_type: "text/markdown",
+    folder_id: place.sideQuest?.id ?? place.camp.id,
+  });
+  if (!created) return { ok: false, status: 500, error: "The card didn't save. Try again." };
+  return { ok: true, cardId: created._id };
+}
+
+/** Saves what the card `cardId` says. */
+export async function saveCard(projectFolder: VaultFolder, cardId: string, body: string): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  if (!findCard(project, cardId) || !(await writeBody(cardId, body))) return GONE;
+  return { ok: true };
+}
+
+/** Removes the card `cardId`, for good. */
+export async function deleteCard(projectFolder: VaultFolder, cardId: string): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  if (!findCard(project, cardId)) return GONE;
+  await deleteFileRef(cardId);
+  return { ok: true };
+}
+
+/**
+ * Saves the summary of the camp or side-quest whose folder is `placeId`:
+ * what its `camp.md` or `quest.md` says. One that has no such file yet
+ * (a folder made by hand) is given it, with the title it already goes by
+ * written down, so a heading in the summary doesn't rename the place.
+ */
+export async function saveSummary(projectFolder: VaultFolder, placeId: string, body: string): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  const place = findPlace(project, placeId);
+  if (!place) return GONE;
+  const { about, title } = place.sideQuest ?? place.camp;
+  if (about) return (await writeBody(about, body)) ? { ok: true } : GONE;
+  const created = await createFileRef({
+    human_id: projectFolder.human_id,
+    name: place.sideQuest ? QUEST_FILE : CAMP_FILE,
+    // A `quest.md` is written the same way: a title, then what it says.
+    content: campFile({ title }, body),
+    content_type: "text/markdown",
+    folder_id: placeId,
+  });
+  return created ? { ok: true } : { ok: false, status: 500, error: "The summary didn't save. Try again." };
+}
+
+// ─── Changing the map ────────────────────────────────────────────────────────
+//
+// Camps and side-quests: added, renamed, moved, deleted; and focus moved
+// on. What is allowed is decided in `projectN03.ts`, from the project as
+// it is read here, so the page and these agree. A change to the path is
+// several writes (folders renamed, a `camp.md` or two rewritten), one
+// after another; the reader makes sense of a project caught between two
+// of them, and doing the change again finishes it.
+
+const SAVE_FAILED: ProjectN03Write<never> = { ok: false, status: 500, error: "That didn't save. Try again." };
+
+/** Puts the camps in `order` (`planRenumbering`): renames the folders
+ * whose number changed, and rewrites the forks that named them. */
+async function applyOrder(projectFolder: VaultFolder, project: ProjectN03, order: string[]): Promise<void> {
+  const { renames, forks } = planRenumbering(project, order);
+  for (const { id, name } of renames) await updateVaultFolder(id, { name });
+  for (const { campId, from } of forks) {
+    const camp = project.camps.find((c) => c.id === campId);
+    if (camp) await writeFields(projectFolder, camp, CAMP_FILE, { from });
+  }
+}
+
+/** Adds a camp called `title` at the end of the path, still ahead. */
+export async function addCamp(projectFolder: VaultFolder, rawTitle: string): Promise<ProjectN03Write<{ placeId: string }>> {
+  const title = rawTitle.trim();
+  if (!title) return { ok: false, status: 400, error: "Give the camp a name." };
+  const { project } = await loadProjectN03(projectFolder);
+  const folder = await createVaultFolder({
+    human_id: projectFolder.human_id,
+    name: campFolderName(nextCampNumber(project), title),
+    parent_folder_id: projectFolder._id,
+  });
+  if (!folder) return SAVE_FAILED;
+  await createFileRef({
+    human_id: projectFolder.human_id,
+    name: CAMP_FILE,
+    content: campFile({ title }),
+    content_type: "text/markdown",
+    folder_id: folder._id,
+  });
+  return { ok: true, placeId: folder._id };
+}
+
+/**
+ * Renames the camp `campId`, and says which side-quest it came out of
+ * (`fromSideQuestId`, a side-quest of another camp) or that it came out
+ * of none (null). Its folder is renamed to match its new name.
+ */
+export async function editCamp(
+  projectFolder: VaultFolder,
+  campId: string,
+  rawTitle: string,
+  fromSideQuestId: string | null,
+): Promise<ProjectN03Write> {
+  const title = rawTitle.trim();
+  if (!title) return { ok: false, status: 400, error: "Give the camp a name." };
+  const { project } = await loadProjectN03(projectFolder);
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp) return GONE;
+
+  let from: string | null = null;
+  if (fromSideQuestId) {
+    const source = findPlace(project, fromSideQuestId);
+    if (!source?.sideQuest || source.camp.id === campId) return GONE;
+    from = sideQuestRef({ camp: source.camp.number, sideQuest: source.sideQuest.number });
+  }
+  if (!(await writeFields(projectFolder, camp, CAMP_FILE, { title, from }))) return SAVE_FAILED;
+  const name = campFolderName(camp.number, title);
+  if (name !== camp.folderName) await updateVaultFolder(camp.id, { name });
+  return { ok: true };
+}
+
+/** Moves the camp `campId` one place along the path (`campMoves`). */
+export async function moveCamp(projectFolder: VaultFolder, campId: string, direction: CampMove): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  if (!project.camps.some((c) => c.id === campId)) return GONE;
+  const order = orderAfterMove(project, campId, direction);
+  if (!order) return { ok: false, status: 409, error: "That camp can't move there." };
+  await applyOrder(projectFolder, project, order);
+  return { ok: true };
+}
+
+/**
+ * Moves focus on to the camp `campId`: it starts now, the camp that had
+ * focus ends now, and it comes to stand right after that one on the path
+ * (`orderAfterFocus`). Only to a camp still ahead; there is no going
+ * back. The new camp is started before the old one is ended, so a write
+ * that fails in between leaves two camps in focus, which reads as the
+ * new one (`focusCamp`), never none.
+ */
+export async function moveFocus(projectFolder: VaultFolder, campId: string, now: Date = new Date()): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp) return GONE;
+  const order = orderAfterFocus(project, campId);
+  if (!order) return { ok: false, status: 409, error: "Focus only moves on to a camp that hasn't had it." };
+
+  const at = now.toISOString();
+  if (!(await writeFields(projectFolder, camp, CAMP_FILE, { start: at }))) return SAVE_FAILED;
+  for (const had of project.camps.filter((c) => c.state === "focus")) {
+    await writeFields(projectFolder, had, CAMP_FILE, { end: at });
+  }
+  await applyOrder(projectFolder, project, order);
+  return { ok: true };
+}
+
+/** Adds a side-quest called `title` to the camp `campId`. */
+export async function addSideQuest(
+  projectFolder: VaultFolder,
+  campId: string,
+  rawTitle: string,
+): Promise<ProjectN03Write<{ placeId: string }>> {
+  const title = rawTitle.trim();
+  if (!title) return { ok: false, status: 400, error: "Give the side-quest a name." };
+  const { project } = await loadProjectN03(projectFolder);
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp) return GONE;
+  const folder = await createVaultFolder({
+    human_id: projectFolder.human_id,
+    name: sideQuestFolderName(nextSideQuestNumber(camp), title),
+    parent_folder_id: camp.id,
+  });
+  if (!folder) return SAVE_FAILED;
+  await createFileRef({
+    human_id: projectFolder.human_id,
+    name: QUEST_FILE,
+    content: campFile({ title }),
+    content_type: "text/markdown",
+    folder_id: folder._id,
+  });
+  return { ok: true, placeId: folder._id };
+}
+
+/**
+ * Renames the side-quest `sideQuestId` and, if `toCampId` is another
+ * camp, moves it there: its folder goes into that camp's, numbered after
+ * the side-quests already there, and the camp it led to (if any) is told
+ * where it is now.
+ */
+export async function editSideQuest(
+  projectFolder: VaultFolder,
+  sideQuestId: string,
+  rawTitle: string,
+  toCampId: string,
+): Promise<ProjectN03Write> {
+  const title = rawTitle.trim();
+  if (!title) return { ok: false, status: 400, error: "Give the side-quest a name." };
+  const { project } = await loadProjectN03(projectFolder);
+  const place = findPlace(project, sideQuestId);
+  const to = project.camps.find((c) => c.id === toCampId);
+  if (!place?.sideQuest || !to) return GONE;
+  const sideQuest = place.sideQuest;
+
+  if (!(await writeFields(projectFolder, sideQuest, QUEST_FILE, { title }))) return SAVE_FAILED;
+  const moving = to.id !== place.camp.id;
+  const number = moving ? nextSideQuestNumber(to) : sideQuest.number;
+  if (moving) {
+    const [folder, parent] = await Promise.all([getFolderById(sideQuest.id), getFolderById(to.id)]);
+    if (!folder || !parent) return GONE;
+    await moveVaultFolder(folder, parent);
+  }
+  const name = sideQuestFolderName(number, title);
+  if (name !== sideQuest.folderName) await updateVaultFolder(sideQuest.id, { name });
+  if (moving && sideQuest.ledTo) {
+    const led = project.camps.find((c) => c.id === sideQuest.ledTo);
+    if (led) await writeFields(projectFolder, led, CAMP_FILE, { from: sideQuestRef({ camp: to.number, sideQuest: number }) });
+  }
+  return { ok: true };
+}
+
+/**
+ * Deletes the camp or side-quest whose folder is `placeId`, when it can
+ * be (`deleteRefusal`): with its summary, for good. A camp that came out
+ * of a deleted side-quest no longer says so; the camps after a deleted
+ * camp close up. Comes back with the camp to look at next: a deleted
+ * side-quest's camp, or none.
+ */
+export async function deletePlace(
+  projectFolder: VaultFolder,
+  placeId: string,
+): Promise<ProjectN03Write<{ campId: string | null }>> {
+  const { project } = await loadProjectN03(projectFolder);
+  const place = findPlace(project, placeId);
+  if (!place) return GONE;
+  const refusal = deleteRefusal(place);
+  if (refusal) return { ok: false, status: 409, error: refusal };
+
+  if (place.sideQuest) {
+    const led = project.camps.find((c) => c.id === place.sideQuest!.ledTo);
+    if (led) await writeFields(projectFolder, led, CAMP_FILE, { from: null });
+    await deleteVaultFolderCascade(place.sideQuest.id);
+    return { ok: true, campId: place.camp.id };
+  }
+  await deleteVaultFolderCascade(place.camp.id);
+  await applyOrder(
+    projectFolder,
+    project,
+    project.camps.filter((c) => c.id !== place.camp.id).map((c) => c.id),
+  );
+  return { ok: true, campId: null };
+}

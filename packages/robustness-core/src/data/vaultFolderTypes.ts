@@ -48,6 +48,16 @@
  *    project. `README.md` doubles as both the project's Sharing Roles doc
  *    (same as always) AND the site's homepage.
  *
+ *    `project-n03` is a project laid out as a path of camps (see
+ *    `projectN03.ts`): each camp a `<n>-<slug>/` folder holding a `camp.md`
+ *    and its cards, shown at `/project-n03/:id`. Like `website` it is
+ *    chosen explicitly when the project is started (`startProject`), only
+ *    by staff for now (`creatableBy`), and is `writable: "owner"`: its
+ *    Guides and Crafters write it through the ordinary vault routes and
+ *    GraphLog never touches it. It carries none of `project-n02`'s
+ *    machinery yet (no skills, syncs, graph, letters, Cards or budget), so
+ *    no Space type may be created inside one.
+ *
  * 1. Space types (`SpaceFolderTypeKey`) — `skills`, `syncs`, `graph` and
  *    `letters` (stored as `deliverables` before 2026-10-27, see
  *    `LegacyLettersFolderTypeKey`).
@@ -116,7 +126,7 @@
 
 import type { Role } from "./humans.server";
 
-export type ContainerFolderTypeKey = "project-n02" | "website";
+export type ContainerFolderTypeKey = "project-n02" | "website" | "project-n03";
 
 /** `deliverables` is the name `letters` was stored under until
  * 2026-10-27. Production's one such folder was rewritten that day and the
@@ -181,11 +191,12 @@ export type VaultFolderTypeDef = {
   /** Restricts who may CREATE a NEW folder of this type at all — separate
    * from `writable` (which gates writing CONTENT once a folder already
    * exists). Omit for "anyone who could otherwise create a folder here" —
-   * the normal case. Only `website` uses this today (`"Super"`): creating
+   * the normal case. `website` uses this (`"Super"`): creating
    * one is rare/deliberate, but once created it's an ordinary
    * Sharing-Roles-gated project like any other, unrestricted by platform
-   * role — see `canCreateFolderType` below. */
-  creatableBy?: Role;
+   * role — see `canCreateFolderType` below. `project-n03` lists both
+   * staff roles while it is being built. */
+  creatableBy?: Role | readonly Role[];
   /** An old stored name for another type: read as that type, never
    * offered or created. `letters` was stored as `deliverables` before
    * 2026-10-27. */
@@ -302,6 +313,20 @@ export const CONTAINER_FOLDER_TYPES: Record<ContainerFolderTypeKey, VaultFolderT
     shareable: true,
     publishable: false,
     creatableBy: "Super",
+  },
+  // `project-n03` — a project as a path of camps (`projectN03.ts`,
+  // `projectN03.server.ts`), shown at `/project-n03/:id`. Owner-writable
+  // like `website`: no GraphLog, and nothing of `project-n02`'s carried
+  // over yet (`PROJECT_N03_FEATURES`, `features.ts`). Staff start one, in
+  // the Maker, until it is ready for every Guide.
+  "project-n03": {
+    label: "Project N03",
+    description:
+      "A project as a path of camps. Each camp is a numbered folder with a camp.md summary and its cards; side-quests branch off a camp.",
+    writable: "owner",
+    shareable: true,
+    publishable: false,
+    creatableBy: ["Super", "Admin"],
   },
 };
 
@@ -421,7 +446,8 @@ export function isSyncFamilyFolderType(
 
 /** Whether `role` may CREATE a brand new folder of type `folderType` at
  * all — separate from `canWriteToFolderType` (content, once it exists).
- * Types with no `creatableBy` (everything except `website` today) are
+ * Types with no `creatableBy` (everything except `website` and
+ * `project-n03` today) are
  * unrestricted here — still subject to the normal context/singleton
  * checks in `validateFolderTypeForParent`. An unrecognized type fails
  * closed, same philosophy as the other predicates in this file. */
@@ -431,9 +457,15 @@ export function canCreateFolderType(
 ): boolean {
   if (!folderType) return true;
   if (!isVaultFolderTypeKey(folderType)) return false;
-  const def = VAULT_FOLDER_TYPES[folderType];
-  if (!def.creatableBy) return true;
-  return role === def.creatableBy;
+  const creators = creatorRolesOf(VAULT_FOLDER_TYPES[folderType]);
+  return !creators || creators.includes(role);
+}
+
+/** The platform roles that may create a folder of this type, or null when
+ * anyone who could otherwise create a folder there may. */
+export function creatorRolesOf(def: VaultFolderTypeDef): readonly Role[] | null {
+  if (!def.creatableBy) return null;
+  return typeof def.creatableBy === "string" ? [def.creatableBy] : def.creatableBy;
 }
 
 /** Whether `role` may write (create/edit/delete folders or files) into a
@@ -486,4 +518,13 @@ export function isFolderTypePublishable(
  * runs, Cards, dashboard tile or project page. */
 export function isWebsiteFolder(folder: { folder_type?: string | null }): boolean {
   return folder.folder_type === "website";
+}
+
+/** A `project-n03` project, or a folder inside one (the type is
+ * inherited). It sits under `projects` and has people like any project,
+ * but nothing of `project-n02`'s machinery yet, so wherever a website is
+ * turned away from that machinery this is too. Each such check is its own
+ * line, to be lifted one at a time as a feature is brought over. */
+export function isProjectN03Folder(folder: { folder_type?: string | null }): boolean {
+  return folder.folder_type === "project-n03";
 }
