@@ -14,6 +14,8 @@ import { parse as parseYaml } from "yaml";
 type Folder = { _id: string; name: string; parent_folder_id: string | null };
 type File = { _id: string; name: string; folder_id: string; content: string; updated_at: string; md_versions: unknown[]; archived_at?: string | null };
 const db: { folders: Folder[]; files: File[] } = { folders: [], files: [] };
+/** How many files have been made, so each gets an id no other ever had. */
+let made = 0;
 const raw = <T extends { _id: string }>(tb: string, record: T) => ({ ...record, id: { tb, id: record._id } });
 
 vi.mock("robustness-core/data/generic.server", async (importOriginal) => {
@@ -37,7 +39,7 @@ vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
     ...actual,
     getFileRefById: vi.fn(async (id: string) => db.files.find((f) => f._id === id)),
     createFileRef: vi.fn(async (data: { name: string; content: string; folder_id: string }) => {
-      const file = { _id: `new-${db.files.length}`, name: data.name, content: data.content, folder_id: data.folder_id, updated_at: NOW, md_versions: [] };
+      const file = { _id: `new-${made++}`, name: data.name, content: data.content, folder_id: data.folder_id, updated_at: NOW, md_versions: [] };
       db.files.push(file);
       return file;
     }),
@@ -54,7 +56,7 @@ vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
 });
 
 const { addCard, deleteCard, loadProjectN03, saveCard, saveSummary } = await import("robustness-core/data/projectN03.server");
-const { cardFileName, documentBody, findCard, newCardContent, nextCardNumber, readProjectN03 } = await import("robustness-core/data/projectN03");
+const { documentBody, findCard, nextCardNumber, readProjectN03 } = await import("robustness-core/data/projectN03");
 const { splitFrontmatter } = await import("robustness-core/data/project.types");
 const { PlaceContent } = await import("../components/project-n03/PlaceContent");
 
@@ -86,13 +88,13 @@ beforeEach(() => {
   ];
   db.files = [
     file("orient-camp", "camp.md", "orient", ORIENT_CAMP),
-    file("c1", "1-getting-set-up.md", "orient", "# Getting set up\n\nFirst notes.\n"),
-    file("c4", "4-samples.md", "wander", "---\ntitle: Soil samples\nkind: field\n---\nSix cores.\n"),
+    file("c1", "project-card-1.md", "orient", "# Getting set up\n\nFirst notes.\n"),
+    file("c4", "project-card-4.md", "wander", "---\nkind: field\nplace: creek\n---\nSix cores.\n"),
     file("wander-quest", "quest.md", "wander", "---\ntitle: A wander\n---\n"),
     file("design-camp", "camp.md", "design", DESIGN_CAMP),
-    file("c7", "7-open-questions.md", "design", "What is still unknown.\n"),
-    file("c9", "9-gone.md", "design", "# Archived\n", { archived_at: NOW }),
-    file("x1", "30-theirs.md", "elsewhere", "# Theirs\n"),
+    file("c7", "project-card-7.md", "design", "What is still unknown.\n"),
+    file("c9", "project-card-9.md", "design", "# Archived\n", { archived_at: NOW }),
+    file("x1", "project-card-30.md", "elsewhere", "# Theirs\n"),
   ];
 });
 
@@ -108,60 +110,77 @@ describe("what loadProjectN03 hands back", () => {
   });
 });
 
-describe("a card's number, name and first words", () => {
-  it("a new card is one past the highest in the project, wherever that card is kept", async () => {
+describe("a card's number and words", () => {
+  it("a new card is one past the highest in the project, wherever that card is kept; the first is card 0", async () => {
     const { project } = await loadProjectN03(PROJECT);
     // 7 in a camp, 4 in a side-quest, 1 in another camp.
     expect(nextCardNumber(project)).toBe(8);
-    expect(nextCardNumber(readProjectN03("p", [{ id: "a", name: "0-a", parentId: "p" }], []))).toBe(1);
-    expect(nextCardNumber({ camps: [] })).toBe(1);
-  });
-
-  it("its file is its number and its title's slug; it opens with its title as a heading", () => {
-    expect(cardFileName(12, "Site Photos, north side")).toBe("12-site-photos-north-side.md");
-    expect(cardFileName(3, "???")).toBe("3.md");
-    expect(newCardContent("Site photos")).toBe("# Site photos\n");
+    expect(nextCardNumber(readProjectN03("p", [{ id: "a", name: "0-a", parentId: "p" }], []))).toBe(0);
+    expect(nextCardNumber({ camps: [] })).toBe(0);
   });
 
   it("a document's body is what is left without its front matter", () => {
-    expect(documentBody("---\ntitle: Soil samples\n---\nSix cores.\n")).toBe("Six cores.\n");
+    expect(documentBody("---\nkind: field\n---\nSix cores.\n")).toBe("Six cores.\n");
     expect(documentBody("# Just words\n")).toBe("# Just words\n");
     expect(documentBody(null)).toBe("");
   });
 
   it("a card is found by its file's id, in a camp or a side-quest; a camp.md is not a card", async () => {
     const { project } = await loadProjectN03(PROJECT);
-    expect(findCard(project, "c7")?.title).toBe("Open questions");
-    expect(findCard(project, "c4")?.title).toBe("Soil samples");
+    expect(findCard(project, "c7")).toEqual({ id: "c7", number: 7 });
+    expect(findCard(project, "c4")).toEqual({ id: "c4", number: 4 });
     expect(findCard(project, "orient-camp")).toBeNull();
     expect(findCard(project, "x1")).toBeNull();
   });
 });
 
 describe("addCard", () => {
-  it("puts a numbered card in the camp, named and opened with its title", async () => {
-    const result = await addCard(PROJECT, "design", "  Window suppliers ");
+  it("puts a numbered card in the camp, saying just what was written, after the cards already there", async () => {
+    const result = await addCard(PROJECT, "design", "Three suppliers quoted.\n\n- Alpine\n");
     expect(result).toMatchObject({ ok: true });
     const made = stored((result as { cardId: string }).cardId)!;
-    expect(made).toMatchObject({ name: "8-window-suppliers.md", folder_id: "design", content: "# Window suppliers\n" });
+    expect(made).toMatchObject({ name: "project-card-8.md", folder_id: "design", content: "Three suppliers quoted.\n\n- Alpine\n" });
 
     const { project } = await loadProjectN03(PROJECT);
-    expect(project.camps[1].cards.map((c) => [c.number, c.title])).toEqual([
-      [8, "Window suppliers"],
-      [7, "Open questions"],
-    ]);
+    expect(project.camps[1].cards.map((c) => c.number)).toEqual([7, 8]);
+  });
+
+  it("leaves off the blank lines before the first word, and nothing else", async () => {
+    const result = await addCard(PROJECT, "design", "\n  \n\n  Indented start.\n\nSecond paragraph.\n\n");
+    expect(stored((result as { cardId: string }).cardId)!.content).toBe("  Indented start.\n\nSecond paragraph.\n\n");
   });
 
   it("puts it in the side-quest when that is the place, and the next one is numbered after it", async () => {
     const first = await addCard(PROJECT, "wander", "Creek crossing");
-    expect(stored((first as { cardId: string }).cardId)).toMatchObject({ name: "8-creek-crossing.md", folder_id: "wander" });
+    expect(stored((first as { cardId: string }).cardId)).toMatchObject({ name: "project-card-8.md", folder_id: "wander" });
     const second = await addCard(PROJECT, "orient", "Next");
-    expect(stored((second as { cardId: string }).cardId)).toMatchObject({ name: "9-next.md", folder_id: "orient" });
+    expect(stored((second as { cardId: string }).cardId)).toMatchObject({ name: "project-card-9.md", folder_id: "orient" });
   });
 
-  it("wants a title, and a place that is in this project", async () => {
+  it("a project's first card is project-card-0.md, and each one after is one past the highest there is", async () => {
+    db.files = db.files.filter((f) => !/^project-card-/.test(f.name) || f.folder_id === "elsewhere");
+    const name = async (placeId: string, body: string) => {
+      const result = await addCard(PROJECT, placeId, body);
+      return { id: (result as { cardId: string }).cardId, name: stored((result as { cardId: string }).cardId)!.name };
+    };
+    const zero = await name("orient", "The first.");
+    const one = await name("design", "The second.");
+    expect([zero.name, one.name]).toEqual(["project-card-0.md", "project-card-1.md"]);
+
+    // An earlier card deleted leaves a gap; the numbers go on from the highest.
+    await deleteCard(PROJECT, zero.id);
+    const two = await name("orient", "The third.");
+    expect(two.name).toBe("project-card-2.md");
+
+    // The newest card deleted gives its number back to the next one.
+    await deleteCard(PROJECT, two.id);
+    expect((await name("wander", "The third, again.")).name).toBe("project-card-2.md");
+  });
+
+  it("wants something written, and a place that is in this project", async () => {
     const before = db.files.length;
-    expect(await addCard(PROJECT, "design", "   ")).toMatchObject({ ok: false, status: 400 });
+    expect(await addCard(PROJECT, "design", "   \n")).toMatchObject({ ok: false, status: 400 });
+    expect(await addCard(PROJECT, "design", "")).toMatchObject({ ok: false, status: 400 });
     expect(await addCard(PROJECT, "elsewhere", "Sneaky")).toMatchObject({ ok: false, status: 404 });
     expect(await addCard(PROJECT, "c7", "On a card")).toMatchObject({ ok: false, status: 404 });
     expect(await addCard(PROJECT, "proj", "On the project")).toMatchObject({ ok: false, status: 404 });
@@ -173,7 +192,7 @@ describe("saveCard", () => {
   it("rewrites what the card says and keeps its front matter", async () => {
     expect(await saveCard(PROJECT, "c4", "Eight cores now.\n")).toEqual({ ok: true });
     const saved = stored("c4")!;
-    expect(meta(saved.content)).toEqual({ title: "Soil samples", kind: "field" });
+    expect(meta(saved.content)).toEqual({ kind: "field", place: "creek" });
     expect(documentBody(saved.content)).toBe("Eight cores now.\n");
     expect((saved as unknown as { content_hash: string }).content_hash).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -257,9 +276,9 @@ describe("saveSummary", () => {
 
 describe("the content area as drawn", () => {
   const cards = [
-    { id: "c7", number: 7, heading: "Open questions", body: "What is still unknown.\n" },
-    { id: "c6", number: 6, heading: null, body: "# A sketch of the plan\n\nPencil on trace.\n" },
-    { id: "c5", number: 5, heading: null, body: "" },
+    { id: "c5", number: 5, body: "" },
+    { id: "c6", number: 6, body: "# A sketch of the plan\n\nPencil on trace.\n" },
+    { id: "c7", number: 7, body: "What is still unknown.\n" },
   ];
   function render(props: { summary?: string; cards?: typeof cards; canEdit: boolean }) {
     const element = <PlaceContent placeId="design" summary={props.summary ?? "Drawing the **house**.\n"} cards={props.cards ?? cards} canEdit={props.canEdit} />;
@@ -270,18 +289,18 @@ describe("the content area as drawn", () => {
   it("the summary comes first, then each card on a sheet of its own, in the order given", () => {
     const html = render({ canEdit: false });
     expect(html).toContain("<strong>house</strong>");
-    expect(html.indexOf("data-n03-summary")).toBeLessThan(html.indexOf('data-n03-card="c7"'));
-    expect(html.indexOf('data-n03-card="c7"')).toBeLessThan(html.indexOf('data-n03-card="c6"'));
-    expect(html.indexOf('data-n03-card="c6"')).toBeLessThan(html.indexOf('data-n03-card="c5"'));
-    expect(html).toContain("Card 7");
+    expect(html.indexOf("data-n03-summary")).toBeLessThan(html.indexOf('data-n03-card="c5"'));
+    expect(html.indexOf('data-n03-card="c5"')).toBeLessThan(html.indexOf('data-n03-card="c6"'));
+    expect(html.indexOf('data-n03-card="c6"')).toBeLessThan(html.indexOf('data-n03-card="c7"'));
     expect(html).toContain("What is still unknown.");
     expect(html).toContain("Pencil on trace.");
   });
 
-  it("a card's title is over it only when its own words don't open with it", () => {
+  it("a card goes by its number, with no title over what it says", () => {
     const html = render({ canEdit: false });
-    expect(html).toMatch(/<h3[^>]*>Open questions<\/h3>/);
-    expect(html).not.toMatch(/<h3[^>]*>A sketch of the plan<\/h3>/);
+    for (const number of [5, 6, 7]) expect(html).toContain(`Card ${number}`);
+    expect(html).not.toContain("<h3");
+    // A heading written on the card is part of what it says.
     expect(html).toContain("A sketch of the plan");
   });
 
@@ -292,18 +311,23 @@ describe("the content area as drawn", () => {
     expect(bare).toContain("No cards here yet.");
   });
 
-  it("someone who writes the project gets Edit on every sheet, Delete on a card, and the new-card form", () => {
+  it("someone who writes the project gets Edit on every sheet and Delete on a card", () => {
     const html = render({ canEdit: true });
     expect(html.match(/>Edit</g)).toHaveLength(4);
     expect(html.match(/>Delete</g)).toHaveLength(3);
-    expect(html).toContain("data-n03-add-card");
-    expect(html).toContain("Add card");
+  });
+
+  it("nothing in it adds a card: that is the action bar's, and there is no sheet to write on until it is asked for", () => {
+    const html = render({ canEdit: true });
+    expect(html).not.toContain("data-n03-new-card");
+    expect(html).not.toContain("<input");
+    expect(html).not.toMatch(/Add a? ?card/);
   });
 
   it("someone who only reads gets none of them", () => {
     const html = render({ canEdit: false });
     expect(html).not.toContain(">Edit<");
     expect(html).not.toContain(">Delete<");
-    expect(html).not.toContain("data-n03-add-card");
+    expect(html).not.toContain("data-n03-new-card");
   });
 });

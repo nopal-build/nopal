@@ -2,15 +2,17 @@
  * Reading a `project-n03` project (`readProjectN03`, `projectN03.ts`) and
  * drawing its map (`mapLayout.ts`, `ProjectMap.tsx`). The project read
  * here is O.No-OS's own test project (`test_project/`, `src/project.rs`),
- * file for file, with one difference: which camp is in focus is said by
- * each camp's `start` and `end`, not by a `current` in `project.md`.
+ * camp for camp, with two differences: which camp is in focus is said by
+ * each camp's `start` and `end`, not by a `current` in `project.md`; and
+ * a card is a `project-card-<number>.md`, with no title of its own.
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import {
   campState,
-  cardName,
+  cardFileName,
+  cardNumber,
   findPlace,
   firstHeading,
   focusCamp,
@@ -60,26 +62,26 @@ const IN_FOCUS = "start: 2026-11-15T09:00:00.000Z\n";
 const TEST_PROJECT: Record<string, string> = {
   "README.md": "# Test Project\n",
   "0-base-camp/camp.md": camp("Base camp", REACHED_0) + "Where the project starts.\n",
-  "0-base-camp/1-getting-set-up.md": "# Getting set up\n",
+  "0-base-camp/project-card-1.md": "# Getting set up\n",
   "1-layout/camp.md": camp("Layout basics", REACHED_1) + "Boxes, units and where things go.\n",
-  "1-layout/2-grid.md": "# Grid\nNotes on the grid.\n",
-  "1-layout/3-anchor-points.md": "# Anchor points\n",
+  "1-layout/project-card-2.md": "# Grid\nNotes on the grid.\n",
+  "1-layout/project-card-3.md": "# Anchor points\n",
   "1-layout/letter-1-the-grid-is-settled.md": "---\ntitle: The grid is settled\n---\nDear everyone,\n",
   "1-layout/side-1-colour-study/quest.md": "---\ntitle: Colour study\n---\n",
-  "1-layout/side-1-colour-study/4-palette.md": "# Palette\n",
+  "1-layout/side-1-colour-study/project-card-4.md": "# Palette\n",
   // No title in its front matter: titled by its first heading.
   "2-rails/camp.md": `---\n${REACHED_2}---\n# The rail system\nThis camp's title comes from this heading.\n`,
   "2-rails/side-1-file-layout/quest.md": "---\ntitle: File layout\n---\nHow documents could sit in folders. This is what led to camp 3.\n",
-  "2-rails/side-1-file-layout/5-folder-naming.md": "# Folder naming\n",
+  "2-rails/side-1-file-layout/project-card-5.md": "# Folder naming\n",
   // No `quest.md`: titled by its folder name.
   "2-rails/side-2-font-fallback/.gitkeep": "",
   "3-project-map/camp.md": camp("Project map", IN_FOCUS, "from: 2/side-1\n") + "Draw the path through the camps.\n",
-  "3-project-map/6-map-sketch.md": "---\ntitle: A sketch of the map\n---\n",
-  "3-project-map/7-open-questions.md": "What is still unknown.\n",
-  "3-project-map/9-nodes-and-lines.md": "# Nodes and lines\n",
+  "3-project-map/project-card-6.md": "---\ntitle: A sketch of the map\n---\n",
+  "3-project-map/project-card-7.md": "What is still unknown.\n",
+  "3-project-map/project-card-9.md": "# Nodes and lines\n",
   "3-project-map/side-1-map-icons/.gitkeep": "",
   "4-sync/camp.md": camp("Sync") + "Planned, but already being prepared.\n",
-  "4-sync/8-early-ideas.md": "# Early ideas\nWork done before the camp is started.\n",
+  "4-sync/project-card-8.md": "# Early ideas\nWork done before the camp is started.\n",
   "5-export/camp.md": camp("Export"),
 };
 
@@ -133,13 +135,14 @@ describe("reading a project's camps", () => {
   it("what doesn't fit the names is passed over", () => {
     const project = read({
       "README.md": "# A project\n",
-      "3-stray-card.md": "A numbered file beside the camps is not a camp.\n",
+      "3-stray.md": "A numbered file beside the camps is not a camp.\n",
+      "project-card-0.md": "A card beside the camps is in no camp.\n",
       "_backpack/0.md": "---\ncard: 5\n---\n",
       "notes/camp.md": camp("Not numbered"),
       "side-1-nowhere/quest.md": "A side-quest outside a camp.\n",
       "0-start/camp.md": camp("Start", IN_FOCUS),
       "0-start/side-quest/quest.md": "No number.\n",
-      "0-start/drafts/1-inside.md": "A card in a folder that is not a side-quest.\n",
+      "0-start/drafts/project-card-1.md": "A card in a folder that is not a side-quest.\n",
     });
     expect(project.camps.map((c) => c.title)).toEqual(["Start"]);
     expect(project.camps[0].sideQuests).toEqual([]);
@@ -153,34 +156,47 @@ describe("reading a project's camps", () => {
 });
 
 describe("reading a project's cards", () => {
-  it("cards are listed newest first and titled by what they have", () => {
+  it("cards are listed in the order they were made, each by its number and nothing else", () => {
     const project = read(TEST_PROJECT);
-    expect(project.camps[3].cards.map((c) => [c.number, c.title, c.id])).toEqual([
-      [9, "Nodes and lines", "3-project-map/9-nodes-and-lines.md"],
-      // Neither front matter nor a heading: its file name.
-      [7, "Open questions", "3-project-map/7-open-questions.md"],
-      // Front matter title.
-      [6, "A sketch of the map", "3-project-map/6-map-sketch.md"],
+    expect(project.camps[3].cards).toEqual([
+      { number: 6, id: "3-project-map/project-card-6.md" },
+      { number: 7, id: "3-project-map/project-card-7.md" },
+      { number: 9, id: "3-project-map/project-card-9.md" },
     ]);
     // A camp still ahead can already hold cards.
     expect(project.camps[4].cards.map((c) => c.number)).toEqual([8]);
     // `camp.md` is not a card.
     expect(project.camps[0].cards).toHaveLength(1);
     // Nor is a letter.
-    expect(project.camps[1].cards.map((c) => c.number)).toEqual([3, 2]);
+    expect(project.camps[1].cards.map((c) => c.number)).toEqual([2, 3]);
   });
 
-  it("a card needs a number and no more; one with nothing to be called by goes by it", () => {
-    expect(cardName("12-some-words")).toEqual({ number: 12, slug: "some-words" });
-    expect(cardName("12")).toEqual({ number: 12, slug: "" });
-    expect(cardName("camp")).toBeNull();
-    expect(cardName("letter-1-first")).toBeNull();
-
-    const project = read({ "0-start/7.md": "No heading.\n", "0-start/8.md": "# Eight\n", "0-start/9-photo.jpg": "", "0-start/notes.md": "" });
-    expect(project.camps[0].cards.map((c) => c.title)).toEqual(["Eight", "Card 7"]);
+  it("number order is not name order: card 10 comes after card 9", () => {
+    const project = read({ "0-start/project-card-10.md": "", "0-start/project-card-9.md": "", "0-start/project-card-0.md": "" });
+    expect(project.camps[0].cards.map((c) => c.number)).toEqual([0, 9, 10]);
   });
 
-  it("a document is called by its title, else its first heading, else its name made readable", () => {
+  it("a card is a project-card-<number>.md, and no other file is one", () => {
+    expect(cardFileName(0)).toBe("project-card-0.md");
+    expect(cardFileName(12)).toBe("project-card-12.md");
+    expect(cardNumber("project-card-0.md")).toBe(0);
+    expect(cardNumber("project-card-12.md")).toBe(12);
+    expect(cardNumber(cardFileName(37))).toBe(37);
+    for (const name of ["12-some-words.md", "12.md", "camp.md", "quest.md", "letter-1-first.md", "project-card-.md", "project-card-x.md", "project-card-3.txt", "project-card-3", "my-project-card-3.md"]) {
+      expect(cardNumber(name)).toBeNull();
+    }
+
+    const project = read({
+      "0-start/7.md": "A numbered file, as cards once were.\n",
+      "0-start/8-notes.md": "# Eight\n",
+      "0-start/project-card-9.md": "# Nine\n",
+      "0-start/project-card-10.jpg": "",
+      "0-start/notes.md": "",
+    });
+    expect(project.camps[0].cards).toEqual([{ number: 9, id: "0-start/project-card-9.md" }]);
+  });
+
+  it("a camp or side-quest is called by its title, else its first heading, else its name made readable", () => {
     expect(firstHeading("Intro\n\n## Second level\n# First level\n")).toBe("Second level");
     expect(firstHeading("#\n#   \n### Real one\n")).toBe("Real one");
     expect(firstHeading("No headings here.\n")).toBeNull();

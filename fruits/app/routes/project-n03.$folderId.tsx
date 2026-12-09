@@ -1,10 +1,12 @@
 // app/routes/project-n03.$folderId.tsx
-// A `project-n03` project's page (`projectN03.ts`): its map of camps, the
-// cards of the camp looked at, and the backpack. For now it is the map,
-// read only, and under it what the place being looked at holds: its
-// summary, then its cards. Anyone with a group on the project opens it;
-// anyone else gets the same 404 as a project that doesn't exist, and so
-// does a project of another kind.
+// A `project-n03` project's page (`projectN03.ts`): its map of camps;
+// under it what the place being looked at holds, its summary and then
+// its cards; and the backpack, floating at the bottom right, the same
+// wherever on the map one is (a mock for now: `Backpack.tsx`). Beside the
+// backpack, for someone who writes the project, is the action bar
+// (`ActionBar.tsx`): the things to do on the place looked at. Anyone
+// with a group on the project opens it; anyone else gets the same 404 as
+// a project that doesn't exist, and so does a project of another kind.
 //
 // Whoever writes the project's content (`edit`: a Guide or a Crafter)
 // edits the summary and adds, edits and deletes cards here, and changes
@@ -42,9 +44,11 @@ import {
   saveCard,
   saveSummary,
 } from "robustness-core/data/projectN03.server";
-import { documentBody, findPlace, firstHeading, openingCamp, type Place } from "robustness-core/data/projectN03";
+import { documentBody, findPlace, openingCamp, type Place } from "robustness-core/data/projectN03";
 import { navFor } from "../data/nav.server";
 import { AppLayout } from "../components/AppLayout";
+import { ActionBar } from "../components/project-n03/ActionBar";
+import { Backpack } from "../components/project-n03/Backpack";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { AddCampForm, PlaceTools } from "../components/project-n03/PlaceTools";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
@@ -79,14 +83,13 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const opening = openingCamp(map);
   const place = (wanted ? findPlace(map, wanted) : null) ?? (opening ? { camp: opening, sideQuest: null } : null);
 
-  // What the place being looked at says: its summary, and its cards. A
-  // card's title is shown over it only when its own words don't already
-  // open with it.
+  // What the place being looked at says: its summary, and its cards.
   const at = place ? (place.sideQuest ?? place.camp) : null;
-  const cards: CardDocument[] = (at?.cards ?? []).map((card) => {
-    const body = documentBody(content.get(card.id) ?? null);
-    return { id: card.id, number: card.number, heading: firstHeading(body) === card.title ? null : card.title, body };
-  });
+  const cards: CardDocument[] = (at?.cards ?? []).map((card) => ({
+    id: card.id,
+    number: card.number,
+    body: documentBody(content.get(card.id) ?? null),
+  }));
 
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
@@ -97,6 +100,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     cards,
     canEdit: role.isOwner,
     canFocus: role.isOwner && role.guiding,
+    // A Guide sets up the backpack; everyone else reads it.
+    canConfigureBackpack: role.guiding,
     ...(await navFor(user._id)),
   };
 }
@@ -118,7 +123,7 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
   switch (field("intent")) {
     // ── The place being looked at: its summary and its cards.
     case "add-card": {
-      const written = await addCard(folder, field("place"), field("title"));
+      const written = await addCard(folder, field("place"), field("body"));
       return written.ok ? { ok: true, cardId: written.cardId } : refused(written);
     }
     case "save-card": {
@@ -192,14 +197,20 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, selected, summary, cards, canEdit, canFocus } = useLoaderData<typeof loader>();
+  const { project, map, selected, summary, cards, canEdit, canFocus, canConfigureBackpack } = useLoaderData<typeof loader>();
   const [addingCamp, setAddingCamp] = useState(false);
+  // The action bar's New: counted, so the place's content can tell each
+  // time it is asked for from the times before.
+  const [newCardAsk, setNewCardAsk] = useState(0);
+  const [backpackOpen, setBackpackOpen] = useState(false);
   const base = projectN03Path(project.id);
   const camp = selected ? (map.camps.find((c) => c.id === selected.campId) ?? null) : null;
   const sideQuest = camp && selected?.sideQuestId ? (camp.sideQuests.find((q) => q.id === selected.sideQuestId) ?? null) : null;
   const place: Place | null = camp ? { camp, sideQuest } : null;
   const ledTo = sideQuest?.ledTo ? (map.camps.find((c) => c.id === sideQuest.ledTo)?.number ?? null) : null;
   const placeId = sideQuest?.id ?? camp?.id ?? null;
+  // The action bar is for a place and someone who can write on it.
+  const hasActions = canEdit && placeId !== null;
   // The add-camp form closes once the page has gone to the camp it made.
   useEffect(() => setAddingCamp(false), [placeId]);
   const subtle = { color: semanticColors.textSubtle };
@@ -207,7 +218,7 @@ export default function ProjectN03() {
   return (
     <AppLayout>
       <CenterContent maxWidth={960}>
-        <Stack gap={6} className={sprinkles({ mb: 8 })}>
+        <Stack gap={6} className={`${sprinkles({ mb: 8 })} n03-backpack-room${hasActions ? " n03-backpack-room--actions" : ""}`}>
           <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>{project.name}</h1>
 
           {map.camps.length === 0 && (
@@ -239,11 +250,13 @@ export default function ProjectN03() {
               {/* Each starts fresh on another place. They are siblings, so
                   their keys have to differ from each other's too. */}
               {canEdit && <PlaceTools key={`tools-${placeId}`} project={map} place={place} canFocus={canFocus} />}
-              <PlaceContent key={`content-${placeId}`} placeId={placeId} summary={summary} cards={cards} canEdit={canEdit} />
+              <PlaceContent key={`content-${placeId}`} placeId={placeId} summary={summary} cards={cards} canEdit={canEdit} newCardAsk={newCardAsk} />
             </Stack>
           )}
         </Stack>
       </CenterContent>
+      {hasActions && <ActionBar onNew={() => setNewCardAsk((asked) => asked + 1)} besideOpenBackpack={backpackOpen} />}
+      <Backpack canConfigure={canConfigureBackpack} onOpenChange={setBackpackOpen} overActionBar={hasActions} />
     </AppLayout>
   );
 }

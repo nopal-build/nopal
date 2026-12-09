@@ -1,9 +1,8 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import OxEditor from "../OxEditor";
 import OxRenderer from "../OxRenderer";
 import { NOPAL_DIRECTIVES } from "../../oxmarkdown/nopalDirectives";
 import { Cluster } from "stamps/Cluster";
-import { Input } from "stamps/Input";
 import { Stack } from "stamps/Stack";
 import { Surface } from "stamps/Surface";
 import { button } from "stamps/button.css";
@@ -14,14 +13,11 @@ import "./placeContent.css";
 
 export type CardDocument = {
   id: string;
+  /** What the card goes by: it has no title. */
   number: number;
-  /** What the card is called, when what it says doesn't already open
-   * with it (a title in its front matter, or its file name). */
-  heading: string | null;
   /** What the card says, without its front matter. */
   body: string;
 };
-
 
 export const CARD_DELETE_ASK = "Delete this card? It goes for good.";
 
@@ -30,11 +26,19 @@ type Editing = "summary" | { card: string } | null;
 
 /**
  * What a camp or side-quest holds, under the map: its summary (its
- * `camp.md` or `quest.md`) on a sheet of its own, then its cards, newest
- * first, each on a sheet. Someone who writes the project (`canEdit`) can
- * edit a sheet where it is, add a card, and delete one. Every write is a
- * post to the page's own action; the page then reads the project again,
- * so what is shown is what was saved.
+ * `camp.md` or `quest.md`) on a sheet of its own, then its cards in the
+ * order they were made, each on a sheet. Someone who writes the project
+ * (`canEdit`) can edit a sheet where it is, add a card, and delete one.
+ * Every write is a post to the page's own action; the page then reads
+ * the project again, so what is shown is what was saved.
+ *
+ * A card is added from the page's action bar (`ActionBar.tsx`, New):
+ * each time it is asked for (`newCardAsk` goes up) there is an empty
+ * sheet after the last card, brought into view with the keyboard in it.
+ * The card only comes to exist when what was written is saved, so
+ * Cancel leaves nothing behind. Saved, it is the newest card, and so is
+ * where it was written: last. A sheet that was already being edited
+ * stays open beside it, with its words.
  *
  * Give it the place's id as its `key`: a different place starts fresh.
  */
@@ -43,6 +47,7 @@ export function PlaceContent({
   summary,
   cards,
   canEdit,
+  newCardAsk = 0,
 }: {
   placeId: string;
   /** What the place's `camp.md` or `quest.md` says; empty when it says
@@ -50,21 +55,27 @@ export function PlaceContent({
   summary: string;
   cards: CardDocument[];
   canEdit: boolean;
+  /** How many times a new card has been asked for on this page. */
+  newCardAsk?: number;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
-  const newCardTitle = useRef<HTMLFormElement>(null);
-  // Once a write is done: a saved sheet closes, and a card just added
-  // opens to be written on straight away.
-  const { post, busy, error } = usePlaceWrite((result) => {
-    setEditing(result.cardId ? { card: result.cardId } : null);
-    newCardTitle.current?.reset();
-  });
-  const addCard = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const title = String(new FormData(event.currentTarget).get("title") ?? "");
-    post({ intent: "add-card", place: placeId, title });
-  };
+  const [adding, setAdding] = useState(false);
+  // Which of the two the last write came from: it is the one to close
+  // once the write is done, and the one an error is about.
+  const [wrote, setWrote] = useState<"sheet" | "new">("sheet");
+  const { post, busy, error } = usePlaceWrite(() => (wrote === "new" ? setAdding(false) : setEditing(null)));
   const editingCard = editing && editing !== "summary" ? editing.card : null;
+  const save = (from: "sheet" | "new", fields: Record<string, string>) => {
+    setWrote(from);
+    post(fields);
+  };
+  // Asked for since this place came up: not the asks made on another.
+  const asked = useRef(newCardAsk);
+  useEffect(() => {
+    if (newCardAsk === asked.current) return;
+    asked.current = newCardAsk;
+    if (canEdit) setAdding(true);
+  }, [newCardAsk, canEdit]);
 
   return (
     <Stack gap={4} data-n03-content={placeId}>
@@ -75,56 +86,54 @@ export function PlaceContent({
         canEdit={canEdit}
         editing={editing === "summary"}
         busy={busy}
-        error={editing === "summary" ? error : null}
+        error={wrote === "sheet" && editing === "summary" ? error : null}
         onEdit={() => setEditing("summary")}
         onCancel={() => setEditing(null)}
-        onSave={(body) => post({ intent: "save-summary", place: placeId, body })}
+        onSave={(body) => save("sheet", { intent: "save-summary", place: placeId, body })}
         data-n03-summary
       />
 
-      {canEdit && (
-        <form ref={newCardTitle} onSubmit={addCard} data-n03-add-card>
-          <Cluster gap={2} align="center">
-            <div style={{ flex: "1 1 240px" }}>
-              <Input label="New card's title" hideLabel name="title" placeholder="A new card's title" required />
-            </div>
-            <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={busy}>
-              Add card
-            </button>
-          </Cluster>
-          {editing === null && error && (
-            <p className={`${textSize.xs} ${sprinkles({ m: 0, mt: 1 })} n03-sheet__error`} role="alert">
-              {error}
-            </p>
-          )}
-        </form>
-      )}
-
       {cards.length === 0 ? (
-        <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
-          No cards here yet.
-        </p>
+        !adding && (
+          <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
+            No cards here yet.
+          </p>
+        )
       ) : (
         cards.map((card) => (
           <Sheet
             key={card.id}
             label={`Card ${card.number}`}
-            heading={card.heading}
             body={card.body}
             empty="Nothing written on this card yet."
             canEdit={canEdit}
             editing={editingCard === card.id}
             busy={busy}
-            error={editingCard === card.id ? error : null}
+            error={wrote === "sheet" && editingCard === card.id ? error : null}
             onEdit={() => setEditing({ card: card.id })}
             onCancel={() => setEditing(null)}
-            onSave={(body) => post({ intent: "save-card", card: card.id, body })}
+            onSave={(body) => save("sheet", { intent: "save-card", card: card.id, body })}
             onDelete={() => {
-              if (window.confirm(CARD_DELETE_ASK)) post({ intent: "delete-card", card: card.id });
+              if (window.confirm(CARD_DELETE_ASK)) save("sheet", { intent: "delete-card", card: card.id });
             }}
             data-n03-card={card.id}
           />
         ))
+      )}
+
+      {canEdit && adding && (
+        <Sheet
+          label="New card"
+          body=""
+          canEdit
+          editing
+          writeHere={newCardAsk}
+          busy={busy}
+          error={wrote === "new" ? error : null}
+          onCancel={() => setAdding(false)}
+          onSave={(body) => save("new", { intent: "add-card", place: placeId, body })}
+          data-n03-new-card
+        />
       )}
     </Stack>
   );
@@ -134,11 +143,11 @@ export function PlaceContent({
  * edited, written in the editor with Save and Cancel under it. */
 function Sheet({
   label,
-  heading,
   body,
-  empty,
+  empty = "",
   canEdit,
   editing,
+  writeHere,
   busy,
   error,
   onEdit,
@@ -148,21 +157,25 @@ function Sheet({
   ...rest
 }: {
   label: string;
-  heading?: string | null;
   body: string;
   /** What the sheet says when the document says nothing. */
-  empty: string;
+  empty?: string;
   canEdit: boolean;
   editing: boolean;
+  /** For a sheet that was asked for in order to write on it: brings it
+   * into view and puts the keyboard in its editor, when it appears and
+   * again each time this changes (each time it is asked for). */
+  writeHere?: number;
   busy: boolean;
   error: string | null;
-  onEdit: () => void;
+  /** Left out for a sheet that is only ever being written on. */
+  onEdit?: () => void;
   onCancel: () => void;
   onSave: (body: string) => void;
   onDelete?: () => void;
 } & Record<`data-${string}`, string | boolean>) {
   let content: ReactNode;
-  if (editing) content = <SheetEditor body={body} busy={busy} error={error} onSave={onSave} onCancel={onCancel} />;
+  if (editing) content = <SheetEditor body={body} writeHere={writeHere} busy={busy} error={error} onSave={onSave} onCancel={onCancel} />;
   else if (body.trim()) content = <OxRenderer markdown={body} directives={NOPAL_DIRECTIVES} />;
   else content = <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`}>{empty}</p>;
 
@@ -183,7 +196,6 @@ function Sheet({
           </Cluster>
         )}
       </div>
-      {heading && <h3 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })} n03-sheet__heading`}>{heading}</h3>}
       {content}
     </Surface>
   );
@@ -194,20 +206,30 @@ function Sheet({
  * Edit is pressed, so it always starts from the document's real text. */
 function SheetEditor({
   body,
+  writeHere,
   busy,
   error,
   onSave,
   onCancel,
 }: {
   body: string;
+  /** See `Sheet`'s. */
+  writeHere?: number;
   busy: boolean;
   error: string | null;
   onSave: (body: string) => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(body);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (writeHere === undefined) return;
+    // Mid-window, clear of the action bar and the backpack at its foot.
+    editor.current?.scrollIntoView({ block: "center" });
+    editor.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
+  }, [writeHere]);
   return (
-    <Stack gap={3}>
+    <Stack gap={3} ref={editor}>
       <OxEditor mode="editing" markdown={draft} onChange={setDraft} directives={NOPAL_DIRECTIVES} />
       <Cluster gap={3} align="center" className="n03-sheet__actions">
         <button type="button" className={button({ variant: "secondary", size: "compact" })} onClick={() => onSave(draft)} disabled={busy}>

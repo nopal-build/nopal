@@ -7,10 +7,10 @@
  *   README.md             its people and status, as on any project
  *   0-orient/             a camp; its number is its place on the path
  *     camp.md             title, start, end (front matter), then its summary
- *     1-a-card.md         a card kept in this camp
+ *     project-card-0.md   a card kept in this camp
  *     side-1-a-wander/    a side-quest, branching off this camp
  *       quest.md
- *       2-another-card.md
+ *       project-card-1.md
  *   1-next/
  * ```
  *
@@ -99,13 +99,15 @@ export type CampState = "reached" | "focus" | "upcoming";
 /** Names a side-quest: the number of its camp, and its number there. */
 export type SideQuestRef = { camp: number; sideQuest: number };
 
-/** A card: one markdown file kept in a camp or a side-quest. */
+/** A card: one markdown file kept in a camp or a side-quest. It is open
+ * to whatever is written on it, so it has no title: it goes by its
+ * number (Gerald, 2026-12-09). */
 export type Card = {
   /** Its file's id. */
   id: string;
-  /** Its number, counted across the whole project: a higher one is newer. */
+  /** Its number, counted across the whole project from 0: a higher one
+   * is newer. */
   number: number;
-  title: string;
 };
 
 /** A side-quest: a wander off one camp. */
@@ -119,7 +121,7 @@ export type SideQuest = {
   title: string;
   /** Its `quest.md`'s id, if it has one. */
   about: string | null;
-  /** Newest first. */
+  /** In number order: the order they were made in. */
   cards: Card[];
   /** The id of the camp that came out of it, if one did (a fork). */
   ledTo: string | null;
@@ -143,7 +145,7 @@ export type Camp = {
   state: CampState;
   /** The side-quest this camp came out of, if it was a fork. */
   from: SideQuestRef | null;
-  /** Newest first. */
+  /** In number order: the order they were made in. */
   cards: Card[];
   /** In number order. */
   sideQuests: SideQuest[];
@@ -166,10 +168,17 @@ export function campState(start: string | null, end: string | null): CampState {
   return start ? "focus" : "upcoming";
 }
 
-/** The number and name of the card whose file is called `stem`. A card
- * always has a number; a name is optional: `12-some-words`, or just `12`. */
-export function cardName(stem: string): { number: number; slug: string } | null {
-  return numbered(stem) ?? (/^\d+$/.test(stem) ? { number: Number(stem), slug: "" } : null);
+/** The file of card `number`: `project-card-12.md`. */
+export function cardFileName(number: number): string {
+  return `project-card-${number}.md`;
+}
+
+/** The number of the card whose file is called `fileName`, or null for a
+ * file that isn't a card: a card is called `project-card-<number>.md`
+ * and nothing else. */
+export function cardNumber(fileName: string): number | null {
+  const match = /^project-card-(\d+)\.md$/i.exec(fileName);
+  return match ? Number(match[1]) : null;
 }
 
 /** Reads a reference like `2/side-1` (or `2/1`): a camp's number, then
@@ -238,19 +247,16 @@ function inNameOrder<T extends { name: string }>(named: T[]): T[] {
   return [...named].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The cards among `files` (in name order), newest first. `camp.md` and
- * `quest.md` have no number, so they are not cards. A card with nothing
- * to be called by (`7.md`, no title, no heading) goes by its number. */
+/** The cards among `files` (in name order), in number order, so a new
+ * card comes last. Any other file, `camp.md` and `quest.md` among them,
+ * is not a card. */
 function readCards(files: TreeFile[]): Card[] {
   const cards: Card[] = [];
   for (const file of files) {
-    if (!file.name.toLowerCase().endsWith(".md")) continue;
-    const named = cardName(file.name.slice(0, -".md".length));
-    if (!named) continue;
-    const title = titleOf(readDocument(file.content), named.slug) || `Card ${named.number}`;
-    cards.push({ id: file.id, number: named.number, title });
+    const number = cardNumber(file.name);
+    if (number !== null) cards.push({ id: file.id, number });
   }
-  return cards.sort((a, b) => b.number - a.number);
+  return cards.sort((a, b) => a.number - b.number);
 }
 
 /**
@@ -367,22 +373,11 @@ export function findCard(project: ProjectN03, id: string): Card | null {
 }
 
 /** The number a new card takes: one past the highest in the project,
- * wherever that card is kept. The first card is card 1. */
+ * wherever that card is kept. The first card is card 0. A card deleted
+ * leaves a gap that isn't filled, unless it was the newest, whose number
+ * the next card then takes. */
 export function nextCardNumber(project: ProjectN03): number {
-  return Math.max(0, ...allCards(project).map((card) => card.number)) + 1;
-}
-
-/** The file of card `number`, called `title`: `12-some-words.md`, or
- * `12.md` for a title with no letter or digit in it. */
-export function cardFileName(number: number, title: string): string {
-  const name = slug(title);
-  return name ? `${number}-${name}.md` : `${number}.md`;
-}
-
-/** What a new card called `title` says to begin with: its title, as its
- * heading, which is also what the card is then called (`titleOf`). */
-export function newCardContent(title: string): string {
-  return `# ${title}\n`;
+  return Math.max(-1, ...allCards(project).map((card) => card.number)) + 1;
 }
 
 // ─── Changing the map ────────────────────────────────────────────────────────

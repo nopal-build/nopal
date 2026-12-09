@@ -2,14 +2,14 @@
    its cards, each a sheet. A sheet is a stamps `Surface`; this is only
    what goes on it. On stamps' semantic variables so dark mode follows. */
 .n03-sheet { padding: 12px 0 16px; overflow: hidden; }
-/* The line over a sheet (what it is, and what can be done with it) and
-   its heading sit level with the words: the renderer keeps one grid cell
-   clear on each side for its markers. */
+/* The line over a sheet (what it is, and what can be done with it) sits
+   level with the words: the renderer keeps one grid cell clear on each
+   side for its markers. */
 .n03-sheet__head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
   padding: 0 var(--ox-grid, 41px) 4px;
 }
-.n03-sheet__heading { padding: 0 var(--ox-grid, 41px) 4px; }
+
 .n03-sheet > p, .n03-sheet__actions { padding: 0 var(--ox-grid, 41px); }
 .n03-sheet__quiet { color: var(--color-text-subtle); }
 .n03-sheet__error { color: var(--color-text-danger); }

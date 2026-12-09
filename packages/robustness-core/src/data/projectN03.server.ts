@@ -38,7 +38,6 @@ import {
   deleteRefusal,
   findCard,
   findPlace,
-  newCardContent,
   nextCampNumber,
   nextCardNumber,
   nextSideQuestNumber,
@@ -193,22 +192,27 @@ async function writeFields(
   return !!created;
 }
 
-/** Adds a card called `title` to the camp or side-quest whose folder is
- * `placeId`, numbered one past the project's highest. */
+/**
+ * Adds a card saying `body` to the camp or side-quest whose folder is
+ * `placeId`, numbered one past the project's highest
+ * (`project-card-<number>.md`). A card is made by being written on, so
+ * there is no card without words: an empty one is refused. Blank lines
+ * before the first word are left off: on an empty sheet they are only
+ * how far down it was pressed before writing began.
+ */
 export async function addCard(
   projectFolder: VaultFolder,
   placeId: string,
-  rawTitle: string,
+  body: string,
 ): Promise<ProjectN03Write<{ cardId: string }>> {
-  const title = rawTitle.trim();
-  if (!title) return { ok: false, status: 400, error: "Give the card a title." };
+  if (!body.trim()) return { ok: false, status: 400, error: "Write something on the card first." };
   const { project } = await loadProjectN03(projectFolder);
   const place = findPlace(project, placeId);
   if (!place) return GONE;
   const created = await createFileRef({
     human_id: projectFolder.human_id,
-    name: cardFileName(nextCardNumber(project), title),
-    content: newCardContent(title),
+    name: cardFileName(nextCardNumber(project)),
+    content: body.replace(/^(?:[ \t]*\r?\n)+/, ""),
     content_type: "text/markdown",
     folder_id: place.sideQuest?.id ?? place.camp.id,
   });

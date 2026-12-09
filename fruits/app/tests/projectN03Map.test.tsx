@@ -126,10 +126,10 @@ beforeEach(() => {
     file("soil-quest", "quest.md", "soil", campMd("Soil test")),
     file("design-camp", "camp.md", "design", campMd("Design", "start: 2026-09-20T09:00:00.000Z\nfrom: 0/side-1\n") + "Drawing the house.\n"),
     file("windows-quest", "quest.md", "windows", campMd("Windows")),
-    file("windows-card", "5-quotes.md", "windows", "# Quotes\n"),
+    file("windows-card", "project-card-5.md", "windows", "# Quotes\n"),
     file("roof-quest", "quest.md", "roof", campMd("Roof")),
     file("permits-camp", "camp.md", "permits", campMd("Permits")),
-    file("permits-card", "6-forms.md", "permits", "# Forms\n"),
+    file("permits-card", "project-card-6.md", "permits", "# Forms\n"),
     file("build-camp", "camp.md", "build", campMd("Build", "from: 1/side-2\n")),
     file("movein-camp", "camp.md", "movein", campMd("Move in")),
   ];
