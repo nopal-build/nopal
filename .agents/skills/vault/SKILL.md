@@ -1,6 +1,6 @@
 ---
 name: vault
-description: Nopal Vault
+description: Nopal Vault — the file browser at /vault, its root folders (daily-logs, projects, personal, org), folder types (project-n02, website, project-n03, kanban-garden, skills/syncs/graph/letters, sync connectors), Sharing Roles, project status and file references. Use when working on vault routes or data, a project-n03 project (camps, side-quests, cards, the /project-n03 page), or a kanban-garden board (nopal garden, the org Projects board).
 ---
 
 The vault is where a human (user) goes to find their files. It's a GitHub-style file browser: a cached folder tree on the left, and a main view showing either a folder's contents (folders + files in a table, with README.md rendered below when present) or a single file (markdown rendered, images/videos displayed inline).
@@ -21,16 +21,17 @@ The root of the vault holds only locked, system-provisioned folders — humans c
 - `daily-logs`: one folder per day, sorted latest → oldest. Written by the Daily Log page (`fruits/app/routes/daily-log.tsx`), but humans can add files/folders inside too.
 - `projects`: each folder inside is a "project". The only shareable subtree.
 - `personal`: general catch-all for the human's own files.
+- `org`: one per ORGANIZATION, not per human (`PER_HUMAN_VAULT_ROOT_KEYS` leaves it out), made by the "Ensure Org Kanban Board" admin script rather than `ensureVaultRootFolders`. Holds the Organization's `kanban-garden` Projects board (`org/kanban-projects/` — see "`kanban-garden` boards" below). Not shareable or publishable; reached through Organization role (an org Guide, or staff), not Sharing Roles.
 
 `skills` and `syncs` used to be their own top-level roots; they're now **Vault Folder Types** (below) — sub-folders created one level down, inside a project or `personal`, so every project gets its own identity/data-collection folders instead of one global `skills`/`syncs` for the whole vault.
 
-Every folder carries a denormalized `vault_root_key` (re-stamped on move) identifying its root subtree. Per-root policy (shareable, publishable, child sort order, writable) lives in `VAULT_ROOTS`. `ensureVaultRootFolders` (vault loader + new-user provisioning) iterates `VAULT_ROOT_KEYS` generically, so a new root is auto-provisioned for every human with no other code changes. All three roots are `writable: "owner"` — the Admin/Super gate that used to live on the `skills` root now lives on the `skills` folder TYPE instead (below).
+Every folder carries a denormalized `vault_root_key` (re-stamped on move) identifying its root subtree. Per-root policy (shareable, publishable, child sort order, writable) lives in `VAULT_ROOTS`. `ensureVaultRootFolders` (vault loader + new-user provisioning) iterates `PER_HUMAN_VAULT_ROOT_KEYS` generically, so a new per-human root is auto-provisioned for every human with no other code changes. All four roots are `writable: "owner"` — the Admin/Super gate that used to live on the `skills` root now lives on the `skills` folder TYPE instead (below).
 
 ## Vault Folder Types
 
-Where a root is a fixed, system-provisioned top-level container, a folder TYPE (`packages/robustness-core/src/data/vaultFolderTypes.ts`) is a tag a folder carries beyond its root. Three tiers:
+Where a root is a fixed, system-provisioned top-level container, a folder TYPE (`packages/robustness-core/src/data/vaultFolderTypes.ts`) is a tag a folder carries beyond its root. Four tiers:
 
-**Container types** — `project-n02` (the successor to a retired `project-n01`/PhyLog generation of this same concept — see the `graphlog` skill) and `website` (below). Every `projects/<name>` folder and the `personal` root default to `project-n02`, stamped at creation (`createVaultFolder`/`ensureVaultRootFolders`) and lazily backfilled onto anything older via `ensureProjectN02`/`resolveProjectN02` (`projectN02.server.ts`) — a human never picks `project-n02` from "New folder", it's automatic. `README.md` is that space's index; a human may only write directly into its `skills`/`syncs` children — everything else (including `Graph/`) is `writable: "system"`, managed by the GraphLog pipeline (see the `graphlog` skill). Folder-object-level operations (rename/delete/move/share/publish) on the anchor ITSELF are a separate, still-owner-writable concern (`canWriteToFolderId`/`canManageCurrent`). A `project-n02`'s own README renders via `ProjectView` — a thin wrapper around plain `OxRenderer` on the front-matter-stripped body, same as the `project-newspaper` page and every other markdown file in the vault. It used to also resolve `::gallery{...}`/`::csv-table{...}`/`::svg{...}` directives into real content (the old `MdxEditorView`/`nopalDirectives.ts` extension mechanism) — dropped when `MdxEditor` was retired (see the `oxmarkdown` skill's Build status); those directives now render as `OxRenderer`'s generic "unknown directive" marker. `getProjectFolders`'s lazy-backfill retrofit only force-converts an UNTYPED folder into `project-n02` — it checks `isContainerFolderTypeKey` first so a `website` (or any future container type) is never clobbered back into project-n02 shape; `resolveProjectN02` (the GraphLog CLI/API chokepoint) fails closed the same way instead of silently retagging one.
+**Container types** — `project-n02` (the successor to a retired `project-n01`/PhyLog generation of this same concept — see the `graphlog` skill), `website` and `project-n03` (both below). Every `projects/<name>` folder and the `personal` root default to `project-n02`, stamped at creation (`createVaultFolder`/`ensureVaultRootFolders`) and lazily backfilled onto anything older via `ensureProjectN02`/`resolveProjectN02` (`projectN02.server.ts`) — a human never picks `project-n02` from "New folder", it's automatic. `README.md` is that space's index; a human may only write directly into its `skills`/`syncs` children — everything else (including `Graph/`) is `writable: "system"`, managed by the GraphLog pipeline (see the `graphlog` skill). Folder-object-level operations (rename/delete/move/share/publish) on the anchor ITSELF are a separate, still-owner-writable concern (`canWriteToFolderId`/`canManageCurrent`). A `project-n02`'s own README renders via `ProjectView` — a thin wrapper around plain `OxRenderer` on the front-matter-stripped body, same as the `project-newspaper` page and every other markdown file in the vault. It used to also resolve `::gallery{...}`/`::csv-table{...}`/`::svg{...}` directives into real content (the old `MdxEditorView`/`nopalDirectives.ts` extension mechanism) — dropped when `MdxEditor` was retired (see the `oxmarkdown` skill's Build status); those directives now render as `OxRenderer`'s generic "unknown directive" marker. `getProjectFolders`'s lazy-backfill retrofit only force-converts an UNTYPED folder into `project-n02` — it checks `isContainerFolderTypeKey` first so a `website` (or any future container type) is never clobbered back into project-n02 shape; `resolveProjectN02` (the GraphLog CLI/API chokepoint) fails closed the same way instead of silently retagging one.
 
 ### `website` projects
 
@@ -43,6 +44,65 @@ Each page's own front matter carries `title`/`description`/`publish` (`draft` | 
 **Public rendering** (`/v2/*`, `webapp/app/routes/v2.tsx`/`v2._index.tsx`/`v2.$.tsx`): `getPrimaryWebsiteFolder` picks the ONE `website` project backing `/v2` today via the `WEBSITE_PROJECT_FOLDER_ID` env var (no multi-site-to-URL mapping yet — a real later problem once more than one exists). `resolveWebsitePageByPath` walks the folder tree itself as the URL tree (no stored `slug`): each path segment matches a child folder by name; exhausting segments inside a folder lands on that folder's own `README.md`; the LAST segment may instead match a plain `.md` file. A `draft` page 404s for an anonymous visitor and renders (with a Draft banner) for anyone with `canViewFileRef` access to the underlying file — not gated to platform Admin/Super, consistent with `website`'s ordinary Sharing-Roles model.
 
 **In-Vault editing** (`fruits/app/routes/vault.tsx`): a markdown file inside a `website` project gets the raw-Markdown/live-Preview split editor (`WebsitePageSplitEditor` over `MarkdownSplitEditor`; it used to be an `OxEditor`), and a markdown file inside a project's `letters` folder gets the same split editor (`LetterSplitEditor`: the website preview, no publish toggle, pictures dropped or pasted into the Markdown pane upload beside the file and land as standard images), each bound to just its BODY — front matter is split off via `project.types.ts`'s `splitFrontmatter` on load and rejoined via `withReadmeBody` on save, both pure/server-free so they're safe to import into client-rendered code (unlike anything from a `.server.ts` file). A `WebsitePublishToggle` (a `stamps/Badge`, clickable when writable) sits above it, PUTting to `/api/vault/website-pages/:fileId/publish`. Its `key` includes the file's `updated_at` (not just its id) so a publish-toggle write — a DIFFERENT mutation path on the same file — always forces a clean remount with fresh front matter, rather than risking a later debounced body-save clobbering it back to stale front matter. The anchor folder's own toolbar gets a "Site settings" button (`SiteSettingsModal`) editing `_site-settings.json` via `PUT /api/vault/website/:folderId/settings`.
+
+### `project-n03` projects
+
+A project laid out as a path of **camps**, kept entirely as folders and markdown files so a downloaded project reads on its own. Still being built: staff start one, and it has none of `project-n02`'s machinery yet. The layout and its rules are in `packages/robustness-core/src/data/projectN03.ts` (a plain module, so the screen reads the same names); seeding, reading and writing in `projectN03.server.ts`; the page in `fruits/app/routes/project-n03.$folderId.tsx` and `fruits/app/components/project-n03/`.
+
+```text
+projects/<name>/        the project (folder type `project-n03`)
+  README.md             its people and status, as on any project
+  0-orient/             a camp; its number is its place on the path
+    camp.md             front matter (title, start, end, from), then the camp's summary
+    project-card-0.md   a card kept in this camp
+    side-1-a-wander/    a side-quest, branching off this camp
+      quest.md          front matter (title), then its summary
+      project-card-1.md
+  1-next/
+```
+
+**Type and creation.** `CONTAINER_FOLDER_TYPES["project-n03"]`: `writable: "owner"`, `shareable: true`, `publishable: false`, `creatableBy: ["Super", "Admin"]`. Owner-writable like `website`, so its Guides and Crafters write it through the ordinary vault routes and GraphLog never touches it. It is started through `startProject(user, name, "project-n03")` (`fruits/app/data/startProject.server.ts`), the same one path every project takes: from the Maker's "Kind of project" dropdown (`maker_.projects.tsx`, shown only when `canCreateFolderType("project-n03", role)`), or from `POST /api/vault/folders` at the `projects` root with `folder_type: "project-n03"`, which hands over to `startProject`. The Vault's own "New folder" picker doesn't offer it. `createVaultFolder` then calls `applyProjectN03Shape`, which makes a `README.md` (`# <name>`) and the first camp, `0-orient/camp.md`, in focus from that moment (`start` = now). Each part is made only if missing, so it adds nothing to a project that has moved on. No seeding round is opened and no card is put on the org Projects board. Like `website`, it is never retagged into `project-n02` (`isContainerFolderTypeKey`, `resolveProjectN02`).
+
+**The names carry the structure.**
+
+- A camp is `<n>-<slug>/` (`campFolderName`), numbered from 0 with no gaps. The number is its place on the path, so moving a camp renames its folder. Anything pointing at a camp from outside (a link, the page's selection) uses the folder's id, which a rename doesn't change.
+- A side-quest is `side-<n>-<slug>/` inside its camp (`sideQuestFolderName`), numbered from 1 within that camp.
+- A card is `project-card-<n>.md` and nothing else (`cardNumber`), numbered from 0 across the WHOLE project wherever it is kept (`nextCardNumber`: one past the highest, so a deleted card leaves a gap unless it was the newest). A card has no title; it goes by its number, and a place shows its cards oldest first.
+- A place's title is its front-matter `title`, else its first heading, else its folder slug made readable (`titleOf`).
+- A camp's state is read from `camp.md`'s two times and stored nowhere else (`campState`): an `end` is a camp reached, a `start` alone is the camp in focus, neither is a camp still ahead. If the files say more than one is in focus, it is the furthest along (`focusCamp`).
+- A fork is a camp that came out of a side-quest. Its `camp.md` says so by number, so it reads in a download: `from: 2/side-1`. A side-quest leads to at most one camp (`ledTo`).
+
+**Reading.** `readProjectN03(projectFolderId, folders, files)` is pure. It reads what is there and refuses nothing: a folder or file whose name doesn't fit is passed over, since the Vault lets anyone who may write the project add one. `loadProjectN03(projectFolder)` feeds it in three queries whatever the project's size (the camps, the side-quests inside them, the markdown in those folders), skips archived files, and returns each file's content by id beside the project. Only those two levels are read.
+
+**Writing.** Everything the page changes goes through `projectN03.server.ts`, and each function reads the project again first and acts only on a place or card that is in it, so an id from a stale page or another project changes nothing (`ProjectN03Write`: `ok`, or a status and a sentence to show). What is allowed is decided in `projectN03.ts`, from the project as read, so the page offers exactly what the server will do:
+
+- Cards: `addCard` (an empty one is refused; leading blank lines are left off), `saveCard` (rewrites the body, keeps any front matter), `deleteCard` (for good).
+- Summary: `saveSummary` writes the body of `camp.md`/`quest.md`; a place with no such file (a folder made by hand) is given one, with the title it already goes by.
+- Camps: `addCamp` (at the end, still ahead), `editCamp` (rename, and which side-quest it came out of; the folder is renamed to match), `moveCamp` (`campMoves`: only a camp still ahead moves, one place at a time, never to before a camp that has had focus), `deletePlace`.
+- Focus: `moveFocus` (`canTakeFocus`: only on to a camp still ahead, never back). The new camp's `start` and the old one's `end` are the same instant, and the new camp comes to stand right after the last camp that has had focus (`orderAfterFocus`).
+- Side-quests: `addSideQuest`, `editSideQuest` (rename, or move to another camp, where it is numbered after those already there), `deletePlace`.
+- Deleting (`deleteRefusal`): a side-quest with no cards, or a camp still ahead with no cards and no side-quests. A camp that has had focus stays on the map.
+- Renumbering (`planRenumbering`): putting camps in a new order renames the folders whose number changed and rewrites every fork's `from` that named one of them.
+
+A change to the path is several writes, one after another, with no transaction. The reader makes sense of a project caught between two of them, and doing the change again finishes it; `moveFocus` starts the new camp before ending the old, so a failure in between leaves two in focus (read as the new one), never none. Content is saved with `computeMdUpdate`, so a card or summary keeps `md_versions` like any markdown saved in the Vault.
+
+**The page**, `/project-n03/:folderId` (`projectN03Path`/`projectPath`, `components/projectPaths.ts`). `/newspaper/:id` redirects there for an n03 project, which is how every link that doesn't know a project's kind (the dashboard, the nav, the org Projects board) arrives. Anyone with a group on the project opens it; anyone else, or a project of another kind, gets a 404. The place looked at is in the address, `?camp=<folderId>` or `?quest=<folderId>`; with neither it is `openingCamp` (the camp in focus, else the last reached, else the first).
+
+- `ProjectMap` (`mapLayout.ts`): camps along the path, their side-quests and the forks.
+- `PlaceTools`: rename, move, add a side-quest, delete, and "Move focus here", which asks in a modal.
+- `PlaceContent`: the place's summary, then its cards, each on a sheet read with `OxRenderer` and edited in place with `OxEditor`.
+- `ActionBar`: a pill at the bottom, left of the backpack, with one action so far, New (`n`). It shows only for someone who writes the project, moves over when the backpack opens, and under 640px takes the corner with the backpack above it. The key is ignored in a field or editor, with Command/Control/Alt held, and while an `aria-modal` dialog is up. New puts an empty sheet after the last card; the file is only made on Save, so Cancel leaves nothing behind.
+- `Backpack`: a MOCK (`backpackMock.ts`). One box pinned to the bottom-right corner, growing out of that corner when opened with no backdrop. Its items are stand-ins and nothing is saved.
+
+Every write is a post to the page's own action with an `intent` (`add-card`, `save-card`, `delete-card`, `save-summary`, `add-camp`, `edit-camp`, `move-camp`, `move-focus`, `add-side-quest`, `edit-side-quest`, `delete-place`), sent by `usePlaceWrite`. The action refuses anyone who doesn't write the project's content (`role.isOwner`: a Guide or a Crafter). "Move focus here" is shown to a Guide alone (`canFocus`), which is what the page puts forward, not a lock: the action takes `move-focus` from anyone who writes the project, as the Vault would take the same edit to a `camp.md` (Gerald, 2026-12-08).
+
+**In the Vault** an n03 project is ordinary owner-writable folders and files, so a Guide or Crafter can also change it by hand there, and the reader copes with what it finds. Renaming, deleting or publishing the project itself is its Guide's (`isProjectN03Anchor`, `api.vault.folders.$folderId.tsx`).
+
+**What it doesn't have.** People and status work as on any project (the README's front matter). Nothing else has been brought over: `PROJECT_N03_FEATURES` (`features.ts`) is `["edit", "people"]`, and `featuresForProject` cuts every group's features down to that list on an n03. `isProjectN03Folder` (true for the project and every folder inside it, since the type is inherited) turns it away wherever a website is turned away, one line per feature so each can be lifted on its own: GraphLog runs and the `Graph` folder, syncs, the daily-log sync and its marks and letters projections, daily-log Cards (`getAccessibleProjectFolders`), the seeding round, the Steep-o-meter, and billing in the Maker. No Space type and no `kanban-garden` board can be made inside one (`validateFolderTypeForParent` asks for a `project-n02` parent).
+
+**Not built yet.** Command+Enter saving a card (decided 2026-12-09; the sheet only has its Save button), attachments on a card, anything for two people saving the same sheet (the last save wins), checkboxes that can be ticked while reading, and the backpack's real contents. The GraphLog routes have not been audited one by one for n03; they rely on the shared guards above.
+
+Tests: `fruits/app/tests/projectN03*.test.ts(x)` and `startProjectN03.test.ts`.
 
 **Space types** — `skills`, `syncs`, `graph`, and `letters`. Creatable directly inside a `project-n02` folder (a project, or `personal`) — nowhere else. Singleton per parent, enforced server-side (`validateFolderTypeForParent`) against direct children only.
 
@@ -63,6 +123,57 @@ Each page's own front matter carries `title`/`description`/`publish` (`draft` | 
   - **`POST /api/vault/sync-api/ensure`** (body `{ project?, name, schema }`) is the single-call "get me an analysis folder id" primitive for a CONSTRAINED client that can't walk the vault tree itself — `/api/vault/folders/:folderId/children` (what the CLI's own `nopal_core::sync_api::ensure_analysis` uses, several calls deep) only accepts a FULL bearer token (`getUserFromRequest`), never a sync-scoped one, so a device holding the right (sync-scoped, revocable) credential for something unattended has no other way to discover its own folder id. `ensureSyncApiAnalysis` (`syncApi.server.ts`) does the whole resolve-or-create-syncs-folder-then-resolve-or-create-analysis dance server-side and returns the folder. Its `project` is deliberately a PLAIN PROJECT NAME (a direct child of the caller's own `projects` root), not a full vault path like the CLI's `--project` — simpler for a caller context like a captive-portal form field that shouldn't need vault path syntax. First real consumer: the `hot-box` hardware's `vault.py` (see that project's `hardware/README.md`).
 - `sync-email` / `sync-custom`: hooks for forwarded email/text, or a hand-built collector — not built yet.
 
+**Kanban types** — `kanban-garden` (`KANBAN_FOLDER_TYPES`), a board kept as folders. The first type with more than one valid parent context.
+
+### `kanban-garden` boards
+
+A board is a folder tagged `kanban-garden` (the anchor, `is_folder_type_root`). Each direct subfolder is a **column**, and each markdown file in a column is a **card**. Columns and cards carry no type of their own; they inherit `kanban-garden` like any nested folder or file. Moving a card to another column is moving the file (`PATCH /api/vault/:fileId { folder_id }`). `writable: "owner"`, `shareable: true`, `publishable: false`. Not singleton: a parent may hold any number of boards.
+
+**Where one may be made** (`validateFolderTypeForParent`'s kanban branch), always as a direct child of:
+
+- the `projects` root: a standalone board beside the projects. The create route asks `canStartProject` of anyone making a folder there.
+- a `project-n02` container (a project, or `personal`). That container is `writable: "system"`, so `api.vault.folders.tsx` skips its generic `canWriteToFolderId` check for exactly this case (`isKanbanGardenInProjectContainer`); the kanban branch is still the authority on context.
+- the `org` root: an Organization's own board (below).
+
+Not inside a `website` or a `project-n03`.
+
+**Phases.** The anchor's `README.md` front matter may declare the columns' order and meaning:
+
+```yaml
+phases:
+  - name: Seed
+    type: start
+  - name: Discovery
+    type: normal
+  - name: Done
+    type: end
+```
+
+`type` is `start`, `normal` or `end`, and `normal` when left out. A phase is matched to a column folder by name, case-insensitively (the org board's folders are `seed`, `discovery`, ... for the phases `Seed`, `Discovery`, ...). A declared phase with no folder is skipped everywhere. A column folder that isn't declared is listed after the declared ones by the CLI, and left out by `listBoardPhases` (so it doesn't show on the All Projects page). A board with no README is a valid board with its columns in name order. The CLI's help says a board needs one `start` and one `end`; nothing enforces it, and the code takes the first of each.
+
+**Working a board.** The web Vault has no board view: a board there is a plain folder tree, and the "New folder" picker doesn't offer the type. A board is worked from the CLI, `nopal garden` (alias `nopal kanban`, `crates/cli/src/garden.rs`). It is a layer of safety rails over the generic vault endpoints, not a security boundary: everything it does could be done with `nopal vault`.
+
+- `init <path>`: make a new board, with any missing folders on the way (the last segment gets `folder_type: "kanban-garden"`). Columns are not made; add each with `nopal vault mkdir` or `phase add`. It only makes a NEW board; an existing folder isn't retyped.
+- `boards [scope] [--json]`: every board under a path (the whole vault if left out), found by walking the tree.
+- `columns <board> [--json]`: its columns, in declared order, with each one's type.
+- `cards <board> [column] [--json]`: the card files, by column.
+- `new <board> <column> <name> [--file <local>]`: a card in a column.
+- `show <card>`: a card's full content.
+- `mv <card> <column>`: move a card to another column of its own board. The board is found from the card's path, the card must sit directly in a column, and an unknown column is refused with the valid ones listed.
+- `phase add|rm|mv|rename|set-type <board> ...`: edit the README's `phases` list. `add` also makes the column folder, `rename` renames it too, and `rm` refuses while the column has cards and leaves the folder in place. This is the only way to edit phases short of editing the README by hand.
+
+**The org Projects board**, `org/kanban-projects/`, is the one board with a web view.
+
+- Provisioned per Organization by the `ensure-org-kanban-board` admin script (`ensureKanbanBoardFor`; its argument is the email of the human who will own the folders, since every folder needs a `human_id`). It makes the `org` root, the anchor, a README declaring Seed (`start`), Discovery, Design and Done (`end`), those four folders, and points `organizations.kanban_folder_id` at the anchor. Idempotent. `getOrgBoardAnchor(organizationId)` reads it back, null until then.
+- `guideProjectsBoard.server.ts` is the one module that knows the board's shape: `listBoardPhases`, `listPhaseCards`, `createBoardCardForProject`, `createBoardCardForNewProject`, `resolveCardProjectFolderId`, `isProjectCardInEndPhase`.
+- A card is a lightweight POINTER file, never the project, which keeps living at `projects/<name>/`. It is `<project name>.md` with front matter `title`, `guide` (a human id), `project` (a `/humanId:path` string, the `frontmatter-field` reference kind under File Referencing, so it survives the project being renamed or moved) and optionally `target_finish`. A `README.md` in a column is not a card.
+- `startProject` puts a new `project-n02`'s card in the Start-type phase, found by type and not by the name "Seed" (a no-op when there is no board or no such phase; a `project-n03` gets none). The `backfill-guide-projects-board` admin script adds cards for existing `project-n02` projects: completed ones to the End-type phase, active ones to the Start-type, trashed ones skipped.
+- The page is `/guide-projects`, "All Projects" (`routes/guide-projects.tsx`, `components/guide-projects/GuideProjectsBoard.tsx`), for an org Guide or staff. Columns in phase order, filters by guide and by last activity, each card a link to `/newspaper/<projectFolderId>` with a "Move to <next phase> →" button, which is the same generic `PATCH` of the card's `folder_id`. No drag-and-drop.
+- Moving a card changes the project's status. `updateFileRef`, on a `folder_id` change into a folder under the `org` root, resolves the card's project and calls `recomputeProjectStatus` (`projectStatus.server.ts`): `completed` if the project is archived or its card sits in an End-type phase, else `active`. It never touches `trashed`.
+- Access is by Organization role, not Sharing Roles (the `org` root isn't shareable). An org Guide reads through `canViewFolderOrgAware` and writes through `isOrgGuideForFolder`, inside `canActAsProjectOwner`; `vault.tsx` mirrors that as `viewerIsOrgGuideOnOrgFolder`. `GET /api/vault/folders/root/children` adds the `org` root for an org Guide or staff, which is what makes `org/...` reachable by path from the CLI.
+
+Code comments point at `garden/3-growing/guide-projects-phases.md` and the `kanban-garden-*` seeds for the design; those files are not in this repo.
+
 ### Denormalization (`folder_type`, `is_folder_type_root`)
 
 `folder_type` is denormalized onto every descendant folder (same trick `vault_root_key` uses). A folder either DEFINES its type (`is_folder_type_root: true`) or INHERITS its parent's. `is_folder_type_root` folders are STICKY (never overwritten by a move) and PINNED (can't be moved at all — delete-and-recreate to relocate). Moving an ordinary folder containing nested type anchors preserves those anchors' own types (`cascadeFolderType`).
@@ -73,8 +184,8 @@ Each page's own front matter carries `title`/`description`/`publish` (`draft` | 
 
 Each folder type carries the same three policy knobs `VAULT_ROOTS` does, layered ON TOP of (never replacing) the containing root's own policy — both must agree. `canWriteToFolderId(folderId, role)` / `isFolderIdShareable(folderId)` / `isFolderIdPublishable(folderId)` (`vault.server.ts`) are the single helpers both directions funnel through. `skills.writable` is `"owner"` (a project's creator, no Admin/Super gate) — a Crafter/Observer collaborator's ability to edit `skills` is a separate Role-aware check (see Sharing Roles), not this policy chain. `project-n02.writable` (and `graph.writable`) is `"system"` — no human role can write content there; only GraphLog's server code, via the data layer directly, never the `api.vault.*` write routes. Enforced server-side everywhere a folder/file is created, renamed, moved, deleted, published, or uploaded/replaced:
 
-- `api.vault.folders.tsx` — create (checks the PARENT; validates `folder_type` against `validateFolderTypeForParent`).
-- `api.vault.folders.$folderId.tsx` — rename/delete/publish (own policy) and move (own + destination policy; blocks moving a folder-type anchor). A `project-n02` anchor is an exception: its own object-level ops need only the ROOT policy, so its owner can still rename/delete/share/publish it even though nothing may be written inside. No longer handles sharing (see Sharing Roles).
+- `api.vault.folders.tsx` — create (checks the PARENT; validates `folder_type` against `validateFolderTypeForParent`). A direct child of a `projects` root with no type, or with a startable project type (`project-n02`, `project-n03`), is handed to `startProject` instead. A `kanban-garden` board inside a `project-n02` container skips the parent's content lock (see "`kanban-garden` boards").
+- `api.vault.folders.$folderId.tsx` — rename/delete/publish (own policy) and move (own + destination policy; blocks moving a folder-type anchor). A `project-n02` anchor is an exception: its own object-level ops need only the ROOT policy, so its owner can still rename/delete/share/publish it even though nothing may be written inside. A `project-n03` anchor's rename/delete/publish is its Guide's in the same way (`isProjectN03Anchor`), with no root-only carve-out, since it is owner-writable inside. No longer handles sharing (see Sharing Roles).
 - `api.vault.$fileId.tsx` — PATCH/DELETE (own folder) and move-via-`folder_id`/share (destination policy).
 - `api.vault.upload.tsx` / `api.vault.multipart-init.tsx` — target folder's policy.
 - `api.vault.replace.$fileId.tsx` — the file's own folder's policy.
@@ -102,6 +213,7 @@ Every project (a folder directly under `projects`) carries a lifecycle **status*
 
 - `getProjectStatus(folder)` is a synchronous cache read, no DB call, defaults `"active"`.
 - `setProjectStatus(actingHumanId, projectFolder, status)` is the only intended writer — only the project's creator may change it (a personal organizational tool, unlike collaborator-facing Sharing Roles). Rewrites both the README front matter and the cache, stamps `project_status_at`.
+- `active`/`completed` is also recomputed (`recomputeProjectStatus`) from the project's `archived` flag and from where its card sits on the org Projects board — see "`kanban-garden` boards". That never touches `trashed`.
 - API: `GET`/`PUT /api/vault/projects/:folderId/status`.
 - The dashboard (`fruits.tsx`) groups projects by status (`?status=active|completed|trashed`, defaulting to `active`), with a per-project `<select>` to change it.
 - **Trashed is a soft-delete**: `POST /api/vault/trash-cleanup`, same `CRON_SECRET` as `archive-cleanup`/`daily-log/sort-all`, same daily cron in `server.js` — permanently deletes (`deleteVaultFolderCascade`) any project `"trashed"` for 30+ days (`getTrashedProjectFoldersForCleanup`, a direct query against the cache).
