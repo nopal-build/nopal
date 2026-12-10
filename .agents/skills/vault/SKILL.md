@@ -90,7 +90,7 @@ A change to the path is several writes, one after another, with no transaction. 
 
 - `ProjectMap` (`mapLayout.ts`): camps along the path, their side-quests and the forks.
 - `PlaceTools`: rename, move, add a side-quest, delete, and "Move focus here", which asks in a modal.
-- `PlaceContent`: the place's summary, then its cards, each on a sheet read with `OxRenderer` and edited in place with `OxEditor`.
+- `PlaceContent`: the place's summary, then its cards, each on a sheet read with `OxRenderer` and edited in place with `OxEditor`. A sheet being written on is saved by its Save button or by Command+Enter (Control+Enter too; `savesSheet`). The key is taken in the capture phase, before the editor would turn Enter into a new line.
 - `ActionBar`: a pill at the bottom, left of the backpack, with one action so far, New (`n`). It shows only for someone who writes the project, moves over when the backpack opens, and under 640px takes the corner with the backpack above it. The key is ignored in a field or editor, with Command/Control/Alt held, and while an `aria-modal` dialog is up. New puts an empty sheet after the last card; the file is only made on Save, so Cancel leaves nothing behind.
 - `Backpack`: a MOCK (`backpackMock.ts`). One box pinned to the bottom-right corner, growing out of that corner when opened with no backdrop. Its items are stand-ins and nothing is saved.
 
@@ -100,7 +100,7 @@ Every write is a post to the page's own action with an `intent` (`add-card`, `sa
 
 **What it doesn't have.** People and status work as on any project (the README's front matter). Nothing else has been brought over: `PROJECT_N03_FEATURES` (`features.ts`) is `["edit", "people"]`, and `featuresForProject` cuts every group's features down to that list on an n03. `isProjectN03Folder` (true for the project and every folder inside it, since the type is inherited) turns it away wherever a website is turned away, one line per feature so each can be lifted on its own: GraphLog runs and the `Graph` folder, syncs, the daily-log sync and its marks and letters projections, daily-log Cards (`getAccessibleProjectFolders`), the seeding round, the Steep-o-meter, and billing in the Maker. No Space type and no `kanban-garden` board can be made inside one (`validateFolderTypeForParent` asks for a `project-n02` parent).
 
-**Not built yet.** Command+Enter saving a card (decided 2026-12-09; the sheet only has its Save button), attachments on a card, anything for two people saving the same sheet (the last save wins), checkboxes that can be ticked while reading, and the backpack's real contents. The GraphLog routes have not been audited one by one for n03; they rely on the shared guards above.
+**Not built yet.** Attachments on a card, anything for two people saving the same sheet (the last save wins), checkboxes that can be ticked while reading, and the backpack's real contents. The GraphLog routes have not been audited one by one for n03; they rely on the shared guards above.
 
 Tests: `fruits/app/tests/projectN03*.test.ts(x)` and `startProjectN03.test.ts`.
 

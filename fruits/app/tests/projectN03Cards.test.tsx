@@ -58,7 +58,7 @@ vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
 const { addCard, deleteCard, loadProjectN03, saveCard, saveSummary } = await import("robustness-core/data/projectN03.server");
 const { documentBody, findCard, nextCardNumber, readProjectN03 } = await import("robustness-core/data/projectN03");
 const { splitFrontmatter } = await import("robustness-core/data/project.types");
-const { PlaceContent } = await import("../components/project-n03/PlaceContent");
+const { PlaceContent, savesSheet } = await import("../components/project-n03/PlaceContent");
 
 const NOW = new Date().toISOString();
 const PROJECT = { _id: "proj", human_id: "guide1", name: "Hillside House" } as never;
@@ -329,5 +329,27 @@ describe("the content area as drawn", () => {
     expect(html).not.toContain(">Edit<");
     expect(html).not.toContain(">Delete<");
     expect(html).not.toContain("data-n03-new-card");
+  });
+});
+
+// What the press then does to the editor and the page is a browser's to show.
+describe("the key that saves a sheet being written on", () => {
+  const press = (key: string, over: Partial<Parameters<typeof savesSheet>[0]> = {}) =>
+    savesSheet({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...over });
+
+  it("Enter with Command saves, and with Control where there is no Command key", () => {
+    expect(press("Enter", { metaKey: true })).toBe(true);
+    expect(press("Enter", { ctrlKey: true })).toBe(true);
+  });
+
+  it("Enter on its own is a new line, and Command with any other key is not a save", () => {
+    expect(press("Enter")).toBe(false);
+    for (const key of ["s", "n", " ", "Escape"]) expect(press(key, { metaKey: true })).toBe(false);
+  });
+
+  it("with Shift or Alt held too it is something else, and so is Enter settling a word being composed", () => {
+    expect(press("Enter", { metaKey: true, shiftKey: true })).toBe(false);
+    expect(press("Enter", { metaKey: true, altKey: true })).toBe(false);
+    expect(press("Enter", { metaKey: true, isComposing: true })).toBe(false);
   });
 });

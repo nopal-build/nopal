@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import OxEditor from "../OxEditor";
 import OxRenderer from "../OxRenderer";
 import { NOPAL_DIRECTIVES } from "../../oxmarkdown/nopalDirectives";
@@ -24,6 +24,20 @@ export const CARD_DELETE_ASK = "Delete this card? It goes for good.";
 /** The sheet being edited: the place's summary, or one of its cards. */
 type Editing = "summary" | { card: string } | null;
 
+/** A key press, as much of it as deciding what it asks for needs. */
+type KeyPress = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "isComposing">;
+
+/**
+ * Whether a key pressed while a sheet is being written on asks to save
+ * it: Enter held with Command, or with Control where there is no Command
+ * key (Gerald, 2026-12-09). Enter on its own is a new line, and Enter
+ * that settles a word still being composed is that word's.
+ */
+export function savesSheet(press: KeyPress): boolean {
+  if (press.key !== "Enter" || press.isComposing || press.altKey || press.shiftKey) return false;
+  return press.metaKey || press.ctrlKey;
+}
+
 /**
  * What a camp or side-quest holds, under the map: its summary (its
  * `camp.md` or `quest.md`) on a sheet of its own, then its cards in the
@@ -35,8 +49,8 @@ type Editing = "summary" | { card: string } | null;
  * A card is added from the page's action bar (`ActionBar.tsx`, New):
  * each time it is asked for (`newCardAsk` goes up) there is an empty
  * sheet after the last card, brought into view with the keyboard in it.
- * The card only comes to exist when what was written is saved, so
- * Cancel leaves nothing behind. Saved, it is the newest card, and so is
+ * The card only comes to exist when what was written is saved (Save, or
+ * Command+Enter: `savesSheet`), so Cancel leaves nothing behind. Saved, it is the newest card, and so is
  * where it was written: last. A sheet that was already being edited
  * stays open beside it, with its words.
  *
@@ -202,8 +216,10 @@ function Sheet({
 }
 
 /** The editor for one sheet. It holds the words being written until they
- * are saved; Cancel leaves the document as it was. Mounted only once
- * Edit is pressed, so it always starts from the document's real text. */
+ * are saved, by Save or by Command+Enter from anywhere in it
+ * (`savesSheet`); Cancel leaves the document as it was. Mounted only
+ * once Edit is pressed, so it always starts from the document's real
+ * text. */
 function SheetEditor({
   body,
   writeHere,
@@ -228,11 +244,26 @@ function SheetEditor({
     editor.current?.scrollIntoView({ block: "center" });
     editor.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
   }, [writeHere]);
+  // Taken on the way down, before the editor gets it: there Enter is a
+  // new line, which would be written under the words just saved.
+  const onKeyDownCapture = (event: ReactKeyboardEvent) => {
+    if (!savesSheet(event.nativeEvent)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Held down it asks once, and not again while a save is on its way.
+    if (!busy && !event.repeat) onSave(draft);
+  };
   return (
-    <Stack gap={3} ref={editor}>
+    <Stack gap={3} ref={editor} onKeyDownCapture={onKeyDownCapture}>
       <OxEditor mode="editing" markdown={draft} onChange={setDraft} directives={NOPAL_DIRECTIVES} />
       <Cluster gap={3} align="center" className="n03-sheet__actions">
-        <button type="button" className={button({ variant: "secondary", size: "compact" })} onClick={() => onSave(draft)} disabled={busy}>
+        <button
+          type="button"
+          className={button({ variant: "secondary", size: "compact" })}
+          onClick={() => onSave(draft)}
+          disabled={busy}
+          aria-keyshortcuts="Meta+Enter Control+Enter"
+        >
           {busy ? "Saving…" : "Save"}
         </button>
         <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onCancel} disabled={busy}>
