@@ -1,0 +1,51 @@
+/* A `kanban-garden` board (`KanbanBoard.tsx`), wherever one is shown.
+   These were the "All Projects" page's own (`gp-kanban`,
+   `guide-projects/guideProjects.css`) until a project's Kanban Garden
+   needed the same board. */
+
+/* One column per phase, horizontally scrollable so it never breaks the
+   page layout — the real mobile tradeoff a Kanban view always carries. */
+.kanban {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.kanban__column {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kanban__column-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px 8px;
+  border-bottom: 2px solid var(--color-surface-border);
+}
+.kanban__column-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 40px;
+}
+.kanban__card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kanban__card-name { font-size: 0.85rem; font-weight: 600; }
+.kanban__card-meta { font-size: 0.75rem; color: var(--color-text-subtle); }
+.kanban__card-move {
+  margin-top: 4px;
+  align-self: flex-start;
+}
+
+@media (max-width: 700px) {
+  .kanban__column { flex-basis: 180px; }
+}

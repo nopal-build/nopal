@@ -12,9 +12,10 @@ import {
   isFolderUnderSyncs,
   validateFolderTypeForParent,
 } from "robustness-core/data/vault.server";
-import { canActAsProjectOwner, canStartProject } from "robustness-core/data/projectSharing.server";
+import { canActAsProjectOwner, canStartProject, getProjectRole } from "robustness-core/data/projectSharing.server";
 import { isStartableProjectType, startProject } from "../data/startProject.server";
 import {
+  isProjectN03Folder,
   isVaultFolderTypeKey,
   type VaultFolderTypeKey,
 } from "robustness-core/data/vaultFolderTypes";
@@ -133,6 +134,14 @@ export async function action({ request }: ActionFunctionArgs) {
     const validationError = await validateFolderTypeForParent(parent, folderType, user.role);
     if (validationError) {
       return Response.json({ error: validationError }, { status: 409 });
+    }
+    // A `project-n03` project's Kanban Garden is its Guide's to add
+    // (Gerald, 2026-12-10), not everyone's who writes the project, so a
+    // Crafter who got this far is turned back here. The project's own
+    // page asks the same of its `add-kanban-garden`.
+    const isProjectN03KanbanGarden = folderType === "kanban-garden" && isProjectN03Folder(parent) && !!parent.is_folder_type_root;
+    if (isProjectN03KanbanGarden && !(await getProjectRole(parent, user._id))?.guiding) {
+      return Response.json({ error: "Only a Guide can add a project's Kanban Garden" }, { status: 403 });
     }
   }
 

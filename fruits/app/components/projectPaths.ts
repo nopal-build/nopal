@@ -8,6 +8,14 @@ export function projectN03Path(projectFolderId: string): string {
   return `/project-n03/${projectFolderId}`;
 }
 
+// A `project-n03` project's Kanban Garden, its one board
+// (`routes/project-n03.$folderId_.garden.tsx`). By the project and not
+// by the board's folder: a project has one, and the address outlives a
+// board deleted and added again.
+export function projectN03GardenPath(projectFolderId: string): string {
+  return `${projectN03Path(projectFolderId)}/garden`;
+}
+
 // A project's page: a website is its files in the Vault, a `project-n03`
 // has its own page, every other project is the Newspaper.
 export function projectPath(folder: { _id: string; folder_type?: string | null }): string {

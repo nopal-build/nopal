@@ -12,6 +12,7 @@
  *       quest.md
  *       project-card-1.md
  *   1-next/
+ *   kanban-garden/        the project's one board, if a Guide has added it
  * ```
  *
  * Structure is in the names, so moving a camp renames its folder. What
@@ -41,6 +42,10 @@ export const CAMP_FILE = "camp.md";
 export const QUEST_FILE = "quest.md";
 /** What a side-quest's folder name starts with, before its number. */
 export const SIDE_QUEST_PREFIX = "side-";
+/** What the folder of the project's Kanban Garden is called when it is
+ * added from the project's page. The board is found by its folder type,
+ * not by this name, so renaming it in the Vault loses nothing. */
+export const KANBAN_GARDEN_FOLDER = "kanban-garden";
 /** The camp a new project opens with, in focus. */
 export const FIRST_CAMP_TITLE = "Orient";
 /** What a camp's folder is called after its number when its title has no

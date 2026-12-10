@@ -15,6 +15,12 @@
  * `/humanId:path` string, same format a mention's own href uses — see
  * `fileReferences.server.ts`'s `"frontmatter-field"` reference kind) so
  * the pointer survives the real project being renamed or moved.
+ *
+ * Reading a board's columns and their cards (`listBoardColumns`,
+ * `listPhaseCards`) is the same for any `kanban-garden` board, and a
+ * `project-n03` project's own Kanban Garden is read with them too
+ * (`routes/project-n03.$folderId_.garden.tsx`): its cards are plain
+ * files, which read as a title and nothing else.
  */
 
 import { parse as parseYaml } from "yaml";
@@ -64,8 +70,7 @@ function isPhaseDef(value: unknown): value is FrontmatterPhaseDef {
  * with no matching folder is skipped — same "don't fail closed on bad
  * front matter" philosophy `parseProjectManifest` already uses for a
  * project's own README. */
-async function readPhaseDefs(anchor: VaultFolder): Promise<FrontmatterPhaseDef[]> {
-  const { files } = await listFolderChildren(anchor.human_id, anchor._id);
+async function readPhaseDefs(files: { _id: string; name: string }[]): Promise<FrontmatterPhaseDef[]> {
   const readmeListing = files.find((f) => f.name.toLowerCase() === "readme.md");
   if (!readmeListing) return [];
   const readme = await getFileRefById(readmeListing._id);
@@ -91,22 +96,39 @@ export async function getOrgBoardAnchor(
   return (await getFolderById(org.kanban_folder_id)) ?? null;
 }
 
-/** Every phase, in the README's declared order, each with its real
- * subfolder attached. */
-export async function listBoardPhases(anchor: VaultFolder): Promise<BoardPhase[]> {
-  const [phaseDefs, { folders }] = await Promise.all([
-    readPhaseDefs(anchor),
-    listFolderChildren(anchor.human_id, anchor._id),
-  ]);
+/** A board's subfolders, told apart: the phases its README declares, in
+ * that order, each with its real subfolder attached; and the subfolders
+ * the README doesn't name, in name order. */
+async function readColumns(anchor: VaultFolder): Promise<{ phases: BoardPhase[]; undeclared: VaultFolder[] }> {
+  const { folders, files } = await listFolderChildren(anchor.human_id, anchor._id);
+  const phaseDefs = await readPhaseDefs(files);
   const byName = new Map(folders.map((f) => [f.name.toLowerCase(), f] as const));
-  const out: BoardPhase[] = [];
+  const phases: BoardPhase[] = [];
   for (const def of phaseDefs) {
     const folder = byName.get(def.name.toLowerCase());
     if (!folder) continue;
     const type: BoardPhaseType = def.type === "start" || def.type === "end" ? def.type : "normal";
-    out.push({ name: def.name, type, folder });
+    phases.push({ name: def.name, type, folder });
   }
-  return out;
+  const declared = new Set(phases.map((p) => p.folder._id));
+  return { phases, undeclared: folders.filter((f) => !declared.has(f._id)) };
+}
+
+/** Every phase, in the README's declared order, each with its real
+ * subfolder attached. What a project's status and a new project's card
+ * go by: a column the README doesn't name is no phase. */
+export async function listBoardPhases(anchor: VaultFolder): Promise<BoardPhase[]> {
+  return (await readColumns(anchor)).phases;
+}
+
+/** Every column a board's page shows: its phases, then any subfolder the
+ * README doesn't name, by name, as an ordinary column. The same order the
+ * CLI lists them in (`nopal garden columns`), so a board whose columns
+ * were made with `nopal vault mkdir`, or that has no README at all, still
+ * shows what it holds. */
+export async function listBoardColumns(anchor: VaultFolder): Promise<BoardPhase[]> {
+  const { phases, undeclared } = await readColumns(anchor);
+  return [...phases, ...undeclared.map((folder) => ({ name: folder.name, type: "normal" as const, folder }))];
 }
 
 function parseCardFrontmatter(content: string | null | undefined): {

@@ -56,7 +56,8 @@
  *    Guides and Crafters write it through the ordinary vault routes and
  *    GraphLog never touches it. It carries none of `project-n02`'s
  *    machinery yet (no skills, syncs, graph, letters, Cards or budget), so
- *    no Space type may be created inside one.
+ *    no Space type may be created inside one. It may hold one
+ *    `kanban-garden` board (tier 3).
  *
  * 1. Space types (`SpaceFolderTypeKey`) — `skills`, `syncs`, `graph` and
  *    `letters` (stored as `deliverables` before 2026-10-27, see
@@ -110,7 +111,9 @@
  *    board, a sibling to actual projects), inside a specific project, OR
  *    inside `personal` — see `validateFolderTypeForParent`'s dedicated
  *    branch for this type in `vault.server.ts`. NOT singleton (any number
- *    of boards may exist side by side in a given parent). Its own direct
+ *    of boards may exist side by side in a given parent), except directly
+ *    inside a `project-n03` project, which has one, added by its Guide
+ *    (`addKanbanGarden`, `projectN03.server.ts`). Its own direct
  *    subfolders (columns) and the markdown files inside them (cards) carry
  *    no special type of their own — they simply INHERIT `kanban-garden`
  *    like any ordinary nested folder/file. CLI-only for now: card movement

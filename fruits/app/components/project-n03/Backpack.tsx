@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router";
 import { Badge } from "stamps/Badge";
 import { Cluster } from "stamps/Cluster";
 import { ExpandIcon } from "stamps/ExpandIcon";
@@ -11,6 +12,13 @@ import { BACKPACK_BOX_COUNT, MOCK_BACKPACK, mockItem, moved, type BackpackItem, 
 import "./backpack.css";
 
 const KIND_WORDS: Record<BackpackKind, string> = { link: "Link", action: "Action" };
+
+/**
+ * The project's Kanban Garden, as the person looking has it: where it
+ * opens, for someone who can open it; or, on a project with none, the way
+ * to add it, for someone who may (a Guide).
+ */
+export type BackpackGarden = { href: string } | { onAdd: () => void; busy: boolean; error: string | null };
 const quiet = `${button({ variant: "quiet" })} ${textSize.xs}`;
 
 /**
@@ -36,6 +44,11 @@ const quiet = `${button({ variant: "quiet" })} ${textSize.xs}`;
  * since there is nowhere for a row to go yet. On a narrow screen the
  * small box is only its heading.
  *
+ * The one real thing in it is the project's Kanban Garden (`garden`):
+ * its link comes first in both sizes, ahead of the stand-ins, and a Guide
+ * setting up a project that has none adds it here. It is the page's to
+ * say what this person gets, and to do the adding.
+ *
  * The page's action bar keeps to its left and moves when it opens, so
  * the page is told when it does (`onOpenChange`). On a narrow screen
  * the bar has the corner instead and the backpack sits over it
@@ -46,12 +59,16 @@ export function Backpack({
   defaultOpen = false,
   onOpenChange,
   overActionBar = false,
+  garden = null,
 }: {
   canConfigure: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Whether the page has an action bar for it to sit over when narrow. */
   overActionBar?: boolean;
+  /** Left out or null when this person gets neither the link nor the way
+   * to add it. */
+  garden?: BackpackGarden | null;
 }) {
   const [items, setItems] = useState(MOCK_BACKPACK);
   const [open, setOpenState] = useState(defaultOpen);
@@ -66,6 +83,8 @@ export function Backpack({
   const inBox = items.slice(0, BACKPACK_BOX_COUNT);
   const more = items.length - inBox.length;
   const configuring = canConfigure && !asReader;
+  // Adding it is part of setting the backpack up; its link is everyone's.
+  const gardenShown = garden && ("href" in garden || configuring) ? garden : null;
   const add = (kind: BackpackKind) => {
     setItems([...items, mockItem(kind, added + 1)]);
     setAdded(added + 1);
@@ -103,10 +122,11 @@ export function Backpack({
 
       {open ? (
         <Stack gap={4} className="n03-backpack__sheet" data-n03-backpack-open={configuring ? "setup" : "reading"}>
+          {gardenShown && <BackpackGardenEntry garden={gardenShown} />}
           <Cluster gap={3} align="baseline" style={{ justifyContent: "space-between" }}>
             <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-backpack__quiet`}>
-              {configuring ? "What everyone on the project finds in their backpack." : "What is in the backpack, and how each thing is used."} This is a
-              mock: nothing here is saved yet.
+              {configuring ? "What everyone on the project finds in their backpack." : "What is in the backpack, and how each thing is used."}{" "}
+              {gardenShown ? "Apart from the Kanban Garden, this is a mock: nothing else here is saved yet." : "This is a mock: nothing here is saved yet."}
             </p>
             {canConfigure && (
               <button type="button" className={quiet} onClick={() => setAsReader(!asReader)}>
@@ -129,6 +149,15 @@ export function Backpack({
         </Stack>
       ) : (
         <div className="n03-backpack__rows">
+          {garden && "href" in garden && (
+            <Link to={garden.href} className="n03-backpack__row" data-n03-backpack-garden="link">
+              <KindIcon kind="link" />
+              <span className="n03-backpack__words">
+                <span className="n03-backpack__name">{GARDEN_NAME}</span>
+                <span className="n03-backpack__detail">{GARDEN_DETAIL}</span>
+              </span>
+            </Link>
+          )}
           {inBox.length === 0 ? (
             <p className="n03-backpack__empty">Nothing packed yet.</p>
           ) : (
@@ -169,6 +198,37 @@ function Rivet() {
       <circle className="n03-backpack__stud" cx="31" cy="31" r="4.5" />
       <circle className="n03-backpack__dimple" cx="31" cy="31" r="1.5" />
     </svg>
+  );
+}
+
+const GARDEN_NAME = "Kanban Garden";
+const GARDEN_DETAIL = "The project's board";
+
+/** Opened, the Kanban Garden's place at the top: its link, or the way to
+ * add it with why it couldn't be if it couldn't. */
+export function BackpackGardenEntry({ garden }: { garden: BackpackGarden }) {
+  if ("href" in garden) {
+    return (
+      <Cluster gap={2} align="baseline" data-n03-backpack-garden="link">
+        <KindIcon kind="link" />
+        <Link to={garden.href} className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`}>
+          {GARDEN_NAME}
+        </Link>
+        <span className={`${textSize.xs} n03-backpack__quiet`}>{GARDEN_DETAIL}</span>
+      </Cluster>
+    );
+  }
+  return (
+    <Cluster gap={3} align="center" data-n03-backpack-garden="add">
+      <button type="button" className={button({ variant: "secondary", size: "compact" })} onClick={garden.onAdd} disabled={garden.busy}>
+        {garden.busy ? "Adding…" : "Add a Kanban Garden"}
+      </button>
+      {garden.error && (
+        <span className={`${textSize.xs} n03-backpack__error`} role="alert">
+          {garden.error}
+        </span>
+      )}
+    </Cluster>
   );
 }
 

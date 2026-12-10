@@ -582,7 +582,12 @@ export async function createVaultFolder(data: {
  *    Organization's own board — see `garden/3-growing/
  *    guide-projects-phases.md`, e.g. `org/kanban-projects/`). Not
  *    singleton — any number of boards may exist side by side in a given
- *    parent.
+ *    parent. The one exception is a fourth context, directly inside a
+ *    `project-n03` project: there it IS singleton, the project's one
+ *    Kanban Garden (Gerald, 2026-12-10). Adding that one is the
+ *    project's Guide's, which is for the caller to check
+ *    (`api.vault.folders.tsx`, the project's own page): this function
+ *    is told the platform role only.
  */
 export async function validateFolderTypeForParent(
   parent: VaultFolder,
@@ -654,7 +659,9 @@ export async function validateFolderTypeForParent(
     // (unlike `projects`/`personal`) is provisioned once per Organization,
     // not per human (see `PER_HUMAN_VAULT_ROOT_KEYS`, `vaultRoots.ts`).
     const isOrgRoot = !parent.parent_folder_id && parent.vault_root_key === "org";
-    if (!isProjectsRoot && !isProjectContainer && !isOrgRoot) {
+    // The project itself, not a camp or side-quest inside it.
+    const isProjectN03 = isProjectN03Folder(parent) && !!parent.is_folder_type_root;
+    if (!isProjectsRoot && !isProjectContainer && !isOrgRoot && !isProjectN03) {
       return `${def.label} folders can only be created directly inside Projects, a project, your Personal space, or the Organization folder`;
     }
 
@@ -662,8 +669,18 @@ export async function validateFolderTypeForParent(
       return `${def.label} isn't available yet`;
     }
 
-    // Not singleton — any number of boards may exist side by side in a
-    // given parent, unlike Space types above.
+    // A `project-n03` project has one board: the Kanban Garden its
+    // backpack links to.
+    if (isProjectN03) {
+      const { folders: siblings } = await listFolderChildren(parent.human_id, parent._id);
+      if (siblings.some((f) => f.is_folder_type_root && f.folder_type === folderType)) {
+        return `This project already has a ${def.label}`;
+      }
+      return null;
+    }
+
+    // Not singleton anywhere else — any number of boards may exist side
+    // by side in a given parent, unlike Space types above.
     return null;
   }
 

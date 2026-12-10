@@ -3,10 +3,13 @@
 // "All Projects" — every project in the org, Kanban-style
 // (garden/3-growing/guide-projects-phases.md). Reached only via the
 // landing "Projects" page's (`_index.tsx`) "View all projects →" link.
-// The actual board UI lives in `GuideProjectsBoard` (`components/
+// The page's UI lives in `GuideProjectsBoard` (`components/
 // guide-projects/`) — this file stays loader/action only, since route
 // files in this app don't import plain CSS directly (that component
-// does, for `.gp-kanban` etc. — see its own file).
+// does — see its own file). The board in it is the shared `KanbanBoard`
+// (`components/kanban/`), and its columns are read the shared way
+// (`listBoardColumns`): the README's phases, then any column folder the
+// README doesn't name.
 //
 // The board is the viewer's own Organization's (`organizationOf`): each
 // Organization has one.
@@ -34,7 +37,7 @@ import { isStaff, getHumansById } from "robustness-core/data/humans.server";
 import { getOrganizationMembers, organizationOf } from "robustness-core/data/organizations.server";
 import {
   getOrgBoardAnchor,
-  listBoardPhases,
+  listBoardColumns,
   listPhaseCards,
 } from "robustness-core/data/guideProjectsBoard.server";
 import { listProjectsFor } from "robustness-core/data/projectSharing.server";
@@ -65,7 +68,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     return { user: userOut, ...nav, viewerId: user._id, setUp: false as const, phases: [], guides: [] };
   }
 
-  const phases = await listBoardPhases(anchor);
+  const phases = await listBoardColumns(anchor);
   const cardsByPhase = await Promise.all(phases.map((phase) => listPhaseCards(phase)));
 
   const projectIds = [

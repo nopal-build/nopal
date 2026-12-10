@@ -19,6 +19,11 @@
 // from anyone who writes the project, as the Vault would take the same
 // change to a `camp.md` (Gerald, 2026-12-08).
 //
+// The project's Kanban Garden (one board, `addKanbanGarden`) is reached
+// from the backpack. Adding it IS a lock: a Guide's alone, here and in
+// the Vault (Gerald, 2026-12-10). Its link, for everyone who opens this
+// page, is to the board's own page (`project-n03.$folderId_.garden.tsx`).
+//
 // The place looked at is in the address (`?camp=` or `?quest=`, a folder
 // id, which moving a camp doesn't change). With neither, or with one the
 // project doesn't have, it is the camp the project opens on
@@ -27,12 +32,10 @@ import { useEffect, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
-import { getFolderById } from "robustness-core/data/vault.server";
-import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
-import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 import {
   addCamp,
   addCard,
+  addKanbanGarden,
   addSideQuest,
   deleteCard,
   deletePlace,
@@ -46,14 +49,15 @@ import {
 } from "robustness-core/data/projectN03.server";
 import { documentBody, findPlace, openingCamp, type Place } from "robustness-core/data/projectN03";
 import { navFor } from "../data/nav.server";
+import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
-import { Backpack } from "../components/project-n03/Backpack";
+import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { AddCampForm, PlaceTools } from "../components/project-n03/PlaceTools";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
-import type { PlaceWriteResult } from "../components/project-n03/usePlaceWrite";
-import { projectN03Path } from "../components/projectPaths";
+import { usePlaceWrite, type PlaceWriteResult } from "../components/project-n03/usePlaceWrite";
+import { projectN03GardenPath, projectN03Path } from "../components/projectPaths";
 import { CenterContent } from "stamps/CenterContent";
 import { Stack } from "stamps/Stack";
 import { sprinkles } from "stamps/sprinkles.css";
@@ -62,22 +66,13 @@ import { semanticColors } from "stamps/tokens";
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [{ title: data ? `O.No · ${data.project.name}` : "O.No" }];
 
-/** The project this page is of, and the viewer's role on it: a
- * `project-n03` project they hold a group on, or a 404. */
-async function openProject(folderId: string | undefined, humanId: string) {
-  const folder = folderId ? await getFolderById(folderId) : undefined;
-  if (!folder || !isProjectN03Folder(folder) || !(await isProjectFolder(folder))) throw data("Not found", { status: 404 });
-  const role = await getProjectRole(folder, humanId);
-  if (!role) throw data("Not found", { status: 404 });
-  return { folder, role };
-}
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   const user = await getUser(request);
   if (!user) return redirect("/login");
-  const { folder, role } = await openProject(params.folderId, user._id);
+  const { folder, role } = await openProjectN03(params.folderId, user._id);
 
-  const { project: map, content } = await loadProjectN03(folder);
+  const { project: map, content, kanbanGarden } = await loadProjectN03(folder);
   const asked = new URL(request.url).searchParams;
   const wanted = asked.get("quest") ?? asked.get("camp");
   const opening = openingCamp(map);
@@ -102,6 +97,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     canFocus: role.isOwner && role.guiding,
     // A Guide sets up the backpack; everyone else reads it.
     canConfigureBackpack: role.guiding,
+    kanbanGarden: kanbanGarden ? { href: projectN03GardenPath(folder._id) } : null,
+    canAddKanbanGarden: role.guiding && !kanbanGarden,
     ...(await navFor(user._id)),
   };
 }
@@ -109,7 +106,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 export async function action({ request, params }: ActionFunctionArgs): Promise<PlaceWriteResult | Response> {
   const user = await getUser(request);
   if (!user) return redirect("/login");
-  const { folder, role } = await openProject(params.folderId, user._id);
+  const { folder, role } = await openProjectN03(params.folderId, user._id);
   if (!role.isOwner) throw data("Forbidden", { status: 403 });
 
   const form = await request.formData();
@@ -174,6 +171,13 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
       const written = await deletePlace(folder, field("place"));
       return written.ok ? redirect(written.campId ? `${base}?camp=${written.campId}` : base) : refused(written);
     }
+
+    // ── The Kanban Garden: a Guide's to add, whoever else writes here.
+    case "add-kanban-garden": {
+      if (!role.guiding) throw data("Forbidden", { status: 403 });
+      const written = await addKanbanGarden(folder, user.role);
+      return written.ok ? { ok: true } : refused(written);
+    }
     default:
       throw data("Bad request", { status: 400 });
   }
@@ -197,7 +201,8 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, selected, summary, cards, canEdit, canFocus, canConfigureBackpack } = useLoaderData<typeof loader>();
+  const { project, map, selected, summary, cards, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+    useLoaderData<typeof loader>();
   const [addingCamp, setAddingCamp] = useState(false);
   // The action bar's New: counted, so the place's content can tell each
   // time it is asked for from the times before.
@@ -214,6 +219,12 @@ export default function ProjectN03() {
   // The add-camp form closes once the page has gone to the camp it made.
   useEffect(() => setAddingCamp(false), [placeId]);
   const subtle = { color: semanticColors.textSubtle };
+  // The page reads the project again once it is added, and the way to
+  // add it gives place to the link.
+  const gardenWrite = usePlaceWrite();
+  let garden: BackpackGarden | null = null;
+  if (kanbanGarden) garden = kanbanGarden;
+  else if (canAddKanbanGarden) garden = { onAdd: () => gardenWrite.post({ intent: "add-kanban-garden" }), busy: gardenWrite.busy, error: gardenWrite.error };
 
   return (
     <AppLayout>
@@ -256,7 +267,7 @@ export default function ProjectN03() {
         </Stack>
       </CenterContent>
       {hasActions && <ActionBar onNew={() => setNewCardAsk((asked) => asked + 1)} besideOpenBackpack={backpackOpen} />}
-      <Backpack canConfigure={canConfigureBackpack} onOpenChange={setBackpackOpen} overActionBar={hasActions} />
+      <Backpack canConfigure={canConfigureBackpack} onOpenChange={setBackpackOpen} overActionBar={hasActions} garden={garden} />
     </AppLayout>
   );
 }

@@ -21,16 +21,20 @@ import {
   getFolderById,
   listFolderChildren,
   moveVaultFolder,
+  systemVaultFolderKey,
   updateFileRef,
   updateVaultFolder,
+  validateFolderTypeForParent,
   type VaultFolder,
 } from "./vault.server";
+import type { Role } from "./humans.server";
 import { formatRecord, query } from "./generic.server";
 import type { FileRef } from "./vault.types";
 import { withReadmeBody } from "./project.types";
 import {
   CAMP_FILE,
   FIRST_CAMP_TITLE,
+  KANBAN_GARDEN_FOLDER,
   QUEST_FILE,
   campFile,
   campFolderName,
@@ -102,10 +106,14 @@ export async function applyProjectN03Shape(folder: VaultFolder, now: Date = new 
  * file that has been archived is on its way out and is not read. What
  * each file says comes back beside the project, by the file's id, for
  * the page to show the documents of the place being looked at.
+ *
+ * The project's Kanban Garden, if it has one, comes back too: it stands
+ * beside the camps, so it is found among them at no further cost. Its
+ * columns and cards are a board's, not the path's, and are not read.
  */
 export async function loadProjectN03(
   projectFolder: VaultFolder,
-): Promise<{ project: ProjectN03; content: Map<string, string> }> {
+): Promise<{ project: ProjectN03; content: Map<string, string>; kanbanGarden: VaultFolder | null }> {
   const humanId = projectFolder.human_id;
   const childrenOf = async (parentIds: string[]): Promise<VaultFolder[]> => {
     if (!parentIds.length) return [];
@@ -115,7 +123,9 @@ export async function loadProjectN03(
     );
     return (result?.[0] ?? []).map(formatRecord);
   };
-  const camps = await childrenOf([projectFolder._id]);
+  const inProject = await childrenOf([projectFolder._id]);
+  const kanbanGarden = kanbanGardenAmong(inProject);
+  const camps = inProject.filter((f) => !isKanbanGarden(f));
   const sideQuests = await childrenOf(camps.map((f) => f._id));
   const folders = [...camps, ...sideQuests];
 
@@ -135,7 +145,25 @@ export async function loadProjectN03(
     folders.map((f) => ({ id: f._id, name: f.name, parentId: f.parent_folder_id })),
     files.map((f) => ({ id: f._id, name: f.name, folderId: f.folder_id, content: f.content })),
   );
-  return { project, content: new Map(files.map((f) => [f._id, f.content ?? ""])) };
+  return { project, content: new Map(files.map((f) => [f._id, f.content ?? ""])), kanbanGarden };
+}
+
+/** A board itself (`kanban-garden`, see `vaultFolderTypes.ts`), not a
+ * column inside one, which only inherits the type. */
+function isKanbanGarden(folder: Pick<VaultFolder, "folder_type" | "is_folder_type_root">): boolean {
+  return folder.folder_type === "kanban-garden" && !!folder.is_folder_type_root;
+}
+
+/** The project's Kanban Garden among the folders directly in it. Only
+ * one is meant to be; if there are more, it is the first made. */
+function kanbanGardenAmong(inProject: VaultFolder[]): VaultFolder | null {
+  return inProject.filter(isKanbanGarden).sort((a, b) => a.created_at.localeCompare(b.created_at))[0] ?? null;
+}
+
+/** The project's Kanban Garden, if it has one, for a page that wants the
+ * board and not the path (`loadProjectN03` hands back both). */
+export async function findKanbanGarden(projectFolder: VaultFolder): Promise<VaultFolder | null> {
+  return kanbanGardenAmong((await listFolderChildren(projectFolder.human_id, projectFolder._id)).folders);
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
@@ -458,4 +486,42 @@ export async function deletePlace(
     project.camps.filter((c) => c.id !== place.camp.id).map((c) => c.id),
   );
   return { ok: true, campId: null };
+}
+
+// ─── The Kanban Garden ──────────────────────────────────────────────────────────
+
+/**
+ * Gives the project its Kanban Garden: a `kanban-garden` board
+ * (`vaultFolderTypes.ts`) in a folder of its own beside the camps, which
+ * the backpack on the project's page links to. A project has one
+ * (Gerald, 2026-12-10); whether it may have this one is the Vault's own
+ * check (`validateFolderTypeForParent`), the same one a board made from
+ * the CLI goes through, so the two never disagree. `actingRole` is the
+ * platform role that check is given. Adding it is a Guide's, which is
+ * the route's to decide, as for every write here.
+ *
+ * The board starts with no columns. Its id is worked out from the
+ * project, as the Letters folder's is, so two people adding it at once
+ * make the one folder.
+ */
+export async function addKanbanGarden(
+  projectFolder: VaultFolder,
+  actingRole: Role,
+): Promise<ProjectN03Write<{ folderId: string }>> {
+  const refusal = await validateFolderTypeForParent(projectFolder, "kanban-garden", actingRole);
+  if (refusal) return { ok: false, status: 409, error: refusal };
+  // A folder of that name that isn't a board: two of one name in a
+  // folder can't be told apart by path.
+  const { folders } = await listFolderChildren(projectFolder.human_id, projectFolder._id);
+  if (folders.some((f) => f.name.toLowerCase() === KANBAN_GARDEN_FOLDER)) {
+    return { ok: false, status: 409, error: `This project already has a folder called ${KANBAN_GARDEN_FOLDER}. Rename it in the Vault first.` };
+  }
+  const folder = await createVaultFolder({
+    human_id: projectFolder.human_id,
+    name: KANBAN_GARDEN_FOLDER,
+    parent_folder_id: projectFolder._id,
+    folder_type: "kanban-garden",
+    id: systemVaultFolderKey(projectFolder.human_id, KANBAN_GARDEN_FOLDER, projectFolder._id),
+  });
+  return folder ? { ok: true, folderId: folder._id } : SAVE_FAILED;
 }
