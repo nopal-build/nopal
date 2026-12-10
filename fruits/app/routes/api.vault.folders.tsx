@@ -12,9 +12,10 @@ import {
   isFolderUnderSyncs,
   validateFolderTypeForParent,
 } from "robustness-core/data/vault.server";
-import { canActAsProjectOwner, canStartProject } from "robustness-core/data/projectSharing.server";
-import { startProject } from "../data/startProject.server";
+import { canActAsProjectOwner, canStartProject, getProjectRole } from "robustness-core/data/projectSharing.server";
+import { isStartableProjectType, startProject } from "../data/startProject.server";
 import {
+  isProjectN03Folder,
   isVaultFolderTypeKey,
   type VaultFolderTypeKey,
 } from "robustness-core/data/vaultFolderTypes";
@@ -76,11 +77,13 @@ export async function action({ request }: ActionFunctionArgs) {
 
   // A direct child of a `projects` root is a project. Starting one is
   // `startProject`, the same path the Maker takes (ADR-026): who may, the
-  // name, the seeding. A website there (a Super's, `folder_type`) still
+  // name, the seeding. That holds for a project asked for by its kind
+  // too (`project-n03`). A website there (a Super's, `folder_type`) still
   // goes the folder way below, gated the same.
   const atProjectsRoot = !parent.parent_folder_id && parent.vault_root_key === "projects";
-  if (atProjectsRoot && !body.folder_type) {
-    const started = await startProject(user, body.name);
+  const startAs = !body.folder_type ? "project-n02" : isStartableProjectType(body.folder_type) ? body.folder_type : null;
+  if (atProjectsRoot && startAs) {
+    const started = await startProject(user, body.name, startAs);
     if (!started.ok) return Response.json({ error: started.error }, { status: started.status });
     return Response.json({ folder: started.folder }, { status: 201 });
   }
@@ -131,6 +134,14 @@ export async function action({ request }: ActionFunctionArgs) {
     const validationError = await validateFolderTypeForParent(parent, folderType, user.role);
     if (validationError) {
       return Response.json({ error: validationError }, { status: 409 });
+    }
+    // A `project-n03` project's Kanban Garden is its Guide's to add
+    // (Gerald, 2026-12-10), not everyone's who writes the project, so a
+    // Crafter who got this far is turned back here. The project's own
+    // page asks the same of its `add-kanban-garden`.
+    const isProjectN03KanbanGarden = folderType === "kanban-garden" && isProjectN03Folder(parent) && !!parent.is_folder_type_root;
+    if (isProjectN03KanbanGarden && !(await getProjectRole(parent, user._id))?.guiding) {
+      return Response.json({ error: "Only a Guide can add a project's Kanban Garden" }, { status: 403 });
     }
   }
 

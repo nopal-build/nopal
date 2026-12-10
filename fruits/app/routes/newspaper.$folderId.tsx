@@ -23,7 +23,8 @@ import { getFolderById, getReadmeFileForFolder, canViewFolderOrgAware } from "ro
 import { pageHash } from "robustness-core/data/pageBody.server";
 import { listMarksOnPage, pageMarkUnits, readableMark } from "robustness-core/data/graphLogMarks.server";
 import { listSuggestions } from "robustness-core/data/suggestions.server";
-import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
+import { isProjectN03Folder, isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
+import { projectPath } from "../components/projectPaths";
 import { resolveProjectManifest } from "robustness-core/data/project.server";
 import { getProjectStatus } from "robustness-core/data/projectStatus.server";
 import { isIncompleteBannerText, splitFrontmatter } from "robustness-core/data/project.types";
@@ -112,7 +113,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!folder) throw new Response("Not found", { status: 404 });
   // A website is its markdown files, edited in the Vault; it has no
   // Efforts, graph or log (Austin, 2026-09-28).
-  if (isWebsiteFolder(folder)) return redirect(`/vault?folder=${folder._id}`);
+  if (isWebsiteFolder(folder)) return redirect(projectPath(folder));
+  // A `project-n03` project has its own page. Every link to a project
+  // that doesn't know its kind comes here (the dashboard, the nav, the
+  // Guide Projects board), so this is what sends them on.
+  if (isProjectN03Folder(folder) && folder.is_folder_type_root) return redirect(projectPath(folder));
 
   // What this page shows is the viewer's group's features (`features.ts`).
   // Someone in the cache with no role on the list (a share from before

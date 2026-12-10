@@ -20,7 +20,7 @@ import { splitFrontmatter } from "./project.types";
 import { createFileRef, createVaultFolder, getFileRefsByFolderIds, listFolderChildren, systemVaultFolderKey, updateFileRef } from "./vault.server";
 import { ensureSyncsFolder } from "./vault.server";
 import type { FileRef, VaultFolder } from "./vault.types";
-import { isWebsiteFolder } from "./vaultFolderTypes";
+import { isProjectN03Folder, isWebsiteFolder } from "./vaultFolderTypes";
 
 /** Under the project's Syncs folder; not the project's own Letters
  * folder, where the drafts live. */
@@ -106,7 +106,7 @@ export async function sentLettersForSync(projectFolder: VaultFolder): Promise<Se
  * letter and no folder returns before touching anything.
  */
 export async function syncLettersProjection(projectFolder: VaultFolder): Promise<{ written: number }> {
-  if (isWebsiteFolder(projectFolder)) return { written: 0 };
+  if (isWebsiteFolder(projectFolder) || isProjectN03Folder(projectFolder)) return { written: 0 };
   const letters = await sentLettersForSync(projectFolder);
   if (letters.length === 0 && !(await findLettersSyncFolder(projectFolder))) return { written: 0 };
 

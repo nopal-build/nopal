@@ -13,10 +13,10 @@ import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react
 import { Form, Link, data, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { guidesAny, listEveryProject, listProjectsFor, resolveRole, roleIn } from "robustness-core/data/projectSharing.server";
-import { startProject } from "../data/startProject.server";
+import { isStartableProjectType, startProject } from "../data/startProject.server";
 import { getHumans } from "robustness-core/data/humans.server";
 import { GROUPS, GROUP_FEATURES, assignableGroups, groupOf, type Group } from "robustness-core/data/features";
-import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
+import { CONTAINER_FOLDER_TYPES, canCreateFolderType, isProjectN03Folder, isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
 import { displayName } from "robustness-core/data/humanNames";
 import { navFor } from "../data/nav.server";
 import { candidatesFor, isStaff, peopleAction, peopleOnMany, type PeopleProject, type PersonRow } from "../data/projectPeople.server";
@@ -33,6 +33,7 @@ import { Cluster } from "stamps/Cluster";
 import { Disclosure } from "stamps/Disclosure";
 import { Input } from "stamps/Input";
 import { SearchField } from "stamps/SearchField";
+import { Select } from "stamps/Select";
 import { Stack } from "stamps/Stack";
 import { Surface } from "stamps/Surface";
 import { button } from "stamps/button.css";
@@ -67,13 +68,15 @@ export async function loader({ request }: LoaderFunctionArgs) {
   // One humans read for an admin: the candidates and the Humans tab share it.
   const allHumans = staff ? ((await getHumans())?.data ?? []) : null;
   const [peopleProjects, everyone] = await Promise.all([peopleOnMany(everyProject), candidatesFor(user, allHumans ?? undefined)]);
+  // No billing on a website, nor yet on a `project-n03`.
   const payments = await projectPaymentsViews(
-    peopleProjects.filter((_, i) => !isWebsiteFolder(everyProject[i].folder)),
+    peopleProjects.filter((_, i) => !isWebsiteFolder(everyProject[i].folder) && !isProjectN03Folder(everyProject[i].folder)),
     url.origin,
   );
   const projects = peopleProjects.map((p, i) => ({
     ...p,
     website: isWebsiteFolder(everyProject[i].folder),
+    n03: isProjectN03Folder(everyProject[i].folder),
     you: roleIn(everyProject[i].sharing, user._id),
     payments: payments.get(p.id) ?? null,
   }));
@@ -100,6 +103,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
     staff,
+    // Whether the start form offers a `project-n03` (`creatableBy`).
+    canStartN03: canCreateFolderType("project-n03", user.role),
     tab,
     tabs: allowed.map((key) => ({ key, label: TAB_LABELS[key], to: key === "projects" ? "/maker/projects" : `/maker/projects?tab=${key}` })),
     projects,
@@ -121,7 +126,11 @@ export async function action({ request }: ActionFunctionArgs) {
   const form = await request.formData();
   if (form.get("intent") !== "start") return peopleAction(user, form, request);
 
-  const result = await startProject(user, String(form.get("name") ?? ""));
+  // The kind is only on the form for someone offered a choice; unsaid, it
+  // is the default. `startProject` refuses a kind this person may not make.
+  const kind = form.get("kind");
+  if (kind !== null && !isStartableProjectType(kind)) return { error: "Pick a kind of project." };
+  const result = await startProject(user, String(form.get("name") ?? ""), kind ?? undefined);
   if (!result.ok) {
     if (result.status === 403) throw data("Forbidden", { status: 403 });
     return { error: result.error };
@@ -139,7 +148,13 @@ type HumanRow = Data["humans"][number];
 const ACTION = "/maker/projects";
 const subtle = { color: semanticColors.textSubtle };
 
-function StartProject() {
+/** The kinds the start form offers someone who may start a `project-n03`. */
+const PROJECT_KINDS = (["project-n02", "project-n03"] as const).map((value) => ({
+  value,
+  label: CONTAINER_FOLDER_TYPES[value].label,
+}));
+
+function StartProject({ canStartN03 }: { canStartN03: boolean }) {
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const starting = navigation.state !== "idle" && navigation.formData?.get("intent") === "start";
@@ -154,6 +169,7 @@ function StartProject() {
             <div style={{ flex: "1 1 240px" }}>
               <Input label="Project name" hideLabel name="name" placeholder="A new project's name" required />
             </div>
+            {canStartN03 && <Select label="Kind of project" hideLabel name="kind" options={PROJECT_KINDS} defaultValue="project-n02" />}
             <button type="submit" className={button({ variant: "primary" })} disabled={starting}>
               {starting ? "Starting…" : "Great, get started"}
             </button>
@@ -178,6 +194,7 @@ function ProjectDisclosure({ project, everyone, groups }: { project: ProjectRow;
           <Cluster gap={2} align="baseline">
             <span className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`}>{project.name}</span>
             {project.website && <Badge variant="neutral">website</Badge>}
+            {project.n03 && <Badge variant="neutral">n03</Badge>}
           </Cluster>
           <span className={textSize.xs} style={subtle}>
             {project.members.length} {project.members.length === 1 ? "person" : "people"}
@@ -191,7 +208,7 @@ function ProjectDisclosure({ project, everyone, groups }: { project: ProjectRow;
           Open the project →
         </Link>
         <ProjectPeople project={people} everyone={everyone} groups={groups} action={ACTION} />
-        {/* Billing sits with the people (Austin, 2026-11-03). Not on a website. */}
+        {/* Billing sits with the people (Austin, 2026-11-03). Not on a website, nor yet on a project-n03. */}
         {project.payments && (
           <Surface className={sprinkles({ p: 4 })}>
             <ProjectPayments projectId={project.id} {...project.payments} />
@@ -288,7 +305,7 @@ function Search({ projects, humans, everyone, groups }: { projects: ProjectRow[]
 }
 
 export default function MakerProjects() {
-  const { staff, tab, tabs, projects, humans, everyone, groups, legend } = useLoaderData<typeof loader>();
+  const { staff, canStartN03, tab, tabs, projects, humans, everyone, groups, legend } = useLoaderData<typeof loader>();
   return (
     <AppLayout>
       <CenterContent maxWidth={960}>
@@ -297,7 +314,7 @@ export default function MakerProjects() {
             ← Maker
           </Link>
           <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>Projects and humans</h1>
-          <StartProject />
+          <StartProject canStartN03={canStartN03} />
           <Search projects={projects} humans={humans} everyone={everyone} groups={groups} />
           <CardTabs tabs={tabs} active={tab} label="Projects and humans">
             {tab === "projects" &&

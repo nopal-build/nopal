@@ -10,6 +10,7 @@ import { Link, data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { assignableGroups } from "robustness-core/data/features";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 import { navFor } from "../data/nav.server";
 import { candidatesFor, isStaff, peopleAction, peopleOn, runsPeople } from "../data/projectPeople.server";
 import { withRequestPerf } from "robustness-core/data/requestPerf.server";
@@ -41,7 +42,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const staff = isStaff(user);
   const [project, everyone, nav] = await Promise.all([peopleOn(folder), candidatesFor(user), navFor(user._id)]);
-  const payments = (await projectPaymentsViews([project], url.origin)).get(project.id)!;
+  // A `project-n03` has no billing yet.
+  const payments = isProjectN03Folder(folder) ? null : (await projectPaymentsViews([project], url.origin)).get(project.id)!;
   return {
     payments,
     user: { name: user.name ?? null, email: user.email, role: user.role },
@@ -97,9 +99,11 @@ export default function MakerProject() {
             </p>
           )}
 
-          <Surface className={sprinkles({ p: 4 })}>
-            <ProjectPayments projectId={project.id} {...payments} />
-          </Surface>
+          {payments && (
+            <Surface className={sprinkles({ p: 4 })}>
+              <ProjectPayments projectId={project.id} {...payments} />
+            </Surface>
+          )}
         </Stack>
       </CenterContent>
     </AppLayout>

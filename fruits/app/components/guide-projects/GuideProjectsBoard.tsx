@@ -1,86 +1,39 @@
-// "All Projects" — the Kanban board itself (garden/3-growing/
-// guide-projects-phases.md). Split out from the route file
-// (`app/routes/guide-projects.tsx`) because route files in this app
+// "All Projects" — the page around the Organization's Kanban board
+// (garden/3-growing/guide-projects-phases.md). Split out from the route
+// file (`app/routes/guide-projects.tsx`) because route files in this app
 // don't import plain CSS directly — see that file's own note. Takes
 // only what the loader returned, same convention `DashboardView`
 // already uses.
-import { useMemo, useState } from "react";
-import { Link, useRevalidator } from "react-router";
+//
+// The board itself is `KanbanBoard` (`components/kanban/`), the one a
+// `project-n03` project's Kanban Garden is drawn with too. What is this
+// page's own is around it: the filters, and what a card says and leads
+// to (its guide, its target, the real project).
+import { useMemo } from "react";
 import { AppLayout } from "../AppLayout";
 import { CenterContent } from "stamps/CenterContent";
 import { Stack } from "stamps/Stack";
-import { Cluster } from "stamps/Cluster";
 import { Surface } from "stamps/Surface";
-import { Badge } from "stamps/Badge";
 import { Select } from "stamps/Select";
-import { button } from "stamps/button.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import type { GuideProjectsLoaderData } from "../../routes/guide-projects";
 import { useGuideProjectsFilterPrefs } from "../../hooks/useGuideProjectsFilterPrefs";
 import { ACTIVITY_FILTER_OPTIONS, isActivityFilter, matchesActivityFilter } from "../../util/guideProjectsFilters";
+import { KanbanBoard, type KanbanColumn } from "../kanban/KanbanBoard";
+import { KanbanTitle } from "../kanban/KanbanTitle";
 import "./guideProjects.css";
 
 type Phase = GuideProjectsLoaderData["phases"][number];
 type Card = Phase["cards"][number];
 
-function phaseBadgeVariant(type: Phase["type"]): "accent" | "success" | undefined {
-  if (type === "start") return "accent";
-  if (type === "end") return "success";
-  return undefined;
-}
-
 const subtle = { color: semanticColors.textSubtle } as const;
-
-function CardTile({
-  card,
-  nextPhaseName,
-  onMove,
-  moving,
-}: {
-  card: Card;
-  nextPhaseName: string | null;
-  onMove: () => void;
-  moving: boolean;
-}) {
-  const body = (
-    <Stack gap={1}>
-      <span className="gp-kanban__card-name">{card.title}</span>
-      <span className="gp-kanban__card-meta">
-        {card.guideName ?? "Unassigned"}
-        {card.targetFinish ? ` · target ${card.targetFinish}` : ""}
-      </span>
-    </Stack>
-  );
-  return (
-    <div className="gp-kanban__card">
-      {card.projectFolderId ? (
-        <Link to={`/newspaper/${card.projectFolderId}`} style={{ color: "inherit", textDecoration: "none" }}>
-          {body}
-        </Link>
-      ) : (
-        body
-      )}
-      {nextPhaseName && (
-        <button
-          type="button"
-          className={`${button({ variant: "outline", size: "compact" })} gp-kanban__card-move`}
-          onClick={onMove}
-          disabled={moving}
-        >
-          {moving ? "Moving…" : `Move to ${nextPhaseName} →`}
-        </button>
-      )}
-    </div>
-  );
-}
+const PROJECTS = ["project", "projects"] as const;
 
 export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) {
-  const { viewerId, setUp, guides, phases } = data;
-  const revalidator = useRevalidator();
+  const { viewerId, setUp, guides, phases, setupTo } = data;
   const [prefs, setPrefs] = useGuideProjectsFilterPrefs(viewerId);
-  const [movingFileId, setMovingFileId] = useState<string | null>(null);
 
   const filterOptions = useMemo(
     () => [
@@ -102,31 +55,26 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
     return guideId ? card.guideId === guideId : true;
   }
 
-  async function moveCard(fileId: string, destFolderId: string) {
-    setMovingFileId(fileId);
-    try {
-      const res = await fetch(`/api/vault/${fileId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folder_id: destFolderId }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        window.alert(body?.error ?? `Couldn't move that card (${res.status}).`);
-        return;
-      }
-      revalidator.revalidate();
-    } finally {
-      setMovingFileId(null);
-    }
-  }
+  // Every phase stays on the board, with the cards the filters let through.
+  const columns: KanbanColumn[] = phases.map((phase) => ({
+    name: phase.name,
+    type: phase.type,
+    folderId: phase.folderId,
+    cards: phase.cards.filter(matchesFilter).map((card) => ({
+      fileId: card.fileId,
+      title: card.title,
+      meta: `${card.guideName ?? "Unassigned"}${card.targetFinish ? ` · target ${card.targetFinish}` : ""}`,
+      to: card.projectFolderId ? `/newspaper/${card.projectFolderId}` : null,
+      archived: card.archived,
+    })),
+  }));
 
   return (
     <AppLayout>
       <CenterContent maxWidth={1100}>
         <Stack gap={6}>
           <header>
-            <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>All Projects</h1>
+            <KanbanTitle setupTo={setupTo}>All Projects</KanbanTitle>
           </header>
 
           {!setUp ? (
@@ -156,42 +104,8 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
                     options={ACTIVITY_FILTER_OPTIONS}
                   />
                 </div>
-                <div className="gp-kanban">
-                  {phases.map((phase, i) => {
-                    const nextPhase = phases[i + 1] ?? null;
-                    const items = phase.cards.filter(matchesFilter);
-                    return (
-                      <div key={phase.name} className="gp-kanban__column">
-                        <div className="gp-kanban__column-header">
-                          <Cluster gap={2} align="center">
-                            <span className={`${textSize.sm} ${sprinkles({ fontWeight: "bold" })}`}>{phase.name}</span>
-                            {phase.type !== "normal" && <Badge variant={phaseBadgeVariant(phase.type)}>{phase.type}</Badge>}
-                          </Cluster>
-                          <span className={textSize.xs} style={subtle}>
-                            {items.length} {items.length === 1 ? "project" : "projects"}
-                          </span>
-                        </div>
-                        <div className="gp-kanban__column-body">
-                          {items.length === 0 ? (
-                            <p className={textSize.xs} style={subtle}>
-                              Nothing here.
-                            </p>
-                          ) : (
-                            items.map((card) => (
-                              <CardTile
-                                key={card.fileId}
-                                card={card}
-                                nextPhaseName={nextPhase?.name ?? null}
-                                moving={movingFileId === card.fileId}
-                                onMove={() => nextPhase && moveCard(card.fileId, nextPhase.folderId)}
-                              />
-                            ))
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                {/* The page is a Guide's (or staff's), and so is moving a card. */}
+                <KanbanBoard columns={columns} canMove noun={PROJECTS} />
               </Stack>
             </Surface>
           )}

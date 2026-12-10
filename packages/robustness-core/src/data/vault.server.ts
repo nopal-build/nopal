@@ -34,10 +34,12 @@ import {
   canWriteToFolderType,
   canonicalFolderType,
   CONTAINER_FOLDER_TYPES,
+  creatorRolesOf,
   isContainerFolderTypeKey,
   isFolderTypePublishable,
   isFolderTypeShareable,
   isKanbanFolderTypeKey,
+  isProjectN03Folder,
   isSpaceFolderTypeKey,
   isSyncFamilyFolderType,
   isSyncFolderTypeKey,
@@ -87,6 +89,10 @@ function getProjectN02Module() {
 let websiteModule: Promise<typeof import("./website.server")> | undefined;
 function getWebsiteModule() {
   return (websiteModule ??= import("./website.server"));
+}
+let projectN03Module: Promise<typeof import("./projectN03.server")> | undefined;
+function getProjectN03Module() {
+  return (projectN03Module ??= import("./projectN03.server"));
 }
 // Same reasoning as the three above: both of these statically import
 // FROM this file already (guideProjectsBoard.server for vault CRUD,
@@ -536,6 +542,12 @@ export async function createVaultFolder(data: {
     const { applyWebsiteShape } = await getWebsiteModule();
     await applyWebsiteShape(folder);
   }
+  // And for a `project-n03` project: its README.md and its first camp,
+  // in focus — see `projectN03.server.ts`.
+  if (!data.deferAutoProvision && folder && isProjectN03Folder(folder) && folder.is_folder_type_root) {
+    const { applyProjectN03Shape } = await getProjectN03Module();
+    await applyProjectN03Shape(folder);
+  }
 
   return folder;
 }
@@ -570,7 +582,12 @@ export async function createVaultFolder(data: {
  *    Organization's own board — see `garden/3-growing/
  *    guide-projects-phases.md`, e.g. `org/kanban-projects/`). Not
  *    singleton — any number of boards may exist side by side in a given
- *    parent.
+ *    parent. The one exception is a fourth context, directly inside a
+ *    `project-n03` project: there it IS singleton, the project's one
+ *    Kanban Garden (Gerald, 2026-12-10). Adding that one is the
+ *    project's Guide's, which is for the caller to check
+ *    (`api.vault.folders.tsx`, the project's own page): this function
+ *    is told the platform role only.
  */
 export async function validateFolderTypeForParent(
   parent: VaultFolder,
@@ -580,7 +597,7 @@ export async function validateFolderTypeForParent(
   if (isContainerFolderTypeKey(folderType)) {
     const def = CONTAINER_FOLDER_TYPES[folderType];
     if (!canCreateFolderType(folderType, actingRole)) {
-      return `Only a ${def.creatableBy} may create a ${def.label} folder`;
+      return `Only a ${(creatorRolesOf(def) ?? []).join(" or ")} may create a ${def.label} folder`;
     }
     const isProjectsRoot = !parent.parent_folder_id && parent.vault_root_key === "projects";
     if (!isProjectsRoot) {
@@ -642,7 +659,9 @@ export async function validateFolderTypeForParent(
     // (unlike `projects`/`personal`) is provisioned once per Organization,
     // not per human (see `PER_HUMAN_VAULT_ROOT_KEYS`, `vaultRoots.ts`).
     const isOrgRoot = !parent.parent_folder_id && parent.vault_root_key === "org";
-    if (!isProjectsRoot && !isProjectContainer && !isOrgRoot) {
+    // The project itself, not a camp or side-quest inside it.
+    const isProjectN03 = isProjectN03Folder(parent) && !!parent.is_folder_type_root;
+    if (!isProjectsRoot && !isProjectContainer && !isOrgRoot && !isProjectN03) {
       return `${def.label} folders can only be created directly inside Projects, a project, your Personal space, or the Organization folder`;
     }
 
@@ -650,8 +669,18 @@ export async function validateFolderTypeForParent(
       return `${def.label} isn't available yet`;
     }
 
-    // Not singleton — any number of boards may exist side by side in a
-    // given parent, unlike Space types above.
+    // A `project-n03` project has one board: the Kanban Garden its
+    // backpack links to.
+    if (isProjectN03) {
+      const { folders: siblings } = await listFolderChildren(parent.human_id, parent._id);
+      if (siblings.some((f) => f.is_folder_type_root && f.folder_type === folderType)) {
+        return `This project already has a ${def.label}`;
+      }
+      return null;
+    }
+
+    // Not singleton anywhere else — any number of boards may exist side
+    // by side in a given parent, unlike Space types above.
     return null;
   }
 
@@ -1615,8 +1644,11 @@ export async function getAccessibleProjectFolders(
   );
   const reached = (result?.[0] ?? []).map(formatRecord);
   const ids = new Set(reached.map((f) => f._id));
-  // A website is no place to move an entry to (`isWebsiteFolder`).
-  return reached.filter((f) => !!f.parent_folder_id && !ids.has(f.parent_folder_id) && !isWebsiteFolder(f));
+  // A website is no place to move an entry to (`isWebsiteFolder`); nor,
+  // yet, is a `project-n03`.
+  return reached.filter(
+    (f) => !!f.parent_folder_id && !ids.has(f.parent_folder_id) && !isWebsiteFolder(f) && !isProjectN03Folder(f),
+  );
 }
 
 /** Finds a folder's own `README.md` (case-insensitive), owned by `ownerId`
