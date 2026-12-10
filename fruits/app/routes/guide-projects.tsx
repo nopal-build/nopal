@@ -10,8 +10,8 @@
 // (`components/kanban/`), and its columns are read the shared way
 // (`listBoardColumns`): the README's phases, then any column folder the
 // README doesn't name. Those columns are set up on the board's setup
-// page (`kanban.$boardId.setup.tsx`), linked from over the board for
-// someone who may (`canEditBoardColumns`): here an org Guide, or the
+// page (`kanban.$boardId.setup.tsx`), linked from beside the page's
+// title for someone who may (`canEditBoardColumns`): here an org Guide, or the
 // board's owner.
 //
 // The board is the viewer's own Organization's (`organizationOf`): each

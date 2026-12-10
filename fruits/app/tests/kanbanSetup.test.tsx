@@ -8,7 +8,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { KanbanSetup, type KanbanSetupColumn } from "../components/kanban/KanbanSetup";
+import { KANBAN_PRESETS, columnsPresetRemoves, findKanbanPreset, presetColumnsLine } from "robustness-core/data/kanbanPresets";
+import { KanbanSetup, presetAsk, type KanbanSetupColumn } from "../components/kanban/KanbanSetup";
 
 const COLUMNS: KanbanSetupColumn[] = [
   { name: "To do", type: "start", folderId: "todo" },
@@ -16,8 +17,8 @@ const COLUMNS: KanbanSetupColumn[] = [
   { name: "Done", type: "end", folderId: "done" },
 ];
 
-function render(columns = COLUMNS) {
-  const element = <KanbanSetup boardId="board" columns={columns} />;
+function render(columns = COLUMNS, canUsePreset = false) {
+  const element = <KanbanSetup boardId="board" columns={columns} canUsePreset={canUsePreset} />;
   return renderToStaticMarkup(<RouterProvider router={createMemoryRouter([{ path: "/", element }])} />);
 }
 const count = (html: string, pattern: RegExp) => (html.match(pattern) ?? []).length;
@@ -45,7 +46,7 @@ describe("a board's setup", () => {
     expect(count(html, /data-kanban-setup-add/g)).toBe(1);
     expect(html.indexOf("data-kanban-setup-add")).toBeGreaterThan(html.lastIndexOf("data-kanban-setup-column="));
     expect(html.slice(html.indexOf("data-kanban-setup-add"))).toMatch(/<input[^>]*placeholder="New column&#x27;s name"/);
-    expect(buttons(html).at(-1)).toBe("Add column");
+    expect(buttons(html.slice(0, html.indexOf("data-kanban-setup-done"))).at(-1)).toBe("Add column");
     // One field until a column is being renamed.
     expect(count(html, /<input/g)).toBe(1);
   });
@@ -63,14 +64,54 @@ describe("a board's setup", () => {
     const html = render([]);
     expect(html).toContain("This board has no columns yet.");
     expect(html).not.toContain("data-kanban-setup-column");
-    expect(buttons(html)).toEqual(["Add column"]);
+    expect(buttons(html)).toEqual(["Add column", "Use preset"]);
     // With no columns there is none to be the Done column.
     expect(html).not.toContain("data-kanban-setup-done");
+  });
+
+  it("offers the presets last, each by name with its columns in order and its Done column marked", () => {
+    const html = render([], true);
+    const presets = html.slice(html.indexOf("data-kanban-setup-presets"));
+    expect(html.indexOf("data-kanban-setup-presets")).toBeGreaterThan(html.indexOf("data-kanban-setup-add"));
+    expect(count(presets, /data-kanban-setup-preset=/g)).toBe(KANBAN_PRESETS.length);
+    expect(presets).toContain('data-kanban-setup-preset="basic"');
+    expect(presets).toContain("Backlog → Ready → In Progress → Done (end) → Canceled");
+    expect(presets).toMatch(/<button type="button" class="[^"]*">Use preset<\/button>/);
+  });
+
+  it("a preset can't be used on a board whose columns aren't empty: it is shown, says why, and its button waits", () => {
+    const presets = (html: string) => html.slice(html.indexOf("data-kanban-setup-presets"));
+    expect(presets(render(COLUMNS, false))).toMatch(/<button[^>]*disabled=""[^>]*>Use preset<\/button>/);
+    expect(presets(render(COLUMNS, false))).toContain("aren&#x27;t empty");
+    // Columns with nothing in them are no bar.
+    expect(presets(render(COLUMNS, true))).not.toContain('disabled=""');
   });
 
   it("holds no cards: it is the board's shape, not what is on it", () => {
     const html = render();
     expect(html).not.toContain("data-kanban-card");
     expect(html).not.toContain("Move to ");
+  });
+});
+
+describe("the presets", () => {
+  const basic = findKanbanPreset("basic")!;
+
+  it("Basic is Backlog, Ready, In Progress, Done and Canceled, in that order, with Done the Done column", () => {
+    expect(basic.columns).toEqual([{ name: "Backlog" }, { name: "Ready" }, { name: "In Progress" }, { name: "Done", type: "end" }, { name: "Canceled" }]);
+    expect(presetColumnsLine(basic)).toBe("Backlog → Ready → In Progress → Done (end) → Canceled");
+    expect(findKanbanPreset("no-such")).toBeNull();
+    expect(new Set(KANBAN_PRESETS.map((preset) => preset.id)).size).toBe(KANBAN_PRESETS.length);
+  });
+
+  it("using one takes off the board the columns it doesn't have, whatever the case of the ones it does", () => {
+    expect(columnsPresetRemoves(basic, ["To do", "done", "BACKLOG", "Ideas"])).toEqual(["To do", "Ideas"]);
+    expect(columnsPresetRemoves(basic, [])).toEqual([]);
+    expect(columnsPresetRemoves(basic, ["Backlog", "Ready"])).toEqual([]);
+  });
+
+  it("and that is asked first, naming them", () => {
+    expect(presetAsk(basic, ["To do"])).toBe("Use the Basic preset? The empty column To do isn't in it and will be removed.");
+    expect(presetAsk(basic, ["To do", "Ideas"])).toBe("Use the Basic preset? The empty columns To do, Ideas aren't in it and will be removed.");
   });
 });

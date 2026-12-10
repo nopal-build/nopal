@@ -1,13 +1,14 @@
 // app/routes/kanban.$boardId.setup.tsx
 // A `kanban-garden` board's setup: its columns, to add to, rename and put
-// in order (`components/kanban/KanbanSetup.tsx`). A page of its own, apart
+// in order, its Done column, and a preset to start it from
+// (`components/kanban/KanbanSetup.tsx`). A page of its own, apart
 // from the page the board is shown on, so that one has nothing on it that
 // changes the board (Gerald, 2026-12-10). One page for every board, by
 // the board's folder: the Organization's "All Projects" and a
 // `project-n03` project's Kanban Garden both link here.
 //
 // A Guide's alone (`canEditBoardColumns`): the link to it is only drawn
-// for one (`KanbanBoard`'s `setupTo`), and it is the only way here; a
+// for one (`KanbanTitle`'s `setupTo`), and it is the only way here; a
 // board with no columns doesn't send anyone. Someone who can open the
 // board in the Vault and isn't its Guide is told so (403); to anyone
 // else there is no such page (404). The changes themselves go to
@@ -16,7 +17,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { canViewFolderOrgAware, getFolderById } from "robustness-core/data/vault.server";
-import { listBoardColumns } from "robustness-core/data/guideProjectsBoard.server";
+import { columnsHoldNothing, listBoardColumns } from "robustness-core/data/guideProjectsBoard.server";
 import { boardPage, canEditBoardColumns, isKanbanBoard } from "../data/kanbanBoard.server";
 import { navFor } from "../data/nav.server";
 import { AppLayout } from "../components/AppLayout";
@@ -40,6 +41,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   const [columns, back] = await Promise.all([listBoardColumns(board), boardPage(board)]);
   return {
+    // A preset is for a board with nothing on it: the route asks again.
+    canUsePreset: await columnsHoldNothing(columns.map((column) => column.folder)),
     user: { name: user.name ?? null, email: user.email, role: user.role },
     boardId: board._id,
     back,
@@ -49,7 +52,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function KanbanSetupRoute() {
-  const { boardId, back, columns } = useLoaderData<typeof loader>();
+  const { boardId, back, columns, canUsePreset } = useLoaderData<typeof loader>();
   return (
     <AppLayout>
       <CenterContent maxWidth={720}>
@@ -63,7 +66,7 @@ export default function KanbanSetupRoute() {
             </Stack>
           </header>
           <Surface className={sprinkles({ p: 4 })}>
-            <KanbanSetup boardId={boardId} columns={columns} />
+            <KanbanSetup boardId={boardId} columns={columns} canUsePreset={canUsePreset} />
           </Surface>
         </Stack>
       </CenterContent>

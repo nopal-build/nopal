@@ -11,6 +11,9 @@
 //   { intent: "move", column: <folderId>, direction: "earlier" | "later" }
 //   { intent: "done", column: <folderId> | null }   which column is the
 //                                                    Done column, or none
+//   { intent: "preset", preset: <id> }   the board's columns become a
+//                                         preset's (`kanbanPresets.ts`);
+//                                         only while they hold nothing
 //
 // A Guide's alone (`canEditBoardColumns`, `data/kanbanBoard.server.ts`).
 // Someone who can open the board in the Vault and isn't one is told so
@@ -21,6 +24,7 @@ import { getUserFromRequest } from "../modules/auth/auth.server";
 import { canViewFolderOrgAware, getFolderById } from "robustness-core/data/vault.server";
 import {
   addBoardColumn,
+  applyBoardPreset,
   moveBoardColumn,
   renameBoardColumn,
   setBoardDoneColumn,
@@ -41,7 +45,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
       : Response.json({ error: "Not found" }, { status: 404 });
   }
 
-  const body = (await request.json().catch(() => null)) as { intent?: unknown; name?: unknown; column?: unknown; direction?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { intent?: unknown; name?: unknown; column?: unknown; direction?: unknown; preset?: unknown } | null;
   const text = (value: unknown) => (typeof value === "string" ? value : "");
   let written: BoardColumnWrite;
   switch (body?.intent) {
@@ -60,6 +64,9 @@ export async function action({ request, params }: ActionFunctionArgs) {
       // out by mistake doesn't clear the board's Done column.
       if (body.column !== null && typeof body.column !== "string") return Response.json({ error: "Bad request" }, { status: 400 });
       written = await setBoardDoneColumn(board, body.column);
+      break;
+    case "preset":
+      written = await applyBoardPreset(board, text(body.preset));
       break;
     default:
       return Response.json({ error: "Bad request" }, { status: 400 });

@@ -34,16 +34,21 @@
  * (`isProjectCardInEndPhase`). Apart from that, an item can be archived:
  * a project by its own flag (`projectStatus.server.ts`), a plain card by
  * `archived: true` in its front matter (`BoardCard.archived`).
+ *
+ * A board with nothing on it yet can be given a preset's columns in one
+ * go (`applyBoardPreset`, `kanbanPresets.ts`).
  */
 
 import { createHash } from "node:crypto";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { splitFrontmatter } from "./project.types";
+import { findKanbanPreset } from "./kanbanPresets";
 import { getOrganization, NOPAL_ORGANIZATION_ID } from "./organizations.server";
 import {
   computeMdUpdate,
   createFileRef,
   createVaultFolder,
+  deleteVaultFolderCascade,
   getFileRefById,
   getFolderById,
   listFolderChildren,
@@ -328,6 +333,63 @@ export async function setBoardDoneColumn(anchor: VaultFolder, folderId: string |
     }
   }
   return { ok: true };
+}
+
+/** Whether none of these columns holds anything: no card, no README, no
+ * folder. What a preset asks of a board (`applyBoardPreset`), and what
+ * its setup page asks before offering one. */
+export async function columnsHoldNothing(columns: VaultFolder[]): Promise<boolean> {
+  return (await firstColumnInUse(columns)) === null;
+}
+
+async function firstColumnInUse(columns: VaultFolder[]): Promise<VaultFolder | null> {
+  for (const column of columns) {
+    const { folders, files } = await listFolderChildren(column.human_id, column._id);
+    if (folders.length || files.length) return column;
+  }
+  return null;
+}
+
+/**
+ * Sets the board's columns to a preset's (`kanbanPresets.ts`): its
+ * columns in its order, with its Done column. Only for a board whose
+ * columns hold nothing (Gerald, 2026-12-10): a preset is how a board is
+ * started, and it never has to decide what becomes of a card. Nothing is
+ * renamed and no card is moved, because there is none to move.
+ *
+ * So the board becomes the preset. A column it already has by one of the
+ * preset's names is kept as that column; the ones the preset doesn't
+ * have, empty as they are, are removed; the rest are made. The README's
+ * `phases` are the preset's from then on (a phase it declared with no
+ * folder goes with the columns), and its other fields and its text stay.
+ * The folders are settled before the README is written, so a board caught
+ * in between is still one a preset can be used on: doing it again
+ * finishes it.
+ */
+export async function applyBoardPreset(anchor: VaultFolder, presetId: string): Promise<BoardColumnWrite> {
+  const preset = findKanbanPreset(presetId);
+  if (!preset) return { ok: false, status: 400, error: "There is no such preset." };
+  const { readme, entries } = await readBoard(anchor);
+  const existing = entries.flatMap((entry) => (entry.folder ? [entry.folder] : []));
+  const inUse = await firstColumnInUse(existing);
+  if (inUse) {
+    return { ok: false, status: 409, error: `A preset is for a board with nothing on it yet, and "${inUse.name}" has something in it.` };
+  }
+
+  const next: BoardEntry[] = [];
+  const kept = new Set<string>();
+  for (const column of preset.columns) {
+    const folder =
+      existing.find((f) => !kept.has(f._id) && f.name.toLowerCase() === column.name.toLowerCase()) ??
+      (await createVaultFolder({ human_id: anchor.human_id, name: column.name, parent_folder_id: anchor._id }));
+    if (!folder) return COLUMN_SAVE_FAILED;
+    kept.add(folder._id);
+    next.push({ def: column.type ? { name: column.name, type: column.type } : { name: column.name }, folder, declared: true });
+  }
+  for (const folder of existing) {
+    if (!kept.has(folder._id)) await deleteVaultFolderCascade(folder._id);
+  }
+  return (await writeBoardPhases(anchor, readme, next)) ? { ok: true } : COLUMN_SAVE_FAILED;
 }
 
 type CardFields = {

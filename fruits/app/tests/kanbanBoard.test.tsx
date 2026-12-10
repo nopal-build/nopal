@@ -1,13 +1,16 @@
 /**
  * A `kanban-garden` board as drawn (`components/kanban/KanbanBoard.tsx`),
  * the one component behind "All Projects" (`GuideProjectsBoard.tsx`) and
- * a `project-n03` project's Kanban Garden. What a press on Move then does
- * is a browser's to show; what is drawn, and for whom, is pinned here.
+ * a `project-n03` project's Kanban Garden, and the title over it
+ * (`KanbanTitle.tsx`), where the link to the board's setup is. What a
+ * press on Move then does is a browser's to show; what is drawn, and for
+ * whom, is pinned here.
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { KanbanBoard, type KanbanColumn } from "../components/kanban/KanbanBoard";
+import { KanbanTitle } from "../components/kanban/KanbanTitle";
 
 const COLUMNS: KanbanColumn[] = [
   {
@@ -92,40 +95,43 @@ describe("the board", () => {
   });
 });
 
-
-describe("the way to the board's setup", () => {
-  const SETUP = "/kanban/board/setup";
-
-  it("someone who may set the board up has one link to its setup, over the board", () => {
-    const html = render({ canMove: false, setupTo: SETUP });
-    expect(count(html, /data-kanban-setup-link/g)).toBe(1);
-    expect(html).toMatch(/<a[^>]*href="\/kanban\/board\/setup"[^>]*>Kanban setup<\/a>/);
-    expect(html.indexOf("data-kanban-setup-link")).toBeLessThan(html.indexOf("data-kanban-column="));
-  });
-
-  it("nobody else has it, whatever else they may do", () => {
-    for (const setupTo of [null, undefined]) {
-      const html = render({ canMove: true, setupTo });
-      expect(html).not.toContain("data-kanban-setup-link");
-      expect(html).not.toContain("Kanban setup");
-    }
-  });
-
-  it("the link is all of it: nothing on the board changes its columns, for anyone", () => {
-    const html = render({ canMove: false, setupTo: SETUP });
+describe("the board and its setup", () => {
+  it("nothing on the board changes it, or leads to where it is changed: that is the page's title's", () => {
+    const html = render({ canMove: false });
     expect(html).not.toContain("<button");
     expect(html).not.toContain("<input");
     expect(html).not.toContain("<form");
-    for (const word of ["Rename", "Add column", "Edit columns"]) expect(html).not.toContain(word);
+    expect(html).not.toContain("data-kanban-setup-link");
+    for (const word of ["Kanban setup", "Rename", "Add column", "Edit columns"]) expect(html).not.toContain(word);
   });
 
-  it("a board with no columns says so and shows the same link: it puts no setup on the board, and sends nobody anywhere", () => {
-    const html = render({ columns: [], canMove: false, setupTo: SETUP });
+  it("a board with no columns says so and no more", () => {
+    const html = render({ columns: [], canMove: true });
     expect(html).toContain("This board has no columns yet.");
-    expect(count(html, /data-kanban-setup-link/g)).toBe(1);
+    expect(html).not.toContain("<a ");
     expect(html).not.toContain("<input");
     expect(html).not.toContain("<button");
-    // Anyone else only reads that it is empty.
-    expect(render({ columns: [], canMove: true })).not.toContain("<a ");
+  });
+});
+
+describe("the title of a page that shows a board", () => {
+  const title = (setupTo?: string | null) => renderToStaticMarkup(<RouterProvider router={createMemoryRouter([{ path: "/", element: <KanbanTitle setupTo={setupTo}>Kanban Garden</KanbanTitle> }])} />);
+
+  it("is the page's heading, and for someone who may set the board up, one link to its setup after it", () => {
+    const html = title("/kanban/board/setup");
+    expect(html).toMatch(/<h1[^>]*>Kanban Garden<\/h1>/);
+    expect(count(html, /data-kanban-setup-link/g)).toBe(1);
+    expect(html).toMatch(/<a[^>]*href="\/kanban\/board\/setup"[^>]*>Kanban setup<\/a>/);
+    // Beside the title, in the one heading row: not in the board's box.
+    expect(html).toMatch(/^<div class="kanban-title"><h1[^>]*>Kanban Garden<\/h1><a /);
+  });
+
+  it("is the heading alone for everyone else", () => {
+    for (const setupTo of [null, undefined]) {
+      const html = title(setupTo);
+      expect(html).toMatch(/<h1[^>]*>Kanban Garden<\/h1>/);
+      expect(html).not.toContain("<a ");
+      expect(html).not.toContain("Kanban setup");
+    }
   });
 });

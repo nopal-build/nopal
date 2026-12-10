@@ -1,7 +1,8 @@
 /**
  * Changing a `kanban-garden` board's columns (`addBoardColumn`,
- * `renameBoardColumn`, `moveBoardColumn`, and which is the Done column,
- * `setBoardDoneColumn`, in `guideProjectsBoard.server.ts`), who may
+ * `renameBoardColumn`, `moveBoardColumn`, which is the Done column,
+ * `setBoardDoneColumn`, and starting from a preset, `applyBoardPreset`,
+ * in `guideProjectsBoard.server.ts`), who may
  * (`canEditBoardColumns`,
  * `data/kanbanBoard.server.ts`), and where the setup page leads back to
  * (`boardPage`). The database is a small one kept here,
@@ -54,9 +55,13 @@ const updateFileRef = vi.fn(async (id: string, updates: Partial<File>) => {
   if (found) Object.assign(found, updates);
   return found;
 });
+const deleteVaultFolderCascade = vi.fn(async (id: string) => {
+  db.folders = db.folders.filter((f) => f._id !== id && f.parent_folder_id !== id);
+  db.files = db.files.filter((f) => f.folder_id !== id);
+});
 vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/vault.server")>();
-  return { ...actual, createVaultFolder, updateVaultFolder, createFileRef, updateFileRef };
+  return { ...actual, createVaultFolder, updateVaultFolder, createFileRef, updateFileRef, deleteVaultFolderCascade };
 });
 const recomputeProjectStatus = vi.fn(async (_project: VaultFolder) => {});
 vi.mock("robustness-core/data/projectStatus.server", async (importOriginal) => {
@@ -79,9 +84,17 @@ vi.mock("robustness-core/data/projectSharing.server", async (importOriginal) => 
   return { ...actual, ...sharing };
 });
 
-const { addBoardColumn, listBoardColumns, listBoardPhases, moveBoardColumn, renameBoardColumn, setBoardDoneColumn, withBoardPhases } = await import(
-  "robustness-core/data/guideProjectsBoard.server"
-);
+const {
+  addBoardColumn,
+  applyBoardPreset,
+  columnsHoldNothing,
+  listBoardColumns,
+  listBoardPhases,
+  moveBoardColumn,
+  renameBoardColumn,
+  setBoardDoneColumn,
+  withBoardPhases,
+} = await import("robustness-core/data/guideProjectsBoard.server");
 const { splitFrontmatter } = await import("robustness-core/data/project.types");
 const { boardPage, canEditBoardColumns } = await import("../data/kanbanBoard.server");
 
@@ -323,6 +336,82 @@ describe("choosing the Done column", () => {
       expect(await setBoardDoneColumn(BOARD, "extra")).toEqual({ ok: true });
       expect(recomputeProjectStatus).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("starting a board from a preset", () => {
+  const BASIC = ["Backlog", "Ready", "In Progress", "Done (end)", "Canceled"];
+  const made = () => createVaultFolder.mock.calls.map(([data]) => data.name);
+
+  it("a board with no columns gets the preset's, in its order, with its Done column", async () => {
+    expect(await applyBoardPreset(BOARD, "basic")).toEqual({ ok: true });
+    expect(made()).toEqual(["Backlog", "Ready", "In Progress", "Done", "Canceled"]);
+    expect(createVaultFolder).toHaveBeenCalledWith({ human_id: "guide1", name: "Backlog", parent_folder_id: "board" });
+    expect(fields().phases).toEqual([{ name: "Backlog" }, { name: "Ready" }, { name: "In Progress" }, { name: "Done", type: "end" }, { name: "Canceled" }]);
+    expect(await shown()).toEqual(BASIC);
+    expect(deleteVaultFolderCascade).not.toHaveBeenCalled();
+  });
+
+  it("a board whose columns are empty becomes the preset: a column of one of its names is kept, the others go, the rest are made", async () => {
+    declaredBoard();
+    // `Done` and `seed` and `extra`, all empty. The README says more than the preset will.
+    expect(await applyBoardPreset(BOARD, "basic")).toEqual({ ok: true });
+    expect(made()).toEqual(["Backlog", "Ready", "In Progress", "Canceled"]);
+    expect(deleteVaultFolderCascade.mock.calls.map(([id]) => id).sort()).toEqual(["extra", "seed"]);
+    expect(folderNamed("done")).toBe("Done");
+    expect(await shown()).toEqual(BASIC);
+    // The phases are the preset's and nothing else; the rest of the README stays.
+    expect(declared()).toEqual(["Backlog", "Ready", "In Progress", "Done", "Canceled"]);
+    expect(fields().phases[3]).toEqual({ name: "Done", type: "end" });
+    expect(fields().title).toBe("Projects");
+    expect(splitFrontmatter(readme()!.content).body).toBe("\n# Projects\n\nWhat each phase is for.\n");
+  });
+
+  it("a column kept keeps its folder's name, however it is written, under the preset's name for it", async () => {
+    db.folders.push(folder("lower", "in progress", "board"));
+    expect(await applyBoardPreset(BOARD, "basic")).toEqual({ ok: true });
+    expect(folderNamed("lower")).toBe("in progress");
+    expect(made()).not.toContain("In Progress");
+    expect(await shown()).toEqual(BASIC);
+  });
+
+  it("is refused a board with anything in a column, a card or a README or a folder, and changes nothing", async () => {
+    declaredBoard();
+    const things: (() => void)[] = [
+      () => db.files.push({ _id: "k1", name: "A card.md", folder_id: "extra", content: "Words.\n", updated_at: NOW, md_versions: [] }),
+      () => db.files.push({ _id: "r1", name: "README.md", folder_id: "seed", content: "What this column is for.\n", updated_at: NOW, md_versions: [] }),
+      () => db.folders.push(folder("nested", "more", "done")),
+    ];
+    for (const put of things) {
+      const [folders, files] = [[...db.folders], [...db.files]];
+      put();
+      expect(await columnsHoldNothing(db.folders.filter((f) => f.parent_folder_id === "board"))).toBe(false);
+      const result = await applyBoardPreset(BOARD, "basic");
+      expect(result).toMatchObject({ ok: false, status: 409 });
+      expect(result.ok ? "" : result.error).toContain("has something in it");
+      [db.folders, db.files] = [folders, files];
+    }
+    expect(createVaultFolder).not.toHaveBeenCalled();
+    expect(deleteVaultFolderCascade).not.toHaveBeenCalled();
+    expect(readme()!.content).toBe(README);
+    // Empty again, it would be taken.
+    expect(await columnsHoldNothing(db.folders.filter((f) => f.parent_folder_id === "board"))).toBe(true);
+  });
+
+  it("a preset there isn't is a bad request", async () => {
+    expect(await applyBoardPreset(BOARD, "no-such")).toMatchObject({ ok: false, status: 400 });
+    expect(await applyBoardPreset(BOARD, "")).toMatchObject({ ok: false, status: 400 });
+    expect(createVaultFolder).not.toHaveBeenCalled();
+  });
+
+  it("done again on the board it made, it changes nothing: every column is the preset's already", async () => {
+    await applyBoardPreset(BOARD, "basic");
+    const after = readme()!.content;
+    vi.clearAllMocks();
+    expect(await applyBoardPreset(BOARD, "basic")).toEqual({ ok: true });
+    expect(createVaultFolder).not.toHaveBeenCalled();
+    expect(deleteVaultFolderCascade).not.toHaveBeenCalled();
+    expect(readme()!.content).toBe(after);
   });
 });
 

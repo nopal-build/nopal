@@ -22,6 +22,7 @@ import type { GuideProjectsLoaderData } from "../../routes/guide-projects";
 import { useGuideProjectsFilterPrefs } from "../../hooks/useGuideProjectsFilterPrefs";
 import { ACTIVITY_FILTER_OPTIONS, isActivityFilter, matchesActivityFilter } from "../../util/guideProjectsFilters";
 import { KanbanBoard, type KanbanColumn } from "../kanban/KanbanBoard";
+import { KanbanTitle } from "../kanban/KanbanTitle";
 import "./guideProjects.css";
 
 type Phase = GuideProjectsLoaderData["phases"][number];
@@ -73,7 +74,7 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
       <CenterContent maxWidth={1100}>
         <Stack gap={6}>
           <header>
-            <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>All Projects</h1>
+            <KanbanTitle setupTo={setupTo}>All Projects</KanbanTitle>
           </header>
 
           {!setUp ? (
@@ -104,7 +105,7 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
                   />
                 </div>
                 {/* The page is a Guide's (or staff's), and so is moving a card. */}
-                <KanbanBoard columns={columns} canMove noun={PROJECTS} setupTo={setupTo} />
+                <KanbanBoard columns={columns} canMove noun={PROJECTS} />
               </Stack>
             </Surface>
           )}

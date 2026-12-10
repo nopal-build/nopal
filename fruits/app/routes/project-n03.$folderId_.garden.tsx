@@ -17,8 +17,8 @@
 //
 // Nothing here changes the board itself. Its columns are a Guide's to
 // set up (`canEditBoardColumns`) on the board's setup page
-// (`kanban.$boardId.setup.tsx`), which a Guide reaches by the link over
-// the board and no other way: a board with no columns says so, and sends
+// (`kanban.$boardId.setup.tsx`), which a Guide reaches by the link at
+// the right of the page's title (`KanbanTitle`) and no other way: a board with no columns says so, and sends
 // nobody there.
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useLoaderData } from "react-router";
@@ -31,6 +31,7 @@ import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { KanbanBoard } from "../components/kanban/KanbanBoard";
+import { KanbanTitle } from "../components/kanban/KanbanTitle";
 import { kanbanSetupPath } from "../components/kanban/kanbanPaths";
 import { projectN03Path } from "../components/projectPaths";
 import { CenterContent } from "stamps/CenterContent";
@@ -86,11 +87,11 @@ export default function ProjectKanbanGarden() {
               <Link to={projectN03Path(project.id)} className={textSize.sm} style={{ color: "inherit" }}>
                 ← {project.name}
               </Link>
-              <h1 className={`${textSize["2xl"]} ${sprinkles({ fontWeight: "bold" })}`}>Kanban Garden</h1>
+              <KanbanTitle setupTo={setupTo}>Kanban Garden</KanbanTitle>
             </Stack>
           </header>
           <Surface className={sprinkles({ p: 4 })}>
-            <KanbanBoard columns={columns} canMove={canMove} setupTo={setupTo} />
+            <KanbanBoard columns={columns} canMove={canMove} />
           </Surface>
         </Stack>
       </CenterContent>
