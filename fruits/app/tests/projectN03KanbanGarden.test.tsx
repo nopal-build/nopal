@@ -225,6 +225,22 @@ describe("what the board's page reads", () => {
     // No project behind a project's own card, and no guide or target.
     expect(cards.every((c) => c.projectFolderId === null && c.guideHumanId === null && c.targetFinish === null)).toBe(true);
   });
+
+  it("a card is archived by `archived: true` in its front matter, and by nothing else", async () => {
+    db.files.push(
+      { _id: "a1", name: "a-put-away.md", folder_id: "doing", content: "---\narchived: true\n---\nOld.\n" },
+      { _id: "a2", name: "b-said-otherwise.md", folder_id: "doing", content: "---\narchived: false\n---\n" },
+      { _id: "a3", name: "c-not-a-flag.md", folder_id: "doing", content: '---\narchived: "yes"\n---\n' },
+      { _id: "a4", name: "d-plain.md", folder_id: "doing", content: "Says nothing.\n" },
+    );
+    const [doing] = await listBoardColumns(GARDEN);
+    expect((await listPhaseCards(doing)).map((c) => [c.file._id, c.archived])).toEqual([
+      ["a1", true],
+      ["a2", false],
+      ["a3", false],
+      ["a4", false],
+    ]);
+  });
 });
 
 describe("the Kanban Garden in the backpack", () => {

@@ -14,16 +14,24 @@
 // (`role.isOwner`: a Guide or a Crafter). That is offered here and
 // decided by the Vault's own route, which the move is a call to. A card
 // leads to its file in the Vault, for someone who can open that.
+//
+// Nothing here changes the board itself. Its columns are a Guide's to
+// set up (`canEditBoardColumns`) on the board's setup page
+// (`kanban.$boardId.setup.tsx`), which a Guide reaches by the link over
+// the board and no other way: a board with no columns says so, and sends
+// nobody there.
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { canViewFolderOrgAware } from "robustness-core/data/vault.server";
 import { findKanbanGarden } from "robustness-core/data/projectN03.server";
 import { listBoardColumns, listPhaseCards } from "robustness-core/data/guideProjectsBoard.server";
+import { canEditBoardColumns } from "../data/kanbanBoard.server";
 import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { KanbanBoard } from "../components/kanban/KanbanBoard";
+import { kanbanSetupPath } from "../components/kanban/kanbanPaths";
 import { projectN03Path } from "../components/projectPaths";
 import { CenterContent } from "stamps/CenterContent";
 import { Stack } from "stamps/Stack";
@@ -41,9 +49,10 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!board) throw data("Not found", { status: 404 });
 
   const columns = await listBoardColumns(board);
-  const [cardsByColumn, opensVault] = await Promise.all([
+  const [cardsByColumn, opensVault, canEditColumns] = await Promise.all([
     Promise.all(columns.map((column) => listPhaseCards(column))),
     canViewFolderOrgAware(user._id, board),
+    canEditBoardColumns(user._id, board),
   ]);
 
   return {
@@ -57,15 +66,17 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
         fileId: card.file._id,
         title: card.title,
         to: opensVault ? `/vault?file=${card.file._id}` : null,
+        archived: card.archived,
       })),
     })),
     canMove: role.isOwner,
+    setupTo: canEditColumns ? kanbanSetupPath(board._id) : null,
     ...(await navFor(user._id)),
   };
 }
 
 export default function ProjectKanbanGarden() {
-  const { project, columns, canMove } = useLoaderData<typeof loader>();
+  const { project, columns, canMove, setupTo } = useLoaderData<typeof loader>();
   return (
     <AppLayout>
       <CenterContent maxWidth={1100}>
@@ -79,7 +90,7 @@ export default function ProjectKanbanGarden() {
             </Stack>
           </header>
           <Surface className={sprinkles({ p: 4 })}>
-            <KanbanBoard columns={columns} canMove={canMove} />
+            <KanbanBoard columns={columns} canMove={canMove} setupTo={setupTo} />
           </Surface>
         </Stack>
       </CenterContent>

@@ -64,6 +64,14 @@ describe("the board", () => {
     expect(html).toContain("Ana · target 2027-01-15");
   });
 
+  it("a card that is archived says so, where it sits; the others say nothing of it", () => {
+    const columns = COLUMNS.map((column) => ({ ...column, cards: column.cards.map((card) => ({ ...card, archived: card.fileId === "k3" })) }));
+    const html = render({ columns });
+    expect(count(html, /data-kanban-card-archived/g)).toBe(1);
+    expect(columnOf(html, "doing")).toMatch(/data-kanban-card-archived[^>]*><span[^>]*>archived</);
+    expect(render()).not.toContain("archived");
+  });
+
   it("someone who may move cards moves each one column on, by name; the last column leads nowhere", () => {
     const html = render();
     expect(count(columnOf(html, "todo"), />Move to Doing →</g)).toBe(2);
@@ -81,5 +89,43 @@ describe("the board", () => {
     const html = render({ columns: [] });
     expect(html).toContain("This board has no columns yet.");
     expect(html).not.toContain("data-kanban-column");
+  });
+});
+
+
+describe("the way to the board's setup", () => {
+  const SETUP = "/kanban/board/setup";
+
+  it("someone who may set the board up has one link to its setup, over the board", () => {
+    const html = render({ canMove: false, setupTo: SETUP });
+    expect(count(html, /data-kanban-setup-link/g)).toBe(1);
+    expect(html).toMatch(/<a[^>]*href="\/kanban\/board\/setup"[^>]*>Kanban setup<\/a>/);
+    expect(html.indexOf("data-kanban-setup-link")).toBeLessThan(html.indexOf("data-kanban-column="));
+  });
+
+  it("nobody else has it, whatever else they may do", () => {
+    for (const setupTo of [null, undefined]) {
+      const html = render({ canMove: true, setupTo });
+      expect(html).not.toContain("data-kanban-setup-link");
+      expect(html).not.toContain("Kanban setup");
+    }
+  });
+
+  it("the link is all of it: nothing on the board changes its columns, for anyone", () => {
+    const html = render({ canMove: false, setupTo: SETUP });
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<form");
+    for (const word of ["Rename", "Add column", "Edit columns"]) expect(html).not.toContain(word);
+  });
+
+  it("a board with no columns says so and shows the same link: it puts no setup on the board, and sends nobody anywhere", () => {
+    const html = render({ columns: [], canMove: false, setupTo: SETUP });
+    expect(html).toContain("This board has no columns yet.");
+    expect(count(html, /data-kanban-setup-link/g)).toBe(1);
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<button");
+    // Anyone else only reads that it is empty.
+    expect(render({ columns: [], canMove: true })).not.toContain("<a ");
   });
 });

@@ -7,6 +7,11 @@
 // (`guideProjectsBoard.server.ts`) and says what each card shows and
 // where it leads; around the board it puts what is its own (a heading,
 // filters).
+//
+// The board is for looking at and for moving cards. Nothing on it changes
+// the board itself: its columns are set up on a page of their own
+// (`KanbanSetup.tsx`), which a Guide reaches by the link over the board
+// (`setupTo`) and no other way (Gerald, 2026-12-10).
 import { useState } from "react";
 import { Link, useRevalidator } from "react-router";
 import { Badge } from "stamps/Badge";
@@ -26,13 +31,18 @@ export type KanbanCard = {
   meta?: string | null;
   /** Where the card leads, if anywhere. */
   to?: string | null;
+  /** Put away by its archive flag: it says so, where it sits. */
+  archived?: boolean;
 };
+
+export type KanbanColumnType = "start" | "normal" | "end";
 
 export type KanbanColumn = {
   name: string;
   /** What the board's README says the column is: where things start,
-   * where they end, or neither. */
-  type: "start" | "normal" | "end";
+   * where they end, or neither. The `end` column is the board's Done
+   * column: what is in it is complete. */
+  type: KanbanColumnType;
   /** The column's folder: where a card moved here goes. */
   folderId: string;
   cards: KanbanCard[];
@@ -40,10 +50,11 @@ export type KanbanColumn = {
 
 const subtle = { color: semanticColors.textSubtle } as const;
 
-function typeBadgeVariant(type: KanbanColumn["type"]): "accent" | "success" | undefined {
-  if (type === "start") return "accent";
-  if (type === "end") return "success";
-  return undefined;
+/** The badge beside a column's name that says where things start or end;
+ * an ordinary column has none. */
+export function ColumnTypeBadge({ type }: { type: KanbanColumnType }) {
+  if (type === "normal") return null;
+  return <Badge variant={type === "start" ? "accent" : "success"}>{type}</Badge>;
 }
 
 function CardTile({ card, nextName, onMove, moving }: { card: KanbanCard; nextName: string | null; onMove: () => void; moving: boolean }) {
@@ -51,6 +62,11 @@ function CardTile({ card, nextName, onMove, moving }: { card: KanbanCard; nextNa
     <Stack gap={1}>
       <span className="kanban__card-name">{card.title}</span>
       {card.meta && <span className="kanban__card-meta">{card.meta}</span>}
+      {card.archived && (
+        <span className="kanban__card-archived" data-kanban-card-archived>
+          <Badge>archived</Badge>
+        </span>
+      )}
     </Stack>
   );
   return (
@@ -78,15 +94,22 @@ function CardTile({ card, nextName, onMove, moving }: { card: KanbanCard; nextNa
  * itself whether this person may, and the page then reads the board
  * again. `noun` is what a card is called in a column's count, one and
  * many.
+ *
+ * `setupTo` is the board's setup page, given for someone who may change
+ * its columns: they get a link to it over the board, and that link is
+ * the whole of it. A board with no columns says so and shows the same
+ * link; it doesn't send them there.
  */
 export function KanbanBoard({
   columns,
   canMove,
   noun = ["card", "cards"],
+  setupTo = null,
 }: {
   columns: KanbanColumn[];
   canMove: boolean;
   noun?: readonly [one: string, many: string];
+  setupTo?: string | null;
 }) {
   const revalidator = useRevalidator();
   const [movingFileId, setMovingFileId] = useState<string | null>(null);
@@ -110,49 +133,56 @@ export function KanbanBoard({
     }
   }
 
-  if (columns.length === 0) {
-    return (
-      <p className={textSize.sm} style={subtle} data-kanban-empty>
-        This board has no columns yet.
-      </p>
-    );
-  }
-
   return (
-    <div className="kanban" data-kanban>
-      {columns.map((column, i) => {
-        const next = canMove ? (columns[i + 1] ?? null) : null;
-        return (
-          <div key={column.folderId} className="kanban__column" data-kanban-column={column.folderId}>
-            <div className="kanban__column-header">
-              <Cluster gap={2} align="center">
-                <span className={`${textSize.sm} ${sprinkles({ fontWeight: "bold" })}`}>{column.name}</span>
-                {column.type !== "normal" && <Badge variant={typeBadgeVariant(column.type)}>{column.type}</Badge>}
-              </Cluster>
-              <span className={textSize.xs} style={subtle}>
-                {column.cards.length} {column.cards.length === 1 ? noun[0] : noun[1]}
-              </span>
-            </div>
-            <div className="kanban__column-body">
-              {column.cards.length === 0 ? (
-                <p className={textSize.xs} style={subtle}>
-                  Nothing here.
-                </p>
-              ) : (
-                column.cards.map((card) => (
-                  <CardTile
-                    key={card.fileId}
-                    card={card}
-                    nextName={next?.name ?? null}
-                    moving={movingFileId === card.fileId}
-                    onMove={() => next && moveCard(card.fileId, next.folderId)}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
+    <Stack gap={3}>
+      {setupTo && (
+        <div className="kanban__setup-link">
+          <Link to={setupTo} className={`${button({ variant: "quiet" })} ${textSize.xs}`} data-kanban-setup-link>
+            Kanban setup
+          </Link>
+        </div>
+      )}
+      {columns.length === 0 ? (
+        <p className={textSize.sm} style={subtle} data-kanban-empty>
+          This board has no columns yet.
+        </p>
+      ) : (
+        <div className="kanban" data-kanban>
+          {columns.map((column, i) => {
+            const next = canMove ? (columns[i + 1] ?? null) : null;
+            return (
+              <div key={column.folderId} className="kanban__column" data-kanban-column={column.folderId}>
+                <div className="kanban__column-header">
+                  <Cluster gap={2} align="center">
+                    <span className={`${textSize.sm} ${sprinkles({ fontWeight: "bold" })}`}>{column.name}</span>
+                    <ColumnTypeBadge type={column.type} />
+                  </Cluster>
+                  <span className={textSize.xs} style={subtle}>
+                    {column.cards.length} {column.cards.length === 1 ? noun[0] : noun[1]}
+                  </span>
+                </div>
+                <div className="kanban__column-body">
+                  {column.cards.length === 0 ? (
+                    <p className={textSize.xs} style={subtle}>
+                      Nothing here.
+                    </p>
+                  ) : (
+                    column.cards.map((card) => (
+                      <CardTile
+                        key={card.fileId}
+                        card={card}
+                        nextName={next?.name ?? null}
+                        moving={movingFileId === card.fileId}
+                        onMove={() => next && moveCard(card.fileId, next.folderId)}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Stack>
   );
 }

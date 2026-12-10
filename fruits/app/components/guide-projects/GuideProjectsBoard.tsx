@@ -31,7 +31,7 @@ const subtle = { color: semanticColors.textSubtle } as const;
 const PROJECTS = ["project", "projects"] as const;
 
 export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) {
-  const { viewerId, setUp, guides, phases } = data;
+  const { viewerId, setUp, guides, phases, setupTo } = data;
   const [prefs, setPrefs] = useGuideProjectsFilterPrefs(viewerId);
 
   const filterOptions = useMemo(
@@ -64,6 +64,7 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
       title: card.title,
       meta: `${card.guideName ?? "Unassigned"}${card.targetFinish ? ` · target ${card.targetFinish}` : ""}`,
       to: card.projectFolderId ? `/newspaper/${card.projectFolderId}` : null,
+      archived: card.archived,
     })),
   }));
 
@@ -103,7 +104,7 @@ export function GuideProjectsBoard({ data }: { data: GuideProjectsLoaderData }) 
                   />
                 </div>
                 {/* The page is a Guide's (or staff's), and so is moving a card. */}
-                <KanbanBoard columns={columns} canMove noun={PROJECTS} />
+                <KanbanBoard columns={columns} canMove noun={PROJECTS} setupTo={setupTo} />
               </Stack>
             </Surface>
           )}
