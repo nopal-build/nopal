@@ -21,6 +21,10 @@
  *   void      takes a payment back; its `target` is the payment row's id
  *   close     a line is closed out: nothing more is expected on it;
  *             `reopen` takes that back
+ *   tax-rate  the project's TPT rate, in percent (`amount`); zero takes
+ *             it away. No target
+ *   gc        a line is, or is no longer, paid through the GC
+ *             (`through_gc`): whether TPT is worked out on its cost
  *
  * A new kind is also added to `KINDS` in `budget.server.ts`, where a
  * row of a kind it doesn't know is dropped on read.
@@ -32,13 +36,16 @@
  * rows dated on or before it.
  *
  * Code never changes a guide's number: every figure on a line is an
- * entry a person saved. The support (what the linked documents add up
+ * entry a person saved, with one exception (ADR-036): while a project
+ * has a TPT rate, the taxes line's `current` is worked out here on each
+ * read. It is no row, is not in the line's `history`, and is marked
+ * `workedOut`. The support (what the linked documents add up
  * to) is worked out beside it and is never written anywhere.
  */
 
-import { BUDGET_GROUPS, NO_SUMS, isBasis, isEntryBasis, isValidAmount, isValidConfidence, lowHigh, sumValues, PHASES, type Basis, type BudgetSums, type Phase } from "./budgetLines";
+import { BUDGET_GROUPS, NO_SUMS, TAX_LINE, isValidTaxRate, isBasis, isEntryBasis, isValidAmount, isValidConfidence, lowHigh, sumValues, PHASES, type Basis, type BudgetSums, type Phase } from "./budgetLines";
 
-export type BudgetChangeKind = "start" | "entry" | "split" | "mark" | "hide" | "unhide" | "add-line" | "payment" | "void" | "close" | "reopen";
+export type BudgetChangeKind = "start" | "entry" | "split" | "mark" | "hide" | "unhide" | "add-line" | "payment" | "void" | "close" | "reopen" | "tax-rate" | "gc";
 
 export type BudgetChange = {
   _id: string;
@@ -65,6 +72,8 @@ export type BudgetChange = {
   split_id?: string;
   /** `payment`: the route the money took. */
   route?: Route;
+  /** `gc`: the line is paid through the general contractor, or not. */
+  through_gc?: boolean;
   /** `payment`, rows from before 2026-12-07 only: who paid it, when the
    * one answer was `client`. Read as the route `client`; never written
    * now. */
@@ -124,6 +133,10 @@ export type BudgetEntry = {
   authorHumanId: string;
   /** Written by a split, with the rest of its group's lines. */
   viaSplit: boolean;
+  /** Not a row: the taxes line's cost while the project has a TPT rate,
+   * worked out from the other lines on every read (ADR-036). One
+   * number, with no confidence of its own to show. */
+  workedOut?: boolean;
 };
 
 export type BudgetLine = {
@@ -153,6 +166,12 @@ export type BudgetLine = {
    * in the history. Null on an open line and on one closed any other way. */
   closedFrom: number | null;
   phase: Phase;
+  /** Paid through the general contractor: the list's answer for the
+   * line, or a guide's on this project. */
+  gc: boolean;
+  /** The TPT worked out on this line, to the cent; 0 with no rate, on a
+   * hidden line and on the taxes line itself. */
+  tpt: number;
 };
 
 export type BudgetGroup = {
@@ -176,6 +195,11 @@ export type BudgetSheet = {
   /** The day the budget was started. */
   startedOn: string;
   groups: BudgetGroup[];
+  /** The project's TPT, while a guide has given it a rate: the rate in
+   * percent, what it is worked out on, what it comes to, and how much
+   * of that is on money already paid through the GC. Null with no rate:
+   * the taxes line is then a typed cost like any other. */
+  tax: { rate: number; base: number; amount: number; onPaid: number } | null;
 };
 
 function entryOf(row: BudgetChange): BudgetEntry | null {
@@ -224,6 +248,8 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
   const entries = new Map<string, BudgetEntry[]>();
   const marks = new Map<string, boolean>();
   const hidden = new Map<string, boolean>();
+  /** The day of the latest hide or unhide on a line. */
+  const hiddenOn = new Map<string, string>();
   const splits = new Map<string, { date: string; authorHumanId: string }>();
   const added = new Map<string, { id: string; name: string }[]>();
   const payments = new Map<string, BudgetPayment[]>();
@@ -234,15 +260,25 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
   // whatever day the void carries (ones written before 2026-12-08 are
   // dated the day they were made, later ones the payment's own day).
   const voided = new Set(all.filter((c) => c.kind === "void" && c.target).map((c) => c.target as string));
+  const throughGc = new Map<string, boolean>();
+  let rateRow: BudgetChange | null = null;
   for (const c of saved) {
     if (c.kind === "start") continue;
+    if (c.kind === "tax-rate") {
+      // A row that is no rate at all changes nothing.
+      if (isValidTaxRate(c.amount)) rateRow = c.amount > 0 ? c : null;
+      continue;
+    }
     if (!c.target) continue;
     if (c.kind === "entry") {
       const e = entryOf(c);
       if (e) entries.set(c.target, [...(entries.get(c.target) ?? []), e]);
     } else if (c.kind === "mark") marks.set(c.target, !!c.beyond_build);
-    else if (c.kind === "hide") hidden.set(c.target, true);
-    else if (c.kind === "unhide") hidden.set(c.target, false);
+    else if (c.kind === "gc") throughGc.set(c.target, !!c.through_gc);
+    else if (c.kind === "hide" || c.kind === "unhide") {
+      hidden.set(c.target, c.kind === "hide");
+      hiddenOn.set(c.target, c.date);
+    }
     else if (c.kind === "close") {
       closed.set(c.target, true);
       // A close that came in under carries the cost it came down from.
@@ -264,8 +300,8 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
 
   const groups: BudgetGroup[] = BUDGET_GROUPS.map((def) => {
     const defs = [
-      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild, dividedFrom: l.dividedFrom, phase: l.phase ?? def.phase })),
-      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false, dividedFrom: undefined, phase: def.phase })),
+      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild, dividedFrom: l.dividedFrom, dividedOn: l.dividedOn, phase: l.phase ?? def.phase, gc: l.gc ?? !!def.gc })),
+      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false, dividedFrom: undefined, dividedOn: undefined, phase: def.phase, gc: !!def.gc })),
     ];
     const lines: BudgetLine[] = defs.map((l) => {
       const history = [...(entries.get(l.id) ?? [])].sort(newestFirst);
@@ -276,9 +312,10 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
         name: l.name,
         csi: l.csi,
         added: l.added,
-        // A line divided from an older one follows that one's hide until
-        // a guide hides or unhides it itself.
-        hidden: hidden.get(l.id) ?? (l.dividedFrom ? hidden.get(l.dividedFrom) : undefined) ?? false,
+        // A line divided from an older one follows a hide of that one
+        // from before the division, until a guide hides or unhides it
+        // itself. A hide of the older line since is that line's alone.
+        hidden: hidden.get(l.id) ?? (l.dividedFrom && (hiddenOn.get(l.dividedFrom) ?? "") <= (l.dividedOn ?? "") ? hidden.get(l.dividedFrom) : undefined) ?? false,
         beyondBuild: marks.get(l.id) ?? l.beyondBuild,
         current,
         ...(current ? lowHigh(current) : { low: 0, high: 0 }),
@@ -287,13 +324,57 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
         closedOut: closed.get(l.id) ?? false,
         closedFrom: (closed.get(l.id) && closedFrom.get(l.id)) || null,
         phase: l.phase,
+        gc: l.id === TAX_LINE ? false : (throughGc.get(l.id) ?? l.gc),
+        tpt: 0,
       };
     });
     const ownHistory = [...(entries.get(def.id) ?? [])].sort(newestFirst);
     const split = splits.get(def.id) ?? null;
     return { id: def.id, name: def.name, phase: def.phase, lines, carrying: ownHistory.length > 0 && !split, own: ownHistory[0] ?? null, ownHistory, split };
   });
-  return { startedOn: start.date, groups };
+  return { startedOn: start.date, groups, tax: rateRow ? workOutTax(groups, rateRow) : null };
+}
+
+/** What TPT is worked out on, for one line (ADR-036). A line through
+ * the GC: its cost, less whatever was paid on it some other way (the
+ * client bought it, and any tax is in what they paid), and never less
+ * than what has gone through the GC already. Any other line: only what
+ * was paid on it through the GC. So the figure starts as a forecast
+ * from the costs and follows the payments as they are recorded. */
+export function taxBase(line: Pick<BudgetLine, "id" | "hidden" | "gc" | "current" | "payments">): number {
+  if (line.hidden || line.id === TAX_LINE) return 0;
+  const through = line.payments.filter((p) => p.route === "gc").reduce((t, p) => t + p.amount, 0);
+  if (!line.gc) return through;
+  const other = paymentsTotal(line) - through;
+  return Math.max(through, (line.current?.amount ?? 0) - other, 0);
+}
+
+/** Puts the TPT on every line and the sum on the taxes line, as its
+ * cost. Each line's is rounded to the cent and the total is their sum,
+ * so the lines add up to what the taxes line says. A group still
+ * carrying one number of its own has no line to work it out on: that
+ * number is not taxed until it is on lines. */
+function workOutTax(groups: BudgetGroup[], rateRow: BudgetChange): NonNullable<BudgetSheet["tax"]> {
+  const rate = rateRow.amount as number;
+  const cents = (n: number) => Math.round(n * rate);
+  let base = 0;
+  let amount = 0;
+  let onPaid = 0;
+  for (const line of groups.flatMap((g) => g.lines)) {
+    const on = taxBase(line);
+    line.tpt = cents(on) / 100;
+    base += on;
+    amount += cents(on);
+    if (!line.hidden && line.id !== TAX_LINE) onPaid += cents(line.payments.filter((p) => p.route === "gc").reduce((t, p) => t + p.amount, 0));
+  }
+  const tax = { rate, base, amount: amount / 100, onPaid: onPaid / 100 };
+  const line = groups.flatMap((g) => g.lines).find((l) => l.id === TAX_LINE);
+  if (line) {
+    // What a guide typed before the rate stays in the line's history.
+    line.current = { id: `worked-out:${rateRow._id}`, amount: tax.amount, confidence: 1, basis: "estimate", note: "", date: rateRow.date, createdAt: rateRow.created_at, authorHumanId: rateRow.author_human_id, viaSplit: false, workedOut: true };
+    line.low = line.high = Math.round(tax.amount);
+  }
+  return tax;
 }
 
 /** The first day any row is dated, or null with no rows: where the
@@ -357,7 +438,8 @@ export function cameInUnder(lines: readonly BudgetLine[]): number {
 
 /** How far under its cost a line closed, or 0. */
 export function lineUnder(line: BudgetLine): number {
-  if (!line.closedOut || line.closedFrom === null || !line.current) return 0;
+  // A worked-out cost came down from nothing a guide closed.
+  if (!line.closedOut || line.closedFrom === null || !line.current || line.current.workedOut) return 0;
   return Math.max(0, Math.round(line.closedFrom * 100) - Math.round(line.current.amount * 100)) / 100;
 }
 
@@ -383,7 +465,8 @@ export function groupSums(group: BudgetGroup, opts: Shown): BudgetSums {
  * a confidence a guide chose) and while its lines come to nothing. */
 export function groupConfidence(group: BudgetGroup, opts: Shown): number | null {
   if (carriesHere(group, opts)) return null;
-  const current = shownLines(group, opts).flatMap((l) => (l.current ? [l.current] : []));
+  // The worked-out taxes have no confidence of their own.
+  const current = shownLines(group, opts).flatMap((l) => (l.current && !l.current.workedOut ? [l.current] : []));
   const amount = current.reduce((t, e) => t + e.amount, 0);
   if (amount <= 0) return null;
   return current.reduce((t, e) => t + e.amount * e.confidence, 0) / amount;
@@ -402,12 +485,14 @@ export function sheetSums(sheet: BudgetSheet, opts: Shown): BudgetSums {
  * counts as that number at the confidence a guide gave it; any other
  * group counts line by line. Like `groupConfidence`, it is the
  * confidence that gives the total's low and high (to within rounding,
- * as there), worked out for the row and never written. Null while the sheet comes to nothing. */
+ * as there), worked out for the row and never written. Null while the sheet comes to nothing.
+ * The worked-out taxes are left out: they are one number with no
+ * confidence, counted the same in the low, the cost and the high. */
 export function sheetConfidence(sheet: BudgetSheet, opts: Shown): number | null {
   const counted = sheet.groups.flatMap((g) => {
     if (carriesHere(g, opts)) return [g.own!];
     if (g.carrying && g.own && everyPhase(opts)) return [];
-    return shownLines(g, opts).flatMap((l) => (l.current ? [l.current] : []));
+    return shownLines(g, opts).flatMap((l) => (l.current && !l.current.workedOut ? [l.current] : []));
   });
   const amount = counted.reduce((t, e) => t + e.amount, 0);
   if (amount <= 0) return null;
@@ -547,7 +632,8 @@ function bandOf(line: BudgetLine): Band | null {
  * closed out (a guide has said the line is done; an overrun there is
  * history, not something to watch). Worked out, never written. */
 export function lineSignal(line: BudgetLine): SignalLevel | null {
-  if (line.hidden || line.closedOut) return null;
+  // The worked-out taxes have no band, and move with every other line.
+  if (line.hidden || line.closedOut || line.current?.workedOut) return null;
   return levelOf(paymentsTotal(line), bandOf(line));
 }
 
@@ -600,6 +686,10 @@ export function refuseEntryTarget(sheet: BudgetSheet, target: string): string | 
   const line = findLine(sheet, target);
   if (!line) return "That line isn't on this budget.";
   if (line.hidden) return `${line.name} is hidden on this project.`;
+  // The rate is the one thing entered for taxes (Austin, 2026-12-15: a
+  // typed cost and a worked-out one would compete). A cost typed before
+  // then still shows on a project with no rate.
+  if (line.id === TAX_LINE) return line.current?.workedOut ? "Taxes are worked out from the costs that go through the GC. Change the TPT rate to change them." : "Taxes are worked out, not typed. Give the project a TPT rate.";
   return null;
 }
 

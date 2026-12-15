@@ -292,7 +292,8 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
   await carried("interiors", 54000, 0.5);
   await entry("outside.landscape", 30000, 0.5);
   await carried("contractor", 108000, 0.8, "One number until the GC's contract is in.");
-  await entry("taxes.taxes", 30000, 0.8);
+  // Typed before 2026-12-15, when taxes took a cost: nothing writes one now.
+  await carried("taxes.taxes", 30000, 0.8);
   // Not in April: a remodel has no land. Made up, so the switch has a line to turn off.
   await entry("beyond.land", 420000, 1, "invoice", "2026-04-22");
   await post({ act: "hide", lineId: "site.utilities" }, 200);
@@ -493,6 +494,22 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
   await query(`DELETE budget_changes WHERE project_folder_id = $f AND created_at > $since AND target IN ["systems.plumbing", "design.outside"]`, { f: project._id, since: beforeClosing });
   const restored = (await loadBudget(project._id))!;
   check("taken back out, the sheet is as seeded", sheetSums(restored, { beyondBuild: true }).amount === totalAsSeeded && !findLine(restored, "systems.plumbing")!.closedOut && !findLine(restored, "design.outside")!.closedOut);
+  // TPT worked out (ADR-036): a rate, the taxes line follows the lines
+  // through the GC, and no cost is typed on it meanwhile. Taken back out after.
+  const beforeTax = new Date().toISOString();
+  check("a crafter can't give the project a TPT rate", (await post("crafter", { act: "tax-rate", rate: 5 })).status === 403);
+  const rated = await post("guide", { act: "tax-rate", rate: 5 });
+  const taxed = (await loadBudget(project._id))!;
+  const tptOfLines = taxed.groups.flatMap((g) => g.lines).reduce((t, l) => t + l.tpt, 0);
+  check("with a rate the taxes line is worked out, and is what the lines' TPT adds up to", rated.status === 200 && !!taxed.tax && taxed.tax.amount > 0 && findLine(taxed, "taxes.taxes")!.current?.workedOut === true && Math.round(tptOfLines * 100) === Math.round(taxed.tax.amount * 100), `${rated.status} ${rated.text}`);
+  const typedTax = await post("guide", { act: "entry", target: "taxes.taxes", amount: 1, confidence: 1, basis: "guess" });
+  check("no cost is typed on the taxes line", typedTax.status === 400 && typedTax.text.includes("worked out"), `${typedTax.status}`);
+  const notGc = await post("guide", { act: "gc", lineId: "systems.hvac", gc: false });
+  const afterGc = (await loadBudget(project._id))!;
+  check("a line marked not through the GC drops out of the worked-out taxes", notGc.status === 200 && !findLine(afterGc, "systems.hvac")!.gc && findLine(afterGc, "systems.hvac")!.tpt < findLine(taxed, "systems.hvac")!.tpt && afterGc.tax!.amount < taxed.tax!.amount, `${notGc.status}`);
+  await query(`DELETE budget_changes WHERE project_folder_id = $f AND created_at > $since AND kind IN ["tax-rate", "gc"]`, { f: project._id, since: beforeTax });
+  const untaxed = (await loadBudget(project._id))!;
+  check("taken back out, taxes are the typed cost and the total is as seeded", untaxed.tax === null && sheetSums(untaxed, { beyondBuild: true }).amount === totalAsSeeded);
   // Phases: read one at a time they come to the build, nothing twice and nothing left out.
   const byPhase = PHASES.map((p) => sheetSums(restored, { beyondBuild: false, phases: [p] }).amount);
   check("the phases come to the whole of the build", byPhase.reduce((a, b) => a + b, 0) === sheetSums(restored, { beyondBuild: false }).amount, byPhase.join(" + "));
