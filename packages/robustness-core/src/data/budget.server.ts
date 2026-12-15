@@ -25,7 +25,7 @@
 
 import { RecordId } from "surrealdb";
 import { defineTable, newRecordId, query } from "./generic.server";
-import { isBasis, isEntryBasis, type Basis } from "./budgetLines";
+import { TAX_LINE, TAX_RATE_MAX, isBasis, isEntryBasis, isValidTaxRate, type Basis } from "./budgetLines";
 import {
   budgetFromChanges,
   findGroup,
@@ -46,7 +46,7 @@ import {
 } from "./budgetSheet";
 
 const TABLE = "budget_changes";
-const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void", "close", "reopen"];
+const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void", "close", "reopen", "tax-rate", "gc"];
 export const LINE_NAME_LIMIT = 80;
 
 let tableEnsured = false;
@@ -82,6 +82,7 @@ function formatChange(raw: Record<string, unknown>): BudgetChange | null {
     ...(typeof raw.name === "string" ? { name: raw.name } : {}),
     ...(typeof raw.split_id === "string" ? { split_id: raw.split_id } : {}),
     ...(isRoute(raw.route) ? { route: raw.route } : {}),
+    ...(typeof raw.through_gc === "boolean" ? { through_gc: raw.through_gc } : {}),
     ...(raw.paid_by === "client" ? { paid_by: "client" as const } : {}),
   };
 }
@@ -259,6 +260,7 @@ export async function closeOutLine(input: Who & { lineId: string; closedOut: boo
     if (!input.closedOut || pay) return { ok: false, error: "Closing a line under its cost is one thing on its own.", status: 400 };
     if (line.closedOut) return { ok: false, error: `${line.name} is already closed out.`, status: 409 };
     const cost = line.current;
+    if (cost?.workedOut) return { ok: false, error: "This line is worked out, so there is no cost to bring down. Close it out as it is.", status: 400 };
     // To the cent: payments are summed as floats.
     const paid = Math.round(paymentsTotal(line) * 100) / 100;
     if (!cost) return { ok: false, error: `${line.name} has no cost to come in under.`, status: 400 };
@@ -318,4 +320,28 @@ export async function addLine(input: Who & { groupId: string; name: string }): P
   // The dot keeps a line's id apart from every group's.
   const id = `${group.id}.x-${newRecordId().slice(0, 10)}`;
   return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "add-line", target: id, group_id: group.id, name, date: input.today }]));
+}
+
+/** The project's TPT rate, in percent of what goes through the GC
+ * (ADR-036). With one, the taxes line is worked out from the other
+ * lines and takes no typed cost; zero takes the rate away and the line
+ * is typed again, showing whatever was last typed on it. */
+export async function setTaxRate(input: Who & { rate: number }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  if (!isValidTaxRate(input.rate)) return { ok: false, error: `A TPT rate is a percentage from 0 to ${TAX_RATE_MAX}.`, status: 400 };
+  if ((sheet.tax?.rate ?? 0) === input.rate) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "tax-rate", amount: input.rate, date: input.today }]));
+}
+
+/** A line is paid through the general contractor, or isn't: whether
+ * TPT is worked out on its cost. */
+export async function markThroughGc(input: Who & { lineId: string; gc: boolean }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.id === TAX_LINE) return { ok: false, error: "The taxes line is the tax itself.", status: 400 };
+  if (line.gc === input.gc) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "gc", target: line.id, through_gc: input.gc, date: input.today }]));
 }

@@ -47,6 +47,7 @@ import {
   cameInUnder,
   carriesHere,
   lineUnder,
+  taxBase,
 } from "robustness-core/data/budgetSheet";
 
 let n = 0;
@@ -69,7 +70,7 @@ const ON = { beyondBuild: true };
 const OFF = { beyondBuild: false };
 
 describe("the standard list", () => {
-  it("is 12 groups holding 34 lines, in the order a house goes together", () => {
+  it("is 13 groups holding 48 lines, in the order a house goes together", () => {
     expect(BUDGET_GROUPS.map((g) => g.name)).toEqual([
       "Nopal guide",
       "design and engineering",
@@ -77,6 +78,7 @@ describe("the standard list", () => {
       "site",
       "structure",
       "enclosure",
+      "cladding",
       "systems",
       "interiors",
       "outside",
@@ -84,7 +86,7 @@ describe("the standard list", () => {
       "taxes",
       "beyond the build",
     ]);
-    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(34);
+    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(48);
   });
 
   it("keeps what was saved on Nopal's one line when the list gave it two (2026-12-07)", () => {
@@ -158,7 +160,10 @@ describe("the standard list", () => {
     const groups = BUDGET_GROUPS.map((g) => g.id);
     const lines = BUDGET_GROUPS.flatMap((g) => g.lines.map((l) => l.id));
     expect(new Set([...groups, ...lines]).size).toBe(groups.length + lines.length);
-    for (const g of BUDGET_GROUPS) for (const l of g.lines) expect(l.id.startsWith(`${g.id}.`)).toBe(true);
+    // One line moved group and kept its id, so its saved rows stay: cladding's first line.
+    const moved = ["envelope.cladding"];
+    for (const g of BUDGET_GROUPS) for (const l of g.lines) expect(moved.includes(l.id) || l.id.startsWith(`${g.id}.`)).toBe(true);
+    expect(BUDGET_GROUPS.find((g) => g.id === "cladding")!.lines.map((l) => l.id)).toEqual(["envelope.cladding", "cladding.metal", "cladding.wood", "cladding.trim"]);
     for (const id of groups) expect(id).not.toContain(".");
   });
 
@@ -259,7 +264,7 @@ describe("a budget exists once a guide starts it", () => {
 
   it("starts as the standard list with every line empty, counting zero", () => {
     const sheet = budgetFromChanges([start()])!;
-    expect(sheet.groups).toHaveLength(12);
+    expect(sheet.groups).toHaveLength(13);
     expect(sheet.groups.flatMap((g) => g.lines).every((l) => l.current === null && !l.hidden)).toBe(true);
     expect(sheetSums(sheet, ON)).toEqual({ amount: 0, low: 0, high: 0 });
   });
@@ -536,7 +541,7 @@ describe("a line closed out", () => {
   });
 
   it("closes a group only when every line it shows is closed", () => {
-    const rows = [start(), entry("structure.foundation", 90000, 0.7), entry("structure.framing", 7500, 0.7), row("close", { target: "structure.foundation" })];
+    const rows = [start(), entry("structure.foundation", 90000, 0.7), entry("structure.framing", 7500, 0.7), row("hide", { target: "structure.masonry" }), row("hide", { target: "structure.steel" }), row("close", { target: "structure.foundation" })];
     expect(groupClosedOut(findGroup(budgetFromChanges(rows)!, "structure")!, ON)).toBe(false);
     expect(groupClosedOut(findGroup(budgetFromChanges([...rows, row("close", { target: "structure.framing" })])!, "structure")!, ON)).toBe(true);
     expect(groupClosedOut(findGroup(budgetFromChanges([...rows, row("hide", { target: "structure.framing" })])!, "structure")!, ON)).toBe(true);
@@ -699,7 +704,7 @@ describe("the sheet as of an earlier day", () => {
 
   it("is the standard list, empty, on a day before the budget began; and the sheet as it stands with no day", () => {
     const before = at("2026-01-01");
-    expect(before.groups).toHaveLength(12);
+    expect(before.groups).toHaveLength(13);
     expect(sheetSums(before, ON).amount).toBe(0);
     expect(budgetFromChanges(rows)).toEqual(budgetFromChanges(rows, {}));
     expect(findLine(budgetFromChanges(rows)!, "systems.hvac")!.closedOut).toBe(true);
@@ -759,7 +764,7 @@ describe("lines a project hides and adds", () => {
   it("a hidden line shows nothing and counts nothing, and keeps its history", () => {
     const sheet = budgetFromChanges(rows)!;
     const site = findGroup(sheet, "site")!;
-    expect(shownLines(site, ON).map((l) => l.id)).toEqual(["site.demo", "site.prep"]);
+    expect(shownLines(site, ON).map((l) => l.id)).toEqual(["site.demo", "site.demolition", "site.prep"]);
     expect(groupSums(site, ON).amount).toBe(60000);
     expect(findLine(sheet, "site.utilities")!.history).toHaveLength(1);
     expect(refuseEntryTarget(sheet, "site.utilities")).toMatch(/hidden/);
@@ -945,5 +950,127 @@ describe("linked documents and their support", () => {
       expect(linkedFileIsOpen(sheet, { file_id: "inv1", line_id: "no.such" }, row("inv1"))).toBe(false);
       expect(linkedFileIsOpen(sheet, { file_id: "gone", line_id: "interiors.millwork" }, undefined)).toBe(false);
     });
+  });
+});
+
+describe("TPT, worked out from the lines that go through the GC", () => {
+  const pay = (target: string, amount: number, route: BudgetChange["route"]) => row("payment", { target, amount, route });
+  const rate = (amount: number, fields: Partial<BudgetChange> = {}) => row("tax-rate", { amount, ...fields });
+  // HVAC goes through the GC by the list; outside design does not.
+  const rows = () => [start(), entry("systems.hvac", 75000, 0.8), entry("design.outside", 10000, 1), entry("taxes.taxes", 9000, 0.5)];
+
+  it("with no rate, taxes are the cost a guide typed and no line carries any", () => {
+    const sheet = budgetFromChanges(rows())!;
+    expect(sheet.tax).toBeNull();
+    expect(findLine(sheet, "taxes.taxes")!.current).toMatchObject({ amount: 9000, confidence: 0.5 });
+    expect(sheet.groups.flatMap((g) => g.lines).every((l) => l.tpt === 0)).toBe(true);
+  });
+
+  it("with a rate, the taxes line is the rate on the costs through the GC, and what was typed stays in its history", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5)])!;
+    expect(sheet.tax).toEqual({ rate: 5, base: 75000, amount: 3750, onPaid: 0 });
+    const taxes = findLine(sheet, "taxes.taxes")!;
+    expect(taxes.current).toMatchObject({ amount: 3750, workedOut: true });
+    expect([taxes.low, taxes.high]).toEqual([3750, 3750]);
+    expect(taxes.history.map((h) => h.amount)).toEqual([9000]);
+    expect(findLine(sheet, "systems.hvac")!.tpt).toBe(3750);
+    expect(findLine(sheet, "design.outside")!.tpt).toBe(0);
+    expect(sheetSums(sheet, ON).amount).toBe(75000 + 10000 + 3750);
+  });
+
+  it("is one number with no confidence: it counts the same low and high, and how sure the sheet is leaves it out", () => {
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 75000, 0.8), rate(5)])!;
+    expect(sheetSums(sheet, ON)).toEqual({ amount: 78750, low: 60000 + 3750, high: 90000 + 3750 });
+    expect(sheetConfidence(sheet, ON)).toBeCloseTo(0.8);
+    expect(groupConfidence(findGroup(sheet, "taxes")!, ON)).toBeNull();
+  });
+
+  it("what the client paid some other way is not taxed again", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5), pay("systems.hvac", 20000, "client")])!;
+    expect(findLine(sheet, "systems.hvac")!.tpt).toBe(2750);
+    expect(sheet.tax).toMatchObject({ base: 55000, amount: 2750, onPaid: 0 });
+  });
+
+  it("follows what has gone through the GC: past the cost, and on a line that isn't the GC's", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5), pay("systems.hvac", 80000, "gc"), pay("design.outside", 4000, "gc"), pay("design.outside", 1000, "coordinated")])!;
+    expect(findLine(sheet, "systems.hvac")!.tpt).toBe(4000);
+    expect(findLine(sheet, "design.outside")!.tpt).toBe(200);
+    expect(sheet.tax).toEqual({ rate: 5, base: 84000, amount: 4200, onPaid: 4200 });
+  });
+
+  it("a guide says a line is or isn't through the GC on this project", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5), row("gc", { target: "systems.hvac", through_gc: false }), row("gc", { target: "design.outside", through_gc: true })])!;
+    expect([findLine(sheet, "systems.hvac")!.gc, findLine(sheet, "design.outside")!.gc]).toEqual([false, true]);
+    expect(sheet.tax).toMatchObject({ base: 10000, amount: 500 });
+  });
+
+  it("a hidden line carries none, and the taxes line is never taxed itself", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5), row("hide", { target: "systems.hvac" }), pay("taxes.taxes", 500, "gc")])!;
+    expect(sheet.tax).toMatchObject({ base: 0, amount: 0, onPaid: 0 });
+    expect(taxBase(findLine(sheet, "taxes.taxes")!)).toBe(0);
+    expect(findLine(sheet, "taxes.taxes")!.gc).toBe(false);
+  });
+
+  it("the lines' TPT adds up to the taxes line, to the cent", () => {
+    const sheet = budgetFromChanges([start(), entry("systems.hvac", 1234.56, 1), entry("systems.plumbing", 777.77, 1), entry("site.prep", 0.11, 1), rate(5.46)])!;
+    const lines = sheet.groups.flatMap((g) => g.lines);
+    expect(Math.round(lines.reduce((t, l) => t + l.tpt, 0) * 100)).toBe(Math.round(sheet.tax!.amount * 100));
+    expect(findLine(sheet, "systems.hvac")!.tpt).toBe(67.41);
+  });
+
+  it("the worked-out line raises no signal and never reads as closed under", () => {
+    const sheet = budgetFromChanges([...rows(), pay("taxes.taxes", 8000, "gc"), row("close", { target: "taxes.taxes", amount: 9000 }), rate(5)])!;
+    const taxes = findLine(sheet, "taxes.taxes")!;
+    expect(lineUnder(taxes)).toBe(0);
+    const open = findLine(budgetFromChanges([...rows(), pay("taxes.taxes", 8000, "gc"), rate(5)])!, "taxes.taxes")!;
+    expect(lineSignal(open)).toBeNull();
+  });
+
+  it("a rate row that is no rate changes nothing", () => {
+    expect(budgetFromChanges([...rows(), rate(5), rate(400)])!.tax).toMatchObject({ rate: 5 });
+  });
+
+  it("a rate of zero takes it away, and the typed cost shows again", () => {
+    const sheet = budgetFromChanges([...rows(), rate(5), rate(0)])!;
+    expect(sheet.tax).toBeNull();
+    expect(findLine(sheet, "taxes.taxes")!.current).toMatchObject({ amount: 9000 });
+  });
+
+  it("read as of a day before the rate, taxes are what was typed then", () => {
+    const all = [...rows(), rate(5, { date: "2026-06-01" })];
+    expect(budgetFromChanges(all, { asOf: "2026-05-01" })!.tax).toBeNull();
+    expect(budgetFromChanges(all, { asOf: "2026-06-01" })!.tax).toMatchObject({ amount: 3750 });
+  });
+
+  it("no cost is typed on the taxes line, with a rate or without: the rate is the one thing entered", () => {
+    expect(refuseEntryTarget(budgetFromChanges([...rows(), rate(5)])!, "taxes.taxes")).toMatch(/worked out/);
+    expect(refuseEntryTarget(budgetFromChanges(rows())!, "taxes.taxes")).toMatch(/TPT rate/);
+  });
+
+  it("every group of trades starts through the GC; the guide, design, permits, taxes and beyond the build do not", () => {
+    const sheet = budgetFromChanges([start()])!;
+    const not = sheet.groups.filter((g) => g.lines.every((l) => !l.gc)).map((g) => g.id);
+    expect(not).toEqual(["guide", "design", "permits", "taxes", "beyond"]);
+    expect(sheet.groups.filter((g) => !not.includes(g.id)).every((g) => g.lines.every((l) => l.gc))).toBe(true);
+  });
+});
+
+describe("a divided line follows only a hide from before it was divided", () => {
+  it("hidden with the older line when that was hidden before the division", () => {
+    const sheet = budgetFromChanges([start(), row("hide", { target: "envelope.cladding", date: "2026-12-10" })])!;
+    expect(["envelope.cladding", "cladding.metal", "cladding.wood", "cladding.trim"].map((id) => findLine(sheet, id)!.hidden)).toEqual([true, true, true, true]);
+  });
+
+  it("left on the sheet, cost and all, when the older line is hidden after", () => {
+    const sheet = budgetFromChanges([start(), entry("cladding.metal", 30000, 0.8), row("hide", { target: "envelope.cladding", date: "2026-12-20" })])!;
+    expect(findLine(sheet, "envelope.cladding")!.hidden).toBe(true);
+    expect(findLine(sheet, "cladding.metal")!.hidden).toBe(false);
+    expect(sheetSums(sheet, ON).amount).toBe(30000);
+  });
+
+  it("every divided line says the day it was divided", () => {
+    const divided = BUDGET_GROUPS.flatMap((g) => g.lines).filter((l) => l.dividedFrom);
+    expect(divided.length).toBeGreaterThan(0);
+    expect(divided.every((l) => /^\d{4}-\d{2}-\d{2}$/.test(l.dividedOn ?? ""))).toBe(true);
   });
 });

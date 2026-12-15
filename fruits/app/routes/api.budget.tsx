@@ -2,13 +2,13 @@ import type { ActionFunctionArgs } from "react-router";
 import { getUserFromRequest } from "../modules/auth/auth.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
-import { addLine, addPayment, closeOutLine, hideLine, loadBudget, markBeyondBuild, saveEntry, splitGroup, startBudget, voidPayment, type BudgetResult } from "robustness-core/data/budget.server";
+import { addLine, addPayment, closeOutLine, hideLine, loadBudget, markBeyondBuild, markThroughGc, saveEntry, setTaxRate, splitGroup, startBudget, voidPayment, type BudgetResult } from "robustness-core/data/budget.server";
 import { linkDocument, listBudgetLinks, unlinkDocument } from "robustness-core/data/budgetLinks.server";
 import { findLine, refuseLink, type SplitLineInput } from "robustness-core/data/budgetSheet";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
 import { markDate } from "robustness-core/data/graphLogMarks.server";
 
-const ACTS = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "close", "reopen", "link", "unlink"] as const;
+const ACTS = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void-payment", "close", "reopen", "link", "unlink", "tax-rate", "gc"] as const;
 type Act = (typeof ACTS)[number];
 
 /**
@@ -28,6 +28,8 @@ type Act = (typeof ACTS)[number];
  *                                                 one payment (amount, route, date?, note?), written with it,
  *                                                 or `under: true`: the cost comes down to what was paid
  *   mark     lineId, beyondBuild                 beyond the build, or not
+ *   tax-rate rate                                 the project's TPT rate in percent; 0 takes it away
+ *   gc       lineId, gc                           a line is paid through the GC (TPT is worked out on it), or not
  *   hide / unhide   lineId                        a line off this project's sheet, or back
  *   add-line groupId, name                        a line only this project has
  *   link     lineId, fileId                       a confirmed cost file on a line; 409 when it is on one already
@@ -86,6 +88,8 @@ async function act({ request }: ActionFunctionArgs) {
     return reply(await splitGroup({ ...who, groupId: str(body.groupId), lines, date: day(body.date) }), true);
   }
   if (what === "mark") return reply(await markBeyondBuild({ ...who, lineId: str(body.lineId), beyondBuild: body.beyondBuild === true }));
+  if (what === "tax-rate") return reply(await setTaxRate({ ...who, rate: body.rate as number }));
+  if (what === "gc") return reply(await markThroughGc({ ...who, lineId: str(body.lineId), gc: body.gc === true }));
   if (what === "hide" || what === "unhide") {
     const lineId = str(body.lineId);
     const linkedCount = what === "hide" ? (await listBudgetLinks(folder._id)).filter((l) => l.line_id === lineId).length : 0;

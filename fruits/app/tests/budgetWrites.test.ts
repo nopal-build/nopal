@@ -24,7 +24,7 @@ vi.mock("robustness-core/data/generic.server", () => ({
   },
 }));
 
-import { addLine, addPayment, closeOutLine, hideLine, loadBudget, voidPayment, markBeyondBuild, saveEntry, splitGroup, startBudget } from "robustness-core/data/budget.server";
+import { addLine, addPayment, closeOutLine, hideLine, loadBudget, voidPayment, markBeyondBuild, markThroughGc, saveEntry, setTaxRate, splitGroup, startBudget } from "robustness-core/data/budget.server";
 import { findGroup, findLine, groupSums, lineUnder, paymentsTotal, sheetSums } from "robustness-core/data/budgetSheet";
 
 const who = { projectFolderId: "p", authorHumanId: "austin", today: "2026-12-02" };
@@ -292,6 +292,52 @@ describe("payments and closing out", () => {
     await addPayment({ ...who, lineId: "systems.hvac", amount: 20000, date: "2026-08-01", route: "gc" });
     expect(paymentsTotal(findLine((await loadBudget("p", { asOf: "2026-07-31" }))!, "systems.hvac")!)).toBe(0);
     expect(paymentsTotal(findLine((await loadBudget("p", { asOf: "2026-08-01" }))!, "systems.hvac")!)).toBe(20000);
+  });
+});
+
+describe("the TPT rate and what goes through the GC", () => {
+  it("a rate is one row, and saying the same rate again writes nothing", async () => {
+    await entry("systems.hvac", 75000, 0.8);
+    const n = inserts();
+    expect(await setTaxRate({ ...who, rate: 5 })).toEqual({ ok: true });
+    expect(inserts()).toBe(n + 1);
+    const written = db.rows[db.rows.length - 1];
+    expect([written.kind, written.amount, written.target, written.date]).toEqual(["tax-rate", 5, undefined, "2026-12-02"]);
+    expect(await setTaxRate({ ...who, rate: 5 })).toEqual({ ok: true });
+    expect(inserts()).toBe(n + 1);
+    expect((await loadBudget("p"))!.tax).toMatchObject({ rate: 5, amount: 3750 });
+  });
+
+  it("a rate that isn't a percentage up to 25 is refused and writes nothing", async () => {
+    const n = inserts();
+    for (const rate of [-1, 26, Number.NaN, "5" as unknown as number]) expect(await setTaxRate({ ...who, rate })).toMatchObject({ ok: false, status: 400 });
+    expect(inserts()).toBe(n);
+  });
+
+  it("the taxes line takes no typed cost, with a rate or without, and can't be closed under while worked out", async () => {
+    await entry("systems.hvac", 75000, 0.8);
+    await setTaxRate({ ...who, rate: 5 });
+    await addPayment({ ...who, lineId: "taxes.taxes", amount: 100, route: "gc" });
+    const n = inserts();
+    expect(await entry("taxes.taxes", 9000)).toMatchObject({ ok: false, status: 400 });
+    expect(await closeOutLine({ ...who, lineId: "taxes.taxes", closedOut: true, under: true })).toMatchObject({ ok: false, status: 400 });
+    expect(inserts()).toBe(n);
+    expect(await setTaxRate({ ...who, rate: 0 })).toEqual({ ok: true });
+    expect(await entry("taxes.taxes", 9000)).toMatchObject({ ok: false, status: 400 });
+    expect((await loadBudget("p"))!.tax).toBeNull();
+  });
+
+  it("a line marked not through the GC is one row; the same answer again, and the taxes line, write nothing", async () => {
+    const n = inserts();
+    expect(await markThroughGc({ ...who, lineId: "systems.hvac", gc: false })).toEqual({ ok: true });
+    expect(inserts()).toBe(n + 1);
+    const written = db.rows[db.rows.length - 1];
+    expect([written.kind, written.target, written.through_gc]).toEqual(["gc", "systems.hvac", false]);
+    expect(await markThroughGc({ ...who, lineId: "systems.hvac", gc: false })).toEqual({ ok: true });
+    expect(await markThroughGc({ ...who, lineId: "taxes.taxes", gc: true })).toMatchObject({ ok: false, status: 400 });
+    expect(await markThroughGc({ ...who, lineId: "nope", gc: true })).toMatchObject({ ok: false, status: 404 });
+    expect(inserts()).toBe(n + 1);
+    expect(findLine((await loadBudget("p"))!, "systems.hvac")!.gc).toBe(false);
   });
 });
 

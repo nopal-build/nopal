@@ -3,7 +3,8 @@
  * ADR-028), a plain module: the screen and the server read the same
  * list and work out the same numbers.
  *
- * Twelve groups holding thirty-one lines, in the order a house goes
+ * Thirteen groups holding forty-eight lines (twelve and thirty-one at
+ * first, thirty-four after ADR-035, then divided by ADR-036), in the order a house goes
  * together (Austin, 2026-12-02: "the homeowner and generally logical
  * divisions should win out"). A group with one line shows as that line.
  *
@@ -44,18 +45,46 @@ export type BudgetLineDef = {
    * one is hidden too, so a divided line never puts back what a guide
    * took off the sheet. */
   dividedFrom?: string;
+  /** The day it was divided off. Only a hide of the older line done on
+   * or before this day is followed: hiding the older line after that is
+   * about that line alone, and must not take this one (and whatever
+   * cost, payments or documents it holds) off the sheet with it. */
+  dividedOn?: string;
   /** Starts marked as beyond the build: a cost of the whole home that
    * is not our work (land, a loan, furniture). Who paid a cost is a
    * different question and is not this. */
   beyondBuild?: boolean;
   /** Its phase, where it isn't its group's. */
   phase?: Phase;
+  /** Whether it starts as paid through the GC, where that isn't its
+   * group's answer. */
+  gc?: boolean;
 };
 
 /** `phase` is the phase of every line that doesn't name its own, of a
  * line a project adds to the group, and of the group's one number while
  * it still carries one. */
-export type BudgetGroupDef = { id: string; name: string; phase: Phase; lines: readonly BudgetLineDef[] };
+export type BudgetGroupDef = {
+  id: string;
+  name: string;
+  phase: Phase;
+  /** Its lines start as paid through the general contractor: the money
+   * TPT is worked out on once a project has a rate (ADR-036). A guide
+   * flips a line on a project; a line a project adds takes this too. */
+  gc?: boolean;
+  lines: readonly BudgetLineDef[];
+};
+
+/** The line the worked-out TPT shows on. */
+export const TAX_LINE = "taxes.taxes";
+
+/** A project's TPT rate, in percent of what goes through the GC: typed
+ * by a guide, never in code (the rate and what it applies to change
+ * by city and by year). Zero is no rate: taxes are typed. */
+export const TAX_RATE_MAX = 25;
+export function isValidTaxRate(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= TAX_RATE_MAX;
+}
 
 export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
   {
@@ -78,8 +107,8 @@ export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
       // "Procurement and construction"; both keep their ids, so a design
       // fee saved on `guide.fees` reads under Discovery until a guide
       // moves it.
-      { id: "guide.permitting", name: "design and permitting", csi: [], phase: "design", dividedFrom: "guide.fees" },
-      { id: "guide.build", name: "build", csi: [], dividedFrom: "guide.fees" },
+      { id: "guide.permitting", name: "design and permitting", csi: [], phase: "design", dividedFrom: "guide.fees", dividedOn: "2026-12-15" },
+      { id: "guide.build", name: "build", csi: [], dividedFrom: "guide.fees", dividedOn: "2026-12-07" },
     ],
   },
   { id: "design", name: "design and engineering", phase: "design", lines: [{ id: "design.outside", name: "outside design and engineering", csi: ["01400", "02010"] }] },
@@ -88,8 +117,15 @@ export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
     id: "site",
     name: "site",
     phase: "build",
+    gc: true,
     lines: [
-      { id: "site.demo", name: "demo and remediation", csi: ["01900"] },
+      // One line, "demo and remediation", until 2026-12-15 (Austin: "these need to be
+      // separate line items"). The old id is remediation, since that is what the costs and
+      // payments saved on it in production were for; demo is the new line, and follows the
+      // old one's hide until a guide says otherwise.
+      { id: "site.demo", name: "remediation", csi: [] },
+      // The contractor's demolition code goes with demo.
+      { id: "site.demolition", name: "demo", csi: ["01900"], dividedFrom: "site.demo", dividedOn: "2026-12-15" },
       { id: "site.prep", name: "site prep and earthwork", csi: ["02050", "02300", "02600", "02610"] },
       { id: "site.utilities", name: "site utilities", csi: ["02500", "13910", "13920", "15700", "15800", "16050", "16100"] },
     ],
@@ -98,48 +134,95 @@ export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
     id: "structure",
     name: "structure",
     phase: "build",
+    gc: true,
     lines: [
       { id: "structure.foundation", name: "foundation and slab", csi: ["03300", "03310", "03320", "03330"] },
-      { id: "structure.framing", name: "framing and structure", csi: ["03900", "04300", "05100", "05250", "05400", "06100"] },
+      // One line, "framing and structure", until 2026-12-15 (Austin: "should have a masonry
+      // line as well as wood framing"). The old id is wood framing; masonry (with rammed
+      // earth) and steel are new lines, so every cost code still has one line to sit on.
+      { id: "structure.framing", name: "wood framing", csi: ["06100"] },
+      { id: "structure.masonry", name: "masonry", csi: ["03900", "04300"], dividedFrom: "structure.framing", dividedOn: "2026-12-15" },
+      { id: "structure.steel", name: "steel and metal framing", csi: ["05100", "05250", "05400"], dividedFrom: "structure.framing", dividedOn: "2026-12-15" },
     ],
   },
   {
     id: "envelope",
     name: "enclosure",
     phase: "build",
+    gc: true,
     lines: [
-      { id: "envelope.layers", name: "air, water and thermal layers", csi: ["07100", "07200"] },
+      // One line, "air, water and thermal layers", until 2026-12-15 (Austin: air and water
+      // together, insulation apart). The old id is air and water.
+      { id: "envelope.layers", name: "air and water", csi: ["07100"] },
+      { id: "envelope.insulation", name: "insulation", csi: ["07200"], dividedFrom: "envelope.layers", dividedOn: "2026-12-15" },
       { id: "envelope.roofing", name: "roofing", csi: ["07300", "08600"] },
-      { id: "envelope.cladding", name: "cladding", csi: ["05710", "09400", "09700"] },
       { id: "envelope.windows", name: "windows and exterior doors", csi: ["08000", "08800"] },
+    ],
+  },
+  {
+    // Its own group since 2026-12-15 (Austin: the four are "under the cladding line item",
+    // and the sheet has groups and lines, nothing between). Stucco keeps the id cladding had
+    // as one line of the enclosure, "envelope.cladding": the one line whose id doesn't begin
+    // with its group's, so what was saved on it stays.
+    id: "cladding",
+    name: "cladding",
+    phase: "build",
+    gc: true,
+    lines: [
+      // One line, "cladding", until then. The old id is stucco. Stone has no line of its
+      // own and sits with stucco, the other applied masonry finish.
+      { id: "envelope.cladding", name: "stucco", csi: ["09400", "09700"] },
+      { id: "cladding.metal", name: "metal", csi: ["05710"], dividedFrom: "envelope.cladding", dividedOn: "2026-12-15" },
+      { id: "cladding.wood", name: "wood", csi: [], dividedFrom: "envelope.cladding", dividedOn: "2026-12-15" },
+      { id: "cladding.trim", name: "trim and flashing", csi: [], dividedFrom: "envelope.cladding", dividedOn: "2026-12-15" },
     ],
   },
   {
     id: "systems",
     name: "systems",
     phase: "build",
+    gc: true,
     lines: [
       { id: "systems.hvac", name: "HVAC", csi: ["15100", "15200", "15300", "15450"] },
+      // Fixtures beyond what the trade's bid already holds (Austin, 2026-12-15: an electrical
+      // bid "includes lights and switches"; pendants, fans, special valves are apart). Each
+      // follows its trade's line when that one is hidden.
       { id: "systems.plumbing", name: "plumbing", csi: ["13930", "15900"] },
+      { id: "systems.plumbing-fixtures", name: "plumbing fixtures", csi: ["10800"], dividedFrom: "systems.plumbing", dividedOn: "2026-12-15" },
       { id: "systems.electrical", name: "electrical and low voltage", csi: ["13850", "16200", "16700"] },
+      { id: "systems.electrical-fixtures", name: "electrical fixtures", csi: ["16300"], dividedFrom: "systems.electrical", dividedOn: "2026-12-15" },
     ],
   },
   {
     id: "interiors",
     name: "interiors",
     phase: "build",
+    gc: true,
     lines: [
       { id: "interiors.drywall", name: "drywall", csi: ["09200", "09500", "09800"] },
-      { id: "interiors.millwork", name: "doors, trim, cabinets and counters", csi: ["05720", "06200", "06400", "08000", "08700", "10000", "10800"] },
-      { id: "interiors.flooring", name: "flooring and tile", csi: ["09300", "09600", "09650"] },
+      // One line, "doors, trim, cabinets and counters", until 2026-12-15 (Austin: "way too
+      // much in one line"). The old id is cabinets, usually the largest of the four, so what
+      // was saved on the one line reads there until a guide moves it. Specialties went
+      // to appliances ("fixtures and appliances" until the same day) and restroom
+      // accessories to plumbing fixtures.
+      { id: "interiors.doors", name: "interior doors", csi: ["08000", "08700"], dividedFrom: "interiors.millwork", dividedOn: "2026-12-15" },
+      { id: "interiors.trim", name: "case and base", csi: ["05720", "06200"], dividedFrom: "interiors.millwork", dividedOn: "2026-12-15" },
+      { id: "interiors.millwork", name: "cabinets", csi: ["06400"] },
+      { id: "interiors.counters", name: "counters", csi: [], dividedFrom: "interiors.millwork", dividedOn: "2026-12-15" },
+      // One line, "flooring and tile", until 2026-12-15 (Austin: wood floor, showers and
+      // tile, tile flooring). The old id is wood floor.
+      { id: "interiors.flooring", name: "wood floor", csi: ["09600", "09650"] },
+      { id: "interiors.showers", name: "showers and tile", csi: ["09300"], dividedFrom: "interiors.flooring", dividedOn: "2026-12-15" },
+      { id: "interiors.tile-floor", name: "tile flooring", csi: [], dividedFrom: "interiors.flooring", dividedOn: "2026-12-15" },
       { id: "interiors.paint", name: "paint", csi: ["09900"] },
-      { id: "interiors.fixtures", name: "fixtures and appliances", csi: ["11000", "14000", "16300"] },
+      { id: "interiors.fixtures", name: "appliances", csi: ["10000", "11000", "14000"] },
     ],
   },
   {
     id: "outside",
     name: "outside",
     phase: "build",
+    gc: true,
     lines: [
       { id: "outside.flatwork", name: "driveway, patios and decks", csi: ["02400", "03100", "03200", "04200", "05700"] },
       { id: "outside.landscape", name: "landscape, fences and gates", csi: ["02900"] },
@@ -149,13 +232,16 @@ export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
     id: "contractor",
     name: "contractor",
     phase: "build",
+    gc: true,
     lines: [
       // The contractor's work before the build: integrated design during
       // design, preconstruction during permitting (one phase here).
       { id: "contractor.design", name: "integrated design", csi: [], phase: "design" },
       { id: "contractor.precon", name: "preconstruction", csi: [], phase: "design" },
       { id: "contractor.conditions", name: "general conditions", csi: ["01000", "01500"] },
-      { id: "contractor.supervision", name: "supervision", csi: ["01300"] },
+      // "supervision" until 2026-12-15 (Austin: whoever is fully in charge of keeping the
+      // project moving, at a desk or on site). The id stays, so what is saved on it stays.
+      { id: "contractor.supervision", name: "running the job", csi: ["01300"] },
       { id: "contractor.fee", name: "overhead and fee", csi: ["18000"] },
       { id: "contractor.insurance", name: "builder's risk insurance", csi: [] },
     ],

@@ -57,7 +57,7 @@ import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { ENTRY_BASES, PHASES, PHASE_WORDS, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis, type Phase } from "robustness-core/data/budgetLines";
+import { ENTRY_BASES, PHASES, PHASE_WORDS, TAX_LINE, TAX_RATE_MAX, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis, type Phase } from "robustness-core/data/budgetLines";
 import {
   ROUTES,
   ROUTE_WORDS,
@@ -65,6 +65,7 @@ import {
   carriesHere,
   everyPhase,
   lineUnder,
+  taxBase,
   groupClosedOut,
   groupConfidence,
   groupPaid,
@@ -132,6 +133,8 @@ const FULL = "beyond the build";
 /** A line's own mark, a guide's. */
 const BEYOND = "beyond the build";
 const CLOSED = "closed out";
+/** A line's own mark, a guide's: TPT is worked out on its cost. Shown once the project has a rate. */
+const THROUGH_GC = "through the GC";
 /** A route as the payment form offers it. */
 const ROUTE_PICK: Record<(typeof ROUTES)[number], string> = {
   nopal: "To Nopal",
@@ -579,7 +582,7 @@ function Legend({ sheet }: { sheet: BudgetPage["sheet"] }) {
 }
 
 /** A row's four figures: yay!, the number in its ink over the confidence, oops, and what is paid. */
-function figures(paid: number, amount: number | null, confidence: number | null, low: number, high: number, basis: Basis | null): LedgerFigure[] {
+function figures(paid: number, amount: number | null, confidence: number | null, low: number, high: number, basis: Basis | null, /** One number with no range: nothing under yay! or oops. */ one?: boolean): LedgerFigure[] {
   // What has been paid: money that moved, in its own deep green
   // (`paidInk`), in a plain weight on every row (the cost is the row's heavy number), and
   // nothing at all where nothing is.
@@ -593,6 +596,7 @@ function figures(paid: number, amount: number | null, confidence: number | null,
   // No arrows where there is no range to reach across: a row whose
   // yay! and oops both print as its cost (100% sure) (Austin, 2026-12-10).
   const ranged = dollars(low) !== dollars(amount) || dollars(high) !== dollars(amount);
+  if (one) return [{ value: null }, { ...mid, value: cost }, { value: null }, spent];
   return [
     { ...mid, label: "yay!", value: <span style={quiet}>{dollars(low)}</span> },
     // From the cost out to each end: an arrow off toward yay!, and one toward oops.
@@ -604,6 +608,8 @@ function figures(paid: number, amount: number | null, confidence: number | null,
 
 function entryFigures(entry: BudgetEntry | null, paid: number): LedgerFigure[] {
   if (!entry) return figures(paid, null, null, 0, 0, null);
+  // The worked-out taxes: one number, in no ink (nobody based it on anything), with no confidence under it.
+  if (entry.workedOut) return figures(paid, entry.amount, null, entry.amount, entry.amount, null, true);
   const { low, high } = lowHigh(entry);
   return figures(paid, entry.amount, entry.confidence, low, high, entry.basis);
 }
@@ -670,7 +676,7 @@ function Part({ word, children }: { word: string; children: ReactNode }) {
  * then what has been paid, the documents behind the cost, and how it
  * got here, each under its own word. One block, set off by a rule down
  * its left side. */
-function Unpacked({ ctx, entry, history, docs, payments, children, foot }: { ctx: Ctx; entry: BudgetEntry | null; history: BudgetEntry[]; docs?: LinkedDocument[]; payments?: BudgetPayment[]; children?: ReactNode; /** Under everything else: a guide's way to edit the line here. */ foot?: ReactNode }) {
+function Unpacked({ ctx, entry, history, docs, payments, tpt, children, foot }: { ctx: Ctx; entry: BudgetEntry | null; history: BudgetEntry[]; docs?: LinkedDocument[]; payments?: BudgetPayment[]; /** The TPT worked out on the line, in words. */ tpt?: string | null; children?: ReactNode; /** Under everything else: a guide's way to edit the line here. */ foot?: ReactNode }) {
   const wrote = entry?.note ? noteOrigin(entry, history) : null;
   return (
     <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: "6px 0 12px" }}>
@@ -691,6 +697,7 @@ function Unpacked({ ctx, entry, history, docs, payments, children, foot }: { ctx
             <PaymentList payments={payments} />
           </Part>
         )}
+        {tpt && <Part word="TPT">{tpt}</Part>}
         {docs && docs.length > 0 && (
           <Part word="documents">
             <DocumentList ctx={ctx} docs={docs} />
@@ -735,6 +742,7 @@ function lineMarks(line: BudgetLine, docs: LinkedDocument[], withNote: boolean):
   return [
     line.closedOut && (lineUnder(line) > 0 ? `closed out ${dollars(lineUnder(line))} under` : "closed out"),
     line.beyondBuild && "beyond the build",
+    !!line.current?.workedOut && "worked out",
     withNote && !!line.current?.note && "note",
     docs.length > 0 && `${docs.length} ${docs.length === 1 ? "document" : "documents"}`,
   ];
@@ -892,7 +900,9 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
       figures={entryFigures(line.current, paymentsTotal(line))}
     />
   );
-  const empty = line.history.length === 0 && docs.length === 0 && line.payments.length === 0;
+  const tax = ctx.page.sheet.tax;
+  const workedOut = !!line.current?.workedOut;
+  const empty = line.history.length === 0 && docs.length === 0 && line.payments.length === 0 && !workedOut && !(line.tpt > 0);
   // With nothing under it a line doesn't open, except for a guide, who
   // opens it to put something there.
   if (empty && !keeps) return <div style={{ padding: `5px 0 5px ${CHEVRON}px`, ...(line.current ? {} : quiet) }}>{row}</div>;
@@ -901,7 +911,9 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
       {editing ? (
         <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: "6px 0 12px" }}>
           <Stack gap={2}>
-            <EditRow key={line.current?.id ?? "empty"} ctx={ctx} target={line.id} from={line.current} label={line.name} shownName={<span className={margin}>cost</span>} onDirty={setCostDirty} autoFocus />
+            {/* Taxes take a rate and nothing else: no cost row to compete with it. */}
+            {line.id !== TAX_LINE && <EditRow key={line.current?.id ?? "empty"} ctx={ctx} target={line.id} from={line.current} label={line.name} shownName={<span className={margin}>cost</span>} onDirty={setCostDirty} autoFocus />}
+            {line.id === TAX_LINE && <TaxRate ctx={ctx} />}
             {/* Marking the line beyond the build can take this block away: not while something is typed in it. */}
             <LineMore ctx={ctx} line={line} docs={docs} flush onDirty={setMoreDirty} holdIf={() => costDirty} />
             <Cluster gap={3} align="center">
@@ -934,6 +946,7 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
           history={line.history}
           docs={docs}
           payments={line.payments}
+          tpt={tax && line.tpt > 0 ? tptWords(line, tax.rate) : null}
           foot={
             keeps && (
               <div>
@@ -943,9 +956,89 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
               </div>
             )
           }
-        />
+        >
+          {workedOut && tax && <TaxWords tax={tax} />}
+        </Unpacked>
       )}
     </Disclosure>
+  );
+}
+
+/** A rate as typed: `5.46%`. */
+function rateWords(rate: number): string {
+  return `${Number(rate.toFixed(4))}%`;
+}
+
+/** The TPT on one line, said under it. */
+function tptWords(line: BudgetLine, rate: number): string {
+  return `${dollars(line.tpt)}: ${rateWords(rate)} of ${line.gc ? `the ${dollars(taxBase(line))} of it that goes through the GC` : `the ${dollars(taxBase(line))} paid through the GC`}`;
+}
+
+/** How the taxes line got its number, said where a typed cost would have its note. */
+function TaxWords({ tax }: { tax: NonNullable<BudgetPage["sheet"]["tax"]> }) {
+  return (
+    <p className={margin} style={{ margin: 0 }}>
+      TPT, worked out and not typed: {rateWords(tax.rate)} of the {dollars(tax.base)} that goes through the GC.
+      {tax.onPaid > 0 && ` ${dollars(tax.onPaid)} of it is on what has been paid through the GC so far.`}
+    </p>
+  );
+}
+
+/** The project's TPT rate, typed once by a guide, and the only thing
+ * entered for taxes: with it the taxes line is worked out from the
+ * lines that go through the GC. The line takes no typed cost, with a
+ * rate or without. */
+function TaxRate({ ctx }: { ctx: Ctx }) {
+  const tax = ctx.page.sheet.tax;
+  const start = tax ? String(Number(tax.rate.toFixed(4))) : "";
+  const [typed, setTyped] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setTyped(start), [start]);
+  // Read as a number, so "5.0" or "5%" over a saved 5 is no change. Kept to four places, which is what the page says back.
+  const cleaned = typed.replace(/[%\s]/g, "");
+  const rate = cleaned === "" ? 0 : /^\d+(\.\d+)?$/.test(cleaned) ? Number(Number(cleaned).toFixed(4)) : NaN;
+  const dirty = rate !== (tax ? Number(tax.rate.toFixed(4)) : 0);
+  useUnsaved("tax-rate", dirty);
+  const save = async () => {
+    if (!(rate >= 0 && rate <= TAX_RATE_MAX)) return setError(`A TPT rate is a percentage up to ${TAX_RATE_MAX}, like 5.46.`);
+    setBusy(true);
+    const err = await ctx.act({ act: "tax-rate", rate });
+    setBusy(false);
+    setError(err);
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty) void save();
+      }}
+    >
+      <Stack gap={2}>
+        <Cluster gap={2} align="flex-end">
+          <div style={{ width: "7rem" }}>
+            <Input size="small" className={sprinkles({ textAlign: "right" })} label="TPT rate" name="tax-rate" value={typed} placeholder="none" onChange={(e) => setTyped(e.target.value)} />
+          </div>
+          <span style={{ ...quiet, paddingBottom: 6 }}>%</span>
+          {dirty && (
+            <>
+              <button type="submit" className={button({ variant: "primary", size: "compact" })} disabled={busy}>
+                Save
+              </button>
+              <button type="button" className={link} onClick={() => (setTyped(start), setError(null))}>
+                Cancel
+              </button>
+            </>
+          )}
+        </Cluster>
+        <p className={margin} style={{ margin: 0 }}>
+          {tax
+            ? `Taxes are worked out: ${rateWords(tax.rate)} of every cost marked "${THROUGH_GC}", less what was paid on it some other way.`
+            : "With a rate, taxes are worked out from the costs that go through the GC (the trades and the contractor, unless a line says otherwise). The rate is the only thing entered for taxes. It is the rate on what the GC bills, after any deduction."}
+        </p>
+        {error && <Problem>{error}</Problem>}
+      </Stack>
+    </form>
   );
 }
 
@@ -1078,18 +1171,32 @@ function EditLine({ ctx, line, bold, more: extra }: { ctx: Ctx; line: BudgetLine
   const marked = line.history.find((h) => h.basis === "paid" && h.amount > 0) ?? null;
   const old = marked && paymentsTotal(line) < marked.amount ? marked : null;
   const [proposed, setProposed] = useState<{ amount: string; date: string } | null>(null);
+  const marks = <Marks words={[...lineMarks(line, docs, false), paymentsTotal(line) > 0 && `paid ${dollars(paymentsTotal(line))}`]} />;
+  const caret = <Caret open={open} onToggle={() => setOpen(!open)} label={`More on ${line.name}`} />;
   return (
     <div>
-      <EditRow
-        key={line.current?.id ?? "empty"}
-        ctx={ctx}
-        target={line.id}
-        from={line.current}
-        label={line.name}
-        bold={bold}
-        marks={<Marks words={[...lineMarks(line, docs, false), paymentsTotal(line) > 0 && `paid ${dollars(paymentsTotal(line))}`]} />}
-        caret={<Caret open={open} onToggle={() => setOpen(!open)} label={`More on ${line.name}`} />}
-      />
+      {line.id === TAX_LINE ? (
+        // Taxes take a rate and nothing else: the number is said, with no boxes to type in.
+        <EditCells
+          caret={caret}
+          name={
+            <span style={{ fontWeight: bold ? 600 : undefined }}>
+              {line.name}
+              {marks}
+            </span>
+          }
+          cost={line.current ? <span style={{ ...quiet, paddingLeft: "1.1rem" }}>{dollars(line.current.amount)}</span> : null}
+          sure={null}
+          basis={null}
+        />
+      ) : (
+        <EditRow key={line.current?.id ?? "empty"} ctx={ctx} target={line.id} from={line.current} label={line.name} bold={bold} marks={marks} caret={caret} />
+      )}
+      {line.id === TAX_LINE && (
+        <div style={{ margin: `4px 0 8px ${CHEVRON}px` }}>
+          <TaxRate ctx={ctx} />
+        </div>
+      )}
       {old && !proposed && (
         <p className={margin} style={{ margin: `2px 0 6px ${CHEVRON}px` }}>
           Marked paid before payments were counted.{" "}
@@ -1236,7 +1343,8 @@ function LineMore({
             active={line.closedOut}
             onClick={async () => {
               // With some of the cost unpaid the chip asks first, and stays off until answered.
-              if (!line.closedOut && unpaid > 0) return setDoing("closing");
+              // Not the worked-out taxes: there is no cost of a guide's to bring down to what was paid.
+              if (!line.closedOut && unpaid > 0 && !line.current?.workedOut) return setDoing("closing");
               setError(await ctx.act({ act: line.closedOut ? "reopen" : "close", lineId: line.id }));
             }}
           >
@@ -1245,6 +1353,12 @@ function LineMore({
           <Chip active={line.beyondBuild} onClick={async () => (held() ? undefined : setError(await ctx.act({ act: "mark", lineId: line.id, beyondBuild: !line.beyondBuild })))}>
             {BEYOND}
           </Chip>
+          {/* Whether TPT is worked out on this line's cost. There once the project has a rate. */}
+          {ctx.page.sheet.tax && line.id !== TAX_LINE && (
+            <Chip active={line.gc} onClick={async () => setError(await ctx.act({ act: "gc", lineId: line.id, gc: !line.gc }))}>
+              {THROUGH_GC}
+            </Chip>
+          )}
           {/* Taking a line off this project's sheet (a remodel has no site utilities) is the
               panel's: that is where it is brought back, under its group. On the sheet the line
               would vanish with no way back in sight. */}
