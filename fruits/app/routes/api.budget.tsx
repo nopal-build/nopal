@@ -19,12 +19,14 @@ type Act = (typeof ACTS)[number];
  * server's day stands:
  *
  *   start                                         the budget exists, on the standard list
- *   entry    target, amount, confidence, basis,   a number on a line, or on a group
- *            note?, date?                         before its lines carry any
+ *   entry    target, amount, confidence, basis,   a number on a line (never on a group
+ *            note?, date?                         of lines: that is what they come to)
  *   split    groupId, lines[], date?              a group's number spread across its lines, at once
  *   payment  lineId, amount, route, date?, note?  a payment on a line, and the route it took
  *   void-payment  paymentId                       takes one back
- *   close / reopen  lineId                        a line closed out, or open again
+ *   close / reopen  lineId, payment?, under?      a line closed out, or open again; a close can carry
+ *                                                 one payment (amount, route, date?, note?), written with it,
+ *                                                 or `under: true`: the cost comes down to what was paid
  *   mark     lineId, beyondBuild                 beyond the build, or not
  *   hide / unhide   lineId                        a line off this project's sheet, or back
  *   add-line groupId, name                        a line only this project has
@@ -92,7 +94,12 @@ async function act({ request }: ActionFunctionArgs) {
   if (what === "payment") {
     return reply(await addPayment({ ...who, lineId: str(body.lineId), amount: body.amount as number, date: day(body.date), note: typeof body.note === "string" ? body.note : undefined, route: str(body.route) }), true);
   }
-  if (what === "close" || what === "reopen") return reply(await closeOutLine({ ...who, lineId: str(body.lineId), closedOut: what === "close" }));
+  if (what === "close" || what === "reopen") {
+    const p = body.payment && typeof body.payment === "object" ? (body.payment as Record<string, unknown>) : null;
+    const payment = p ? { amount: p.amount as number, date: day(p.date), note: typeof p.note === "string" ? p.note : undefined, route: str(p.route) } : undefined;
+    const under = body.under === true;
+    return reply(await closeOutLine({ ...who, lineId: str(body.lineId), closedOut: what === "close", payment, under }), !!payment || under);
+  }
   if (what === "void-payment") return reply(await voidPayment({ ...who, paymentId: str(body.paymentId) }));
   if (what === "add-line") return reply(await addLine({ ...who, groupId: str(body.groupId), name: str(body.name) }), true);
 

@@ -20,6 +20,20 @@
  * no contingency line; the band on each line is the contingency.
  */
 
+/** The phase of a project a cost belongs to. Every line has one, set
+ * here and not a guide's to change (Austin, 2026-12-15): the sheet can
+ * be read by any of them, alone or together. The Budget is the first module to say
+ * them; the rest of O.No is meant to share them, and the words may move
+ * when it does. */
+export const PHASES = ["discovery", "design", "build"] as const;
+export type Phase = (typeof PHASES)[number];
+/** As the sheet's chips say them: no capitals, like the rest of its quiet words. */
+export const PHASE_WORDS: Record<Phase, string> = { discovery: "discovery", design: "design and permitting", build: "build" };
+
+export function isPhase(v: unknown): v is Phase {
+  return typeof v === "string" && (PHASES as readonly string[]).includes(v);
+}
+
 export type BudgetLineDef = {
   id: string;
   name: string;
@@ -34,103 +48,127 @@ export type BudgetLineDef = {
    * is not our work (land, a loan, furniture). Who paid a cost is a
    * different question and is not this. */
   beyondBuild?: boolean;
+  /** Its phase, where it isn't its group's. */
+  phase?: Phase;
 };
 
-export type BudgetGroupDef = { id: string; name: string; lines: readonly BudgetLineDef[] };
+/** `phase` is the phase of every line that doesn't name its own, of a
+ * line a project adds to the group, and of the group's one number while
+ * it still carries one. */
+export type BudgetGroupDef = { id: string; name: string; phase: Phase; lines: readonly BudgetLineDef[] };
 
 export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
   {
     id: "guide",
     name: "Nopal guide",
+    phase: "build",
     lines: [
       // Until 2026-12-07 this was the group's one line, "Nopal guide and
       // design", holding the whole fee. It keeps its id so every row
       // written to it still shows (a row on an id the list doesn't have
       // is dropped by the fold, and the total would move with no entry).
       // That keeps the total and nothing else: a sheet from before then
-      // shows the whole fee, its notes and its history under "Discovery
-      // and design" until a guide enters the two parts, and nothing on
+      // shows the whole fee, its notes and its history under the first
+      // line until a guide enters the other parts, and nothing on
       // the page says so. Where the old line was hidden, the new one is
       // too (`dividedFrom`).
-      { id: "guide.fees", name: "Discovery and design", csi: [] },
-      { id: "guide.build", name: "Procurement and construction", csi: [], dividedFrom: "guide.fees" },
+      { id: "guide.fees", name: "discovery", csi: [], phase: "discovery" },
+      // The fee by phase, one line each (Austin, 2026-12-15). Before
+      // that `guide.fees` was "Discovery and design" and `guide.build`
+      // "Procurement and construction"; both keep their ids, so a design
+      // fee saved on `guide.fees` reads under Discovery until a guide
+      // moves it.
+      { id: "guide.permitting", name: "design and permitting", csi: [], phase: "design", dividedFrom: "guide.fees" },
+      { id: "guide.build", name: "build", csi: [], dividedFrom: "guide.fees" },
     ],
   },
-  { id: "design", name: "Design and engineering", lines: [{ id: "design.outside", name: "Outside design and engineering", csi: ["01400", "02010"] }] },
-  { id: "permits", name: "Permits and fees", lines: [{ id: "permits.fees", name: "Permits and fees", csi: ["17000"] }] },
+  { id: "design", name: "design and engineering", phase: "design", lines: [{ id: "design.outside", name: "outside design and engineering", csi: ["01400", "02010"] }] },
+  { id: "permits", name: "permits and fees", phase: "design", lines: [{ id: "permits.fees", name: "permits and fees", csi: ["17000"] }] },
   {
     id: "site",
-    name: "Site",
+    name: "site",
+    phase: "build",
     lines: [
-      { id: "site.demo", name: "Demo and remediation", csi: ["01900"] },
-      { id: "site.prep", name: "Site prep and earthwork", csi: ["02050", "02300", "02600", "02610"] },
-      { id: "site.utilities", name: "Site utilities", csi: ["02500", "13910", "13920", "15700", "15800", "16050", "16100"] },
+      { id: "site.demo", name: "demo and remediation", csi: ["01900"] },
+      { id: "site.prep", name: "site prep and earthwork", csi: ["02050", "02300", "02600", "02610"] },
+      { id: "site.utilities", name: "site utilities", csi: ["02500", "13910", "13920", "15700", "15800", "16050", "16100"] },
     ],
   },
   {
     id: "structure",
-    name: "Structure",
+    name: "structure",
+    phase: "build",
     lines: [
-      { id: "structure.foundation", name: "Foundation and slab", csi: ["03300", "03310", "03320", "03330"] },
-      { id: "structure.framing", name: "Framing and structure", csi: ["03900", "04300", "05100", "05250", "05400", "06100"] },
+      { id: "structure.foundation", name: "foundation and slab", csi: ["03300", "03310", "03320", "03330"] },
+      { id: "structure.framing", name: "framing and structure", csi: ["03900", "04300", "05100", "05250", "05400", "06100"] },
     ],
   },
   {
     id: "envelope",
-    name: "Envelope",
+    name: "enclosure",
+    phase: "build",
     lines: [
-      { id: "envelope.layers", name: "Air, water and thermal layers", csi: ["07100", "07200"] },
-      { id: "envelope.roofing", name: "Roofing", csi: ["07300", "08600"] },
-      { id: "envelope.cladding", name: "Cladding", csi: ["05710", "09400", "09700"] },
-      { id: "envelope.windows", name: "Windows and exterior doors", csi: ["08000", "08800"] },
+      { id: "envelope.layers", name: "air, water and thermal layers", csi: ["07100", "07200"] },
+      { id: "envelope.roofing", name: "roofing", csi: ["07300", "08600"] },
+      { id: "envelope.cladding", name: "cladding", csi: ["05710", "09400", "09700"] },
+      { id: "envelope.windows", name: "windows and exterior doors", csi: ["08000", "08800"] },
     ],
   },
   {
     id: "systems",
-    name: "Systems",
+    name: "systems",
+    phase: "build",
     lines: [
       { id: "systems.hvac", name: "HVAC", csi: ["15100", "15200", "15300", "15450"] },
-      { id: "systems.plumbing", name: "Plumbing", csi: ["13930", "15900"] },
-      { id: "systems.electrical", name: "Electrical and low voltage", csi: ["13850", "16200", "16700"] },
+      { id: "systems.plumbing", name: "plumbing", csi: ["13930", "15900"] },
+      { id: "systems.electrical", name: "electrical and low voltage", csi: ["13850", "16200", "16700"] },
     ],
   },
   {
     id: "interiors",
-    name: "Interiors",
+    name: "interiors",
+    phase: "build",
     lines: [
-      { id: "interiors.drywall", name: "Drywall", csi: ["09200", "09500", "09800"] },
-      { id: "interiors.millwork", name: "Doors, trim, cabinets and counters", csi: ["05720", "06200", "06400", "08000", "08700", "10000", "10800"] },
-      { id: "interiors.flooring", name: "Flooring and tile", csi: ["09300", "09600", "09650"] },
-      { id: "interiors.paint", name: "Paint", csi: ["09900"] },
-      { id: "interiors.fixtures", name: "Fixtures and appliances", csi: ["11000", "14000", "16300"] },
+      { id: "interiors.drywall", name: "drywall", csi: ["09200", "09500", "09800"] },
+      { id: "interiors.millwork", name: "doors, trim, cabinets and counters", csi: ["05720", "06200", "06400", "08000", "08700", "10000", "10800"] },
+      { id: "interiors.flooring", name: "flooring and tile", csi: ["09300", "09600", "09650"] },
+      { id: "interiors.paint", name: "paint", csi: ["09900"] },
+      { id: "interiors.fixtures", name: "fixtures and appliances", csi: ["11000", "14000", "16300"] },
     ],
   },
   {
     id: "outside",
-    name: "Outside",
+    name: "outside",
+    phase: "build",
     lines: [
-      { id: "outside.flatwork", name: "Driveway, patios and decks", csi: ["02400", "03100", "03200", "04200", "05700"] },
-      { id: "outside.landscape", name: "Landscape, fences and gates", csi: ["02900"] },
+      { id: "outside.flatwork", name: "driveway, patios and decks", csi: ["02400", "03100", "03200", "04200", "05700"] },
+      { id: "outside.landscape", name: "landscape, fences and gates", csi: ["02900"] },
     ],
   },
   {
     id: "contractor",
-    name: "Contractor",
+    name: "contractor",
+    phase: "build",
     lines: [
-      { id: "contractor.conditions", name: "General conditions", csi: ["01000", "01500"] },
-      { id: "contractor.supervision", name: "Supervision", csi: ["01300"] },
-      { id: "contractor.fee", name: "Overhead and fee", csi: ["18000"] },
-      { id: "contractor.insurance", name: "Builder's risk insurance", csi: [] },
+      // The contractor's work before the build: integrated design during
+      // design, preconstruction during permitting (one phase here).
+      { id: "contractor.design", name: "integrated design", csi: [], phase: "design" },
+      { id: "contractor.precon", name: "preconstruction", csi: [], phase: "design" },
+      { id: "contractor.conditions", name: "general conditions", csi: ["01000", "01500"] },
+      { id: "contractor.supervision", name: "supervision", csi: ["01300"] },
+      { id: "contractor.fee", name: "overhead and fee", csi: ["18000"] },
+      { id: "contractor.insurance", name: "builder's risk insurance", csi: [] },
     ],
   },
-  { id: "taxes", name: "Taxes", lines: [{ id: "taxes.taxes", name: "Taxes", csi: ["19000"] }] },
+  { id: "taxes", name: "taxes", phase: "build", lines: [{ id: "taxes.taxes", name: "taxes", csi: ["19000"] }] },
   {
     id: "beyond",
-    name: "Beyond the build",
+    name: "beyond the build",
+    phase: "build",
     lines: [
-      { id: "beyond.land", name: "Land and closing", csi: [], beyondBuild: true },
-      { id: "beyond.financing", name: "Financing and carrying costs", csi: [], beyondBuild: true },
-      { id: "beyond.furnishings", name: "Furnishings, moving and temporary housing", csi: ["12000"], beyondBuild: true },
+      { id: "beyond.land", name: "land and closing", csi: [], beyondBuild: true },
+      { id: "beyond.financing", name: "financing and carrying costs", csi: [], beyondBuild: true },
+      { id: "beyond.furnishings", name: "furnishings, moving and temporary housing", csi: ["12000"], beyondBuild: true },
     ],
   },
 ];

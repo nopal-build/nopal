@@ -56,7 +56,7 @@ import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
-import { Ledger, LedgerRow, LedgerShare } from "stamps/Ledger";
+import { Ledger, LedgerRow, LedgerShare, LedgerReach, LedgerUnder } from "stamps/Ledger";
 import { ink, margin as marginText, pen, paidInk } from "stamps/ink.css";
 import { Switch } from "stamps/Switch";
 import { Select } from "stamps/Select";
@@ -2108,7 +2108,7 @@ function SearchCollectionDemo() {
 
 function SwitchDemo() {
   const [on, setOn] = useState(true);
-  return <Switch checked={on} onChange={setOn} label="Full cost of the home" />;
+  return <Switch checked={on} onChange={setOn} label="Show the fine print" />;
 }
 
 function CollectionsSection() {
@@ -2237,13 +2237,38 @@ function CollectionsSection() {
           </Ledger>
         </Surface>
         <SpecimenCaption>{'<LedgerShare share={0.6} spent={0.6} done>…</LedgerShare>'}</SpecimenCaption>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "640px" }}>
+          <Ledger columns={["12ch", "18ch", "12ch"]} label="A figure with its reach">
+            <LedgerRow tone="head" name="" figures={[{ align: "center", value: "yay!" }, { align: "center", value: "cost" }, { align: "center", value: "oops" }]} />
+            <LedgerRow
+              name="a figure that could land either side"
+              figures={[
+                { align: "center", label: "yay!", value: "$60,775" },
+                {
+                  align: "center",
+                  value: (
+                    <LedgerReach>
+                      <LedgerUnder note="85%">$71,500</LedgerUnder>
+                    </LedgerReach>
+                  ),
+                },
+                { align: "center", label: "oops", value: "$82,225" },
+              ]}
+            />
+            <LedgerRow
+              name="a figure that is certain: no reach"
+              figures={[{ align: "center", label: "yay!", value: "$9,000" }, { align: "center", value: <LedgerUnder note="100%">$9,000</LedgerUnder> }, { align: "center", label: "oops", value: "$9,000" }]}
+            />
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<LedgerReach><LedgerUnder note="85%">$71,500</LedgerUnder></LedgerReach>, in a figure with align: "center"'}</SpecimenCaption>
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
           taking effect as it is flipped. A <Code>Checkbox</Code> is a choice
           saved with a form; a row of <Code>Chip</Code>s picks one of several.
         </p>
         <SwitchDemo />
-        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Full cost of the home" />'}</SpecimenCaption>
+        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Show the fine print" />'}</SpecimenCaption>
       </Stack>
     </Section>
   );

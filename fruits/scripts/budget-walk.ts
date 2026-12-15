@@ -39,7 +39,8 @@ import crypto from "node:crypto";
 import { cardFileName, removeCardDirectiveMarkdown } from "oxmarkdown-core";
 import { loadBudget } from "robustness-core/data/budget.server";
 import { createBudgetLink, listBudgetLinks } from "robustness-core/data/budgetLinks.server";
-import { budgetSignals, sheetSums } from "robustness-core/data/budgetSheet";
+import { budgetSignals, findLine, lineUnder, paymentsTotal, sheetSums } from "robustness-core/data/budgetSheet";
+import { PHASES } from "robustness-core/data/budgetLines";
 import { createDailyLogCard, getDailyLogByDate, mountCardOnDay, saveDailyLog, saveDailyLogCard } from "robustness-core/data/dailyLog.server";
 import { ensureDailyLogsSyncFolder, runDailyLogSync, syncedAttachmentFileName } from "robustness-core/data/dailyLogSync.server";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
@@ -233,7 +234,8 @@ function filingFor(f: CostFile, amount = f.amount): Filing {
  * is one the route let through: This Healthy House's April estimate
  * fitted to the standard lines and dated 4/22, then what has happened
  * since. Every case the sheet draws is here:
- *   - a group still carrying one guess (Contractor);
+ *   - a group still carrying one guess from before a cost could only
+ *     go on a line (Contractor);
  *   - a group that carried one and was split (Interiors), with a line
  *     of this project's own entered in the split (Increase family room);
  *   - numbers of each basis (guess in April, then an invoice and
@@ -259,6 +261,16 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
   };
   const entry = (target: string, amount: number, confidence: number, basis = "guess", date = "2026-04-22", note?: string) => post({ act: "entry", target, amount, confidence, basis, date, ...(note ? { note } : {}) });
 
+  // A group's own number, as saved before 2026-12-13: nothing writes
+  // one now (a cost goes on a line, and the API refuses a group), so the
+  // two groups that show what an old sheet still holds get their row
+  // straight in the table, shaped as `budget.server.ts` appends one.
+  const carried = async (target: string, amount: number, confidence: number, note?: string): Promise<void> => {
+    await query(`CREATE budget_changes CONTENT $row`, {
+      row: { project_folder_id: project._id, author_human_id: guide._id, created_at: new Date().toISOString(), kind: "entry", target, amount, confidence, basis: "guess", date: "2026-04-22", ...(note ? { note } : {}) },
+    });
+  };
+
   await post({ act: "start" });
   // April, fitted. Design splits between Nopal's own fees and outside
   // engineering; structure + performance layers and cladding + roofing
@@ -277,9 +289,9 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
   await entry("systems.hvac", 75000, 0.8);
   await entry("systems.plumbing", 35000, 0.6);
   await entry("systems.electrical", 40000, 0.6);
-  await entry("interiors", 54000, 0.5);
+  await carried("interiors", 54000, 0.5);
   await entry("outside.landscape", 30000, 0.5);
-  await entry("contractor", 108000, 0.8, "guess", "2026-04-22", "One number until the GC's contract is in.");
+  await carried("contractor", 108000, 0.8, "One number until the GC's contract is in.");
   await entry("taxes.taxes", 30000, 0.8);
   // Not in April: a remodel has no land. Made up, so the switch has a line to turn off.
   await entry("beyond.land", 420000, 1, "invoice", "2026-04-22");
@@ -392,7 +404,7 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
 
   // A document is on one line at most, and the database is what says so.
   const second = await post("guide", { act: "link", lineId: "systems.plumbing", fileId: id("trent-remediation-invoice.pdf") });
-  check("a second link for a linked document is refused, naming the line it is on", second.status === 409 && second.text.includes("Demo and remediation"), `${second.status}`);
+  check("a second link for a linked document is refused, naming the line it is on", second.status === 409 && second.text.includes("demo and remediation"), `${second.status}`);
   // Past the route and past `linkDocument`'s look: the CREATE alone. (The database helper logs the refusal below as a failed query.)
   const direct = await createBudgetLink({ projectFolderId: project._id, fileId: id("trent-remediation-invoice.pdf"), lineId: "systems.plumbing", authorHumanId: people.guide._id, vendor: "x", kind: "invoice" });
   check("the same link written straight to the table is refused by the record's id", direct === false);
@@ -448,9 +460,43 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
     }
   }
 
-  // A carrying group's line takes no entry; a second start is refused.
-  const lone = await post("guide", { act: "entry", target: "contractor.fee", amount: 1, confidence: 1, basis: "guess" });
-  check("an entry on a line of a group still carrying its number is refused", lone.status === 400 && lone.text.includes("Split it across its lines first"), `${lone.status}`);
+  const totalAsSeeded = sheetSums((await loadBudget(project._id))!, { beyondBuild: true }).amount;
+  const onGroup = await post("guide", { act: "entry", target: "contractor", amount: 81000, confidence: 0.8, basis: "guess" });
+  check("an entry on a group carrying one number is refused", onGroup.status === 400 && onGroup.text.includes("Put a cost on one of its lines to replace it"), `${onGroup.status}`);
+  const onSum = await post("guide", { act: "entry", target: "systems", amount: 1, confidence: 1, basis: "guess" });
+  check("an entry on a group that is the sum of its lines is refused", onSum.status === 400 && onSum.text.includes("Put the cost on a line"), `${onSum.status}`);
+  check("and neither moved the total", sheetSums((await loadBudget(project._id))!, { beyondBuild: true }).amount === totalAsSeeded);
+  // A cost on a line of a group still carrying one number replaces the
+  // group's number: the group is its lines from then. Taken back out
+  // after (the split row and the entry), so Contractor still carries
+  // its number for whoever walks the sheet by hand.
+  const lone = await post("guide", { act: "entry", target: "contractor.fee", amount: 81000, confidence: 0.8, basis: "guess", note: "walk check" });
+  const afterLone = (await loadBudget(project._id))!.groups.find((g) => g.id === "contractor")!;
+  check("a cost on a line of a group carrying one number is taken", lone.status === 201, `${lone.status} ${lone.text}`);
+  check("and the group is its lines from then, the old number kept as what it was before", !afterLone.carrying && afterLone.lines.find((l) => l.id === "contractor.fee")?.current?.amount === 81000 && afterLone.ownHistory[0]?.amount === 108000);
+  await query(`DELETE budget_changes WHERE project_folder_id = $f AND ((kind = "split" AND target = "contractor") OR (target = "contractor.fee" AND note = "walk check"))`, { f: project._id });
+  check("taken back out, Contractor carries its number again", (await loadBudget(project._id))!.groups.find((g) => g.id === "contractor")!.carrying && sheetSums((await loadBudget(project._id))!, { beyondBuild: true }).amount === totalAsSeeded);
+  // Closing out: with the rest as one payment, or under its cost. Both
+  // are taken back out after, so the seed's signals stand.
+  const beforeClosing = new Date().toISOString();
+  const noRoute = await post("guide", { act: "close", lineId: "systems.plumbing", payment: { amount: 35000, route: "" } });
+  check("a close whose payment is refused leaves the line open", noRoute.status === 400 && !findLine((await loadBudget(project._id))!, "systems.plumbing")!.closedOut, `${noRoute.status}`);
+  const paidUp = await post("guide", { act: "close", lineId: "systems.plumbing", payment: { amount: 35000, route: "gc" } });
+  const plumbing = findLine((await loadBudget(project._id))!, "systems.plumbing")!;
+  check("a close with the rest as one payment closes the line and counts the payment", paidUp.status === 201 && plumbing.closedOut && paymentsTotal(plumbing) === 35000, `${paidUp.status} ${paidUp.text}`);
+  const cameUnder = await post("guide", { act: "close", lineId: "design.outside", under: true });
+  const afterUnder = (await loadBudget(project._id))!;
+  const outside = findLine(afterUnder, "design.outside")!;
+  check("a close under the cost brings the cost down to what was paid, at 100%, and says how far under", cameUnder.status === 201 && outside.closedOut && outside.current?.amount === 9000 && outside.current?.confidence === 1 && lineUnder(outside) === 2000, `${cameUnder.status} ${cameUnder.text}`);
+  check("and the total holds the saving", sheetSums(afterUnder, { beyondBuild: true }).amount === totalAsSeeded - 2000);
+  check("a crafter can't close a line under its cost", (await post("crafter", { act: "close", lineId: "site.prep", under: true })).status === 403);
+  await query(`DELETE budget_changes WHERE project_folder_id = $f AND created_at > $since AND target IN ["systems.plumbing", "design.outside"]`, { f: project._id, since: beforeClosing });
+  const restored = (await loadBudget(project._id))!;
+  check("taken back out, the sheet is as seeded", sheetSums(restored, { beyondBuild: true }).amount === totalAsSeeded && !findLine(restored, "systems.plumbing")!.closedOut && !findLine(restored, "design.outside")!.closedOut);
+  // Phases: read one at a time they come to the build, nothing twice and nothing left out.
+  const byPhase = PHASES.map((p) => sheetSums(restored, { beyondBuild: false, phases: [p] }).amount);
+  check("the phases come to the whole of the build", byPhase.reduce((a, b) => a + b, 0) === sheetSums(restored, { beyondBuild: false }).amount, byPhase.join(" + "));
+  check("what is beyond the build is outside the phases", sheetSums(restored, { beyondBuild: true, phases: ["design"] }).amount - byPhase[1] === sheetSums(restored, { beyondBuild: true }).amount - sheetSums(restored, { beyondBuild: false }).amount);
   check("a second start is refused", (await post("guide", { act: "start" })).status === 409);
   check("a day that hasn't happened is refused", (await post("guide", { act: "entry", target: "systems.plumbing", amount: 1, confidence: 1, basis: "guess", date: "2099-01-01" })).status === 400);
 

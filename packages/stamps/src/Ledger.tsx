@@ -1,6 +1,6 @@
 // packages/stamps/src/Ledger.tsx
-import type { CSSProperties, ReactNode } from "react";
-import { columnsVar, share as shareClass, shareBody, shareCap, shareDone, shareDoneNested, shareLayer, shareLayerNested, shareSpent, shareSpentNested, figure, figureLabel, figureLabelled, headCell, ledger, phoneBreak, name as nameClass, row, type LedgerRowVariants } from "./ledger.css";
+import { useId, type CSSProperties, type ReactNode } from "react";
+import { figureCentered, reach, reachFigure, reachLine, reachPen, reachRight, under, underNote, columnsVar, share as shareClass, shareBody, shareCap, shareDone, shareDoneNested, shareLayer, shareLayerNested, shareSpent, shareSpentNested, figure, figureLabel, figureLabelled, headCell, ledger, phoneBreak, name as nameClass, row, type LedgerRowVariants } from "./ledger.css";
 
 type LedgerProps = {
   /** The figure columns' widths, left to right, in any CSS length;
@@ -34,6 +34,8 @@ export type LedgerFigure = {
    * row is gone. Labelled figures sit together on their own line there. */
   label?: string;
   value: ReactNode;
+  /** Set in the middle of its column. Left out, against the right edge. */
+  align?: "center";
 };
 
 type LedgerRowProps = LedgerRowVariants & {
@@ -59,7 +61,7 @@ export function LedgerRow({ name, figures, tone, className }: LedgerRowProps) {
         f.value === null || f.value === undefined || f.value === "" ? (
           <span key={i} role={tone === "head" ? "columnheader" : "cell"} className={figure} />
         ) : (
-          <span key={i} role={tone === "head" ? "columnheader" : "cell"} className={[figure, f.label && figureLabelled, tone === "head" && headCell].filter(Boolean).join(" ")}>
+          <span key={i} role={tone === "head" ? "columnheader" : "cell"} className={[figure, f.align === "center" && figureCentered, f.label && figureLabelled, tone === "head" && headCell].filter(Boolean).join(" ")}>
             {f.label && <span className={figureLabel}>{f.label}</span>}
             {f.value}
           </span>
@@ -140,5 +142,61 @@ function ShareDrawing({ className, share, before, after }: { className: string; 
         <path d={cap(s, bottom)} fill="currentColor" />
       </svg>
     </div>
+  );
+}
+
+function ReachArrow({ right }: { right?: boolean }) {
+  const wave = `reach-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  return (
+    <span className={`${reachLine} ${right ? reachRight : ""}`.trim()} aria-hidden="true">
+      <svg className={reachPen} focusable="false">
+        <defs>
+          {/* A shallow wave (Austin, 2026-12-10: the first was "a little too much"). */}
+          <pattern id={wave} x="11" width="12" height="8" patternUnits="userSpaceOnUse">
+            <path d="M0 4 Q3 2.6 6 4 T12 4" fill="none" stroke="currentColor" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect x="11" width="100%" height="8" fill={`url(#${wave})`} />
+        {/* The head on a straight shaft: the wave starts clear of it. */}
+        <path d="M5 1.5 L1 4 L5 6.5 M1 4 L11 4" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * A figure in the middle of its column with a squiggly arrow reaching
+ * out of it to each side (Austin, 2026-12-10: yay! to oops "still read
+ * as a wall of numbers"; an arrow from the cost out to each end says
+ * the three are one range). Put it round a figure's value, in a column
+ * wider than the figure: each arrow takes half the room left over, and
+ * with too little room it is not drawn. It is the same pen as the
+ * site's `::line` (one pixel, round), drawn here as a repeating wave so
+ * it needs no measuring and is there on the first paint. Hidden from a
+ * screen reader, and gone on a phone, where the figures carry their
+ * labels.
+ */
+export function LedgerReach({ children }: { children: ReactNode }) {
+  return (
+    <span className={reach}>
+      <ReachArrow />
+      <span className={reachFigure}>{children}</span>
+      <ReachArrow right />
+    </span>
+  );
+}
+
+/**
+ * A figure with a smaller one centred under it (Austin, 2026-12-10: the
+ * Budget's confidence under its cost, so a row is two lines and "easier
+ * to digest" than five figures in a line). The row's baseline is the
+ * figure's. On a phone the two sit side by side.
+ */
+export function LedgerUnder({ note, children }: { note: ReactNode; children: ReactNode }) {
+  return (
+    <span className={under}>
+      <span>{children}</span>
+      {note !== null && note !== undefined && note !== "" && <span className={underNote}>{note}</span>}
+    </span>
   );
 }
