@@ -226,7 +226,8 @@ describe("the workflow leads to the desk and names the Vault nowhere", () => {
     for (const file of ["components/LettersView.tsx", "components/LetterReflection.tsx", "components/LetterDesk.tsx", "components/LetterWriting.tsx", "components/LetterBrief.tsx", "components/ProjectMailbox.tsx", "routes/public.letter.$fileId.tsx", "routes/newspaper.$folderId_.letter.$fileId.tsx"]) {
       expect(app(file), file).not.toMatch(/\/vault\?file=|openInVault/);
     }
-    expect(app("routes/public.letter.$fileId.tsx")).toContain("writeAt: letterDeskPath(mine.project._id, mine.file._id)");
+    // A project's letter is written at its project's desk; an Organization's at the Org page's (2026-12-14).
+    expect(app("routes/public.letter.$fileId.tsx")).toContain("const writeAt = mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);");
   });
 
   it("the Vault is the back room: it still mounts the same writing component, and both places give the editor a key made of the letter and its last save", () => {

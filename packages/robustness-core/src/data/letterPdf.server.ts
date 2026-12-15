@@ -23,7 +23,8 @@
 
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
-import { contentFingerprint, isLetterSent, isMarkdownFileName, letterHome, sentCopyOf, type SentFields } from "./letters.server";
+import { contentFingerprint, isLetterSent, isMarkdownFileName, sentCopyOf, type SentFields } from "./letters.server";
+import { letterPlace } from "./letterHouses.server";
 import { objectExists } from "./file.server";
 import type { FileRef } from "./vault.types";
 
@@ -114,7 +115,7 @@ export async function letterPdfStatus(file: LetterForPdf): Promise<LetterPdfStat
  * nothing was asked for. */
 export async function enqueueLetterPdfIfSent(file: FileRef | null | undefined): Promise<string | null> {
   if (!file || !isLetterSent(file) || file.archived_at || !isMarkdownFileName(file.name)) return null;
-  if (!(await letterHome(file))) return null;
+  if (!(await letterPlace(file))) return null;
   return ensureLetterPdfJob(file);
 }
 

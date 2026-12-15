@@ -165,10 +165,15 @@ export function LetterBrief({
   hasPurpose,
   openByDefault,
   withBrief = true,
+  withTalk = true,
   startWith,
   extraSheets,
   raise,
 }: {
+  /** False on an Organization's letter (2026-12-14): its talk-through and
+   * outline would land on a project's record, and it has none. The pile
+   * is the brief (and the editor's Photos) alone. */
+  withTalk?: boolean;
   /** Papers that are not the letter's workings, after them in the pile
    * (the editor's Photos sheet). */
   extraSheets?: PaperSheet[];
@@ -192,7 +197,11 @@ export function LetterBrief({
 }) {
   const [state, setState] = useState<LetterBriefForPage>(initial);
   // Which paper is up. One at a time, over the Preview.
-  const [up, setUp] = useState<string | null>(() => (startWith !== undefined ? startWith : paperUpAtStart(initial, openByDefault, withBrief)));
+  const [up, setUp] = useState<string | null>(() => {
+    const first = startWith !== undefined ? startWith : paperUpAtStart(initial, openByDefault, withBrief);
+    // Without the talk and outline, the brief is the only paper to raise.
+    return withTalk || first === null || first === "brief" ? first : withBrief ? "brief" : null;
+  });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -359,7 +368,8 @@ export function LetterBrief({
   );
 
   // ── The brief ──
-  const briefBeside = !!state.brief && !state.talk.sent;
+  // The talk box sits beside the brief until the talk is given; never on a letter without one.
+  const briefBeside = withTalk && !!state.brief && !state.talk.sent;
   const briefPaper = (
     <Stack gap={3} data-chain-brief>
       <Cluster gap={3} align="center">
@@ -522,8 +532,8 @@ export function LetterBrief({
   const sheets: PaperSheet[] = [
     ...(briefShown ? [{ key: "brief", label: "The brief", status: briefRunning ? "writing…" : briefFailed ? "didn't get written" : undefined, content: briefPaper }] : []),
     // A talk half typed says so on its slip, since the slip may be all that shows.
-    { key: "talk", label: state.talk.sent ? "Talked through" : "Talk it through", status: !state.talk.sent && talk.trim() ? "started" : undefined, content: talkPaper },
-    ...(hasOutlinePaper ? [{ key: "outline", label: "The outline", status: outlineRunning ? "writing…" : outlineFailed ? "didn't get written" : undefined, content: outlinePaper }] : []),
+    ...(withTalk ? [{ key: "talk", label: state.talk.sent ? "Talked through" : "Talk it through", status: !state.talk.sent && talk.trim() ? "started" : undefined, content: talkPaper }] : []),
+    ...(withTalk && hasOutlinePaper ? [{ key: "outline", label: "The outline", status: outlineRunning ? "writing…" : outlineFailed ? "didn't get written" : undefined, content: outlinePaper }] : []),
     ...(extraSheets ?? []),
   ];
 

@@ -28,6 +28,7 @@ import { coverageFromJobResult, readmeChangedFromJobResult, runGraphProjectView,
 import { runGraphLogPipeline } from "robustness-core/data/graphLogAgent.server";
 import { runSow } from "robustness-core/data/sow.server";
 import { runBrief } from "robustness-core/data/brief.server";
+import { isOrgLettersFolder, runOrgBrief } from "robustness-core/data/orgBrief.server";
 import { runOutline } from "robustness-core/data/outline.server";
 import {
   resetProjectView,
@@ -134,8 +135,12 @@ async function runGraphLogJob(
       if (!fileId) throw new Error("A brief job names the letter it is for");
       // One stage, two documents: the brief, or the outline from the
       // guide's talk-through (`job.data.kind`).
-      const result =
-        job.data.kind === "outline"
+      // A letter that lives with an Organization has its own brief,
+      // written from what the Organization holds (`orgBrief.server.ts`):
+      // the job's folder is then the Organization's Letters folder.
+      const result = isOrgLettersFolder(projectFolder)
+        ? await perf.time("brief", "fn", "runOrgBrief", null, () => runOrgBrief(projectFolder, fileId, job.data.actingHumanId, { log: onProgress, runId: perf.runId }))
+        : job.data.kind === "outline"
           ? await perf.time("brief", "fn", "runOutline", null, () => runOutline(projectFolder, fileId, job.data.actingHumanId, { log: onProgress, runId: perf.runId }))
           : await perf.time("brief", "fn", "runBrief", null, () => runBrief(projectFolder, fileId, job.data.actingHumanId, { log: onProgress, runId: perf.runId }));
       if (!result.ok) throw new Error(result.error);

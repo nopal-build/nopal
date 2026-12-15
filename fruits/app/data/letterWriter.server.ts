@@ -12,9 +12,13 @@ import { getUserFromRequest } from "../modules/auth/auth.server";
 import { resolveLetterForWriter, type LetterWriterKind } from "robustness-core/data/letters.server";
 import { getProjectRole, type ResolvedProjectRole } from "robustness-core/data/projectSharing.server";
 import type { Human } from "robustness-core/data/humans.server";
+import type { LetterPlace } from "robustness-core/data/letterHouses.server";
 import type { FileRef, VaultFolder } from "robustness-core/data/vault.types";
 
-export type LetterWriter = { user: Human; file: FileRef; project: VaultFolder; writer: LetterWriterKind; role: ResolvedProjectRole | null };
+/** `project` is null for a letter that lives with an Organization
+ * (`letterPlace`): the routes that land words on a project's record
+ * (the talk, the outline) refuse it. */
+export type LetterWriter = { user: Human; file: FileRef; project: VaultFolder | null; place: LetterPlace; writer: LetterWriterKind; role: ResolvedProjectRole | null };
 
 export async function letterForWriter(request: Request, fileId: string | undefined): Promise<LetterWriter | Response> {
   const user = await getUserFromRequest(request);
@@ -22,5 +26,5 @@ export async function letterForWriter(request: Request, fileId: string | undefin
   const mine = fileId ? await resolveLetterForWriter(fileId, user) : null;
   if (!mine) return Response.json({ error: "Not found" }, { status: 404 });
   // The role again, for the talk-through's `features` (`sendTalkThrough`).
-  return { user, file: mine.file, project: mine.project, writer: mine.writer, role: await getProjectRole(mine.project, user._id) };
+  return { user, file: mine.file, project: mine.project, place: mine.place, writer: mine.writer, role: mine.project ? await getProjectRole(mine.project, user._id) : null };
 }

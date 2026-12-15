@@ -8,8 +8,8 @@ type CircleButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children
   active?: boolean;
   /** Diameter in px. Defaults to 36. */
   size?: number;
-  /** Solid-fill green or transparent-red-on-hover tint. Defaults to the
-   * plain transparent style. */
+  /** Solid-fill green, red-tinted-on-hover (`red`: red at rest too;
+   * `quietRed`: subtle at rest). Defaults to the plain transparent style. */
   variant?: NonNullable<CircleButtonVariants>["variant"];
 };
 
@@ -46,5 +46,15 @@ export function CircleButton({
     >
       {children}
     </button>
+  );
+}
+
+/** A plain "×" for a remove `CircleButton` (pair with `variant="quietRed"`
+ * or `"red"`). `currentColor`, so it takes the button's state colour. */
+export function RemoveIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }

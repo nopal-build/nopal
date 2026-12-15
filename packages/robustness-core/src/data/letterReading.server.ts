@@ -26,7 +26,8 @@
 import { firstName } from "./humanNames";
 import { getHumanById, type Human } from "./humans.server";
 import { lowerLetterFlag } from "./letterFlags.server";
-import { houseMayOpen, houseOf, housesOf, mayReflect, mayStartLetter, type House } from "./letterHouses";
+import { houseMayOpen, houseOf, housesOf, mayReflect, mayStartLetter, type HouseKey } from "./letterHouses";
+import { letterKeysFor } from "./letterHouses.server";
 import { getReflection, reflectionForPage, type ReflectionForPage } from "./letterReflection.server";
 import { letterViewerOf, sentCopyOf } from "./letters.server";
 import { getProjectRole } from "./projectSharing.server";
@@ -37,7 +38,7 @@ export type LetterReading = {
   /** The first name of who it is from; null for a letter with no house. */
   from: string | null;
   /** The house it went to, told to someone on the project only. */
-  toHouse: House | null;
+  toHouse: HouseKey | null;
   /** The viewer's own talk-through of this letter, when they may have
    * one (`mayReflect`, and the caller's `reflects`). Null means no box. */
   reflection: ReflectionForPage | null;
@@ -70,7 +71,10 @@ export async function readLetter(
 ): Promise<LetterReading> {
   const role = !viewer ? null : opts.role !== undefined ? opts.role : await getProjectRole(project, viewer._id);
   const house = role ? houseOf(role.role) : null;
-  const reflects = !!viewer && !!role && opts.reflects && role.features.includes("dailyLog") && mayReflect(file, house, !!sentCopyOf(file));
+  // The viewer's houses beyond their side of this project (an
+  // Organization, a team in it), among the letter's two.
+  const others = { humanId: viewer?._id ?? null, keys: viewer ? await letterKeysFor(file, null, viewer._id) : new Set<string>() };
+  const reflects = !!viewer && !!role && opts.reflects && role.features.includes("dailyLog") && mayReflect(file, house, !!sentCopyOf(file), others);
   const reflection = reflects ? reflectionForPage(await getReflection(file._id, viewer._id)) : null;
   // "Write a letter from this": for whoever may start a letter here
   // (`mayStartLetter`: a Guide, or a client), as the route that starts
@@ -81,7 +85,29 @@ export async function readLetter(
   if (!houses) return { from: null, toHouse: null, reflection, writeBackIn };
   const sender = await getHumanById(houses.fromHumanId);
   const from = sender ? firstName(sender) : null;
-  if (!viewer || !role || !houseMayOpen(file, house)) return { from, toHouse: null, reflection: null, writeBackIn: null };
-  if (opts.lowers) await lowerLetterFlag(file._id, viewer._id);
+  if (!viewer || (!role && !others.keys.size) || !houseMayOpen(file, house, others)) return { from, toHouse: null, reflection: null, writeBackIn: null };
+  await opening(file, viewer, opts.lowers);
   return { from, toHouse: houses.toHouse, reflection, writeBackIn };
+}
+
+/** The one place a mailbox flag comes down: this person, opening this
+ * letter's page as themself. */
+async function opening(file: Pick<FileRef, "_id">, viewer: Pick<Human, "_id">, lowers: boolean): Promise<void> {
+  if (lowers) await lowerLetterFlag(file._id, viewer._id);
+}
+
+/** `readLetter`, for a letter that lives with an Organization (2026-12-14).
+ * The caller has already let the viewer in (`resolveSentLetterForReader`).
+ * Who it is from goes to every reader; where it went to the viewer it is
+ * shown to; opening it lowers their flag. No talk-through and no "Write a
+ * letter from this": both land on a project's record, and this letter
+ * has none. */
+export async function readOrgLetter(file: FileRef, viewer: Pick<Human, "_id"> | null, opts: { lowers: boolean }): Promise<LetterReading> {
+  const houses = housesOf(file);
+  if (!houses) return { from: null, toHouse: null, reflection: null, writeBackIn: null };
+  const sender = await getHumanById(houses.fromHumanId);
+  const from = sender ? firstName(sender) : null;
+  if (!viewer) return { from, toHouse: null, reflection: null, writeBackIn: null };
+  await opening(file, viewer, opts.lowers);
+  return { from, toHouse: houses.toHouse, reflection: null, writeBackIn: null };
 }

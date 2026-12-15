@@ -56,7 +56,11 @@ export function LetterWriting({
   save,
   onSent,
   expandable,
+  withTalk = true,
 }: {
+  /** False for a letter whose talk-through and outline have nowhere to
+   * land (an Organization's): the pile holds the brief and Photos only. */
+  withTalk?: boolean;
   /** False where the page already gives the editor the whole window (the
    * desk). The Vault leaves it on. */
   expandable?: boolean;
@@ -107,8 +111,10 @@ export function LetterWriting({
               key={`brief-${file._id}`}
               fileId={file._id}
               initial={brief}
-              hasPurpose={!!file.purpose?.trim()}
+              // An Organization's brief is written from the title when there is no purpose.
+              hasPurpose={!withTalk || !!file.purpose?.trim()}
               withBrief={writer !== "client"}
+              withTalk={withTalk}
               openByDefault={isLetterOnlyItsHeading(file.content ?? "")}
               extraSheets={sheets}
               raise={raise}

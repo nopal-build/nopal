@@ -26,7 +26,7 @@ import type { LetterSendState } from "./LetterSendControl";
 import { LetterWriting, type LetterBeingWritten } from "./LetterWriting";
 import { LETTER_DELETE_DRAFT_ASK } from "./LettersView";
 import { DESK_BACK, LETTER_SHRED } from "./letterWords";
-import { deskPath, letterPublicPath } from "./letterPaths";
+import { letterPublicPath } from "./letterPaths";
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export { DESK_BACK } from "./letterWords";
@@ -34,8 +34,16 @@ export const LETTER_SEE_AS_SENT = "See it as they will";
 export const LETTER_DELETE = LETTER_SHRED;
 export const LETTER_SAVE_FAILED = "That didn't save. Keep this page open and try again in a moment.";
 
+/** Where the desk is: a project's (its Letters tab), or an
+ * Organization's (the Org page's Letters section, 2026-12-14). `href` is
+ * the place's own page, `deskHref` the way back to its desk;
+ * `projectFolderId` is where "Add photos" looks (none for an
+ * Organization); `withTalk` is false where the talk-through and outline
+ * have no project record to land on. */
+export type DeskPlace = { title: string; href: string; deskHref: string; projectFolderId: string | null; withTalk?: boolean };
+
 export function LetterDesk({
-  project,
+  place,
   letter,
   brief,
   send,
@@ -43,7 +51,7 @@ export function LetterDesk({
   onSent,
   onDeleted,
 }: {
-  project: { _id: string; title: string };
+  place: DeskPlace;
   letter: LetterBeingWritten & { title: string; goneOut: boolean };
   brief: LetterBriefForPage | null;
   send: LetterSendState | null;
@@ -55,7 +63,7 @@ export function LetterDesk({
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const desk = deskPath(project._id);
+  const desk = place.deskHref;
 
   // The letter's own save (`api.letter.$fileId.tsx`), behind the same
   // rule as this page. Never throws: `LetterWriting` reads a truthy
@@ -105,8 +113,8 @@ export function LetterDesk({
       <CenterContent maxWidth="none" style={{ background: semanticColors.surfaceCard, minHeight: "100%", paddingTop: 24, paddingBottom: 24 }}>
         <Stack gap={4} data-letter-desk={letter._id}>
           <Cluster gap={3} align="baseline">
-            <a href={`/newspaper/${project._id}`} className={`${textSize.sm} ${sprinkles({ fontWeight: "semibold" })}`} style={{ color: "inherit" }} data-desk-project>
-              {project.title}
+            <a href={place.href} className={`${textSize.sm} ${sprinkles({ fontWeight: "semibold" })}`} style={{ color: "inherit" }} data-desk-project>
+              {place.title}
             </a>
             <a href={desk} className={`${link} ${textSize.sm}`} data-desk-back>
               ← {DESK_BACK}
@@ -120,7 +128,8 @@ export function LetterDesk({
           <div>
             <LetterWriting
               file={letter}
-              projectFolderId={project._id}
+              projectFolderId={place.projectFolderId}
+              withTalk={place.withTalk ?? true}
               brief={brief}
               send={send}
               writer={writer}

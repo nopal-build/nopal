@@ -70,6 +70,20 @@ export const circleButton = recipe({
           },
         },
       },
+      // `red`'s hover with the base's subtle colour at rest: a remove
+      // that sits quietly in a row until it's reached for (the Org page's
+      // Guides, 2026-12-14).
+      quietRed: {
+        border: "1px solid transparent",
+        boxSizing: "border-box",
+        selectors: {
+          "&:hover, &:focus-visible, &[data-active='true']": {
+            background: colors.redLight,
+            borderColor: colors.red,
+            color: colors.red,
+          },
+        },
+      },
     },
   },
   defaultVariants: {
