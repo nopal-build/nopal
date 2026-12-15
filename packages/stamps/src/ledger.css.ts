@@ -57,6 +57,9 @@ export const shareLayer = style({
   pointerEvents: "none",
   display: "flex",
   flexDirection: "column",
+  // One colour for every row, on purpose: the ranges were tried in each
+  // figure's ink (guess, estimate) and read as distracting (Austin,
+  // 2026-12-10). Shading says how much; the figure's ink says how firm.
   color: semanticColors.textPrimary,
   // The far range: barely there.
   opacity: 0.05,
@@ -129,6 +132,12 @@ export const figure = style({
   "@media": { [phone]: { textAlign: "left", fontSize: "0.8125rem", order: 1 } },
 });
 
+/** A figure set in the middle of its column (`align: "center"`). */
+export const figureCentered = style({
+  textAlign: "center",
+  "@media": { [phone]: { textAlign: "left" } },
+});
+
 /** A head row's words: small, in columns as wide as every other row's. */
 export const headCell = style({ fontSize: "0.75rem" });
 
@@ -149,4 +158,62 @@ export const figureLabel = style({
   "@media": {
     [phone]: { display: "inline", marginRight: 4, fontSize: "0.6875rem", fontWeight: 400, color: semanticColors.textSubtle },
   },
+});
+
+/** A figure in the middle of its column with an arrow reaching out of
+ * it to each side (`LedgerReach`). The figure is the one item that
+ * lines up on the baseline, so the cell's baseline is the figure's; the
+ * arrows sit against the top, set down to the middle of the first line,
+ * so a figure with something under it (`LedgerUnder`) keeps its arrows
+ * beside the figure. On a phone the arrows are gone and the figure is
+ * plain text again. */
+export const reach = style({
+  display: "flex",
+  justifyContent: "center",
+  alignItems: "flex-start",
+  gap: 5,
+  "@media": { [phone]: { display: "inline" } },
+});
+
+export const reachFigure = style({ flex: "none", alignSelf: "baseline" });
+
+/** One arrow: half of whatever room the figure leaves in its column. */
+export const reachLine = style({
+  flex: "1 1 0",
+  minWidth: 0,
+  height: 8,
+  marginTop: "calc((1.4rem - 8px) / 2)",
+  containerType: "inline-size",
+  color: semanticColors.textSubtle,
+  opacity: 0.55,
+  "@media": { [phone]: { display: "none" } },
+});
+
+/** The pen's line. With no room for a head and one wave it is not
+ * drawn: a stub of it reads as a speck beside the figure. */
+export const reachPen = style({
+  display: "block",
+  width: "100%",
+  height: 8,
+  overflow: "hidden",
+  "@container": { "(max-width: 19px)": { display: "none" } },
+});
+
+/** The same drawing turned round: its head on the right. */
+export const reachRight = style({ transform: "scaleX(-1)" });
+
+/** A figure with a smaller one under it, centred on it (`LedgerUnder`).
+ * On a phone the two sit side by side, as two figures did. */
+export const under = style({
+  display: "inline-flex",
+  flexDirection: "column",
+  alignItems: "center",
+  "@media": { [phone]: { flexDirection: "row", alignItems: "baseline", columnGap: 10 } },
+});
+
+export const underNote = style({
+  fontSize: "0.75rem",
+  lineHeight: "1rem",
+  fontWeight: 400,
+  color: semanticColors.textSubtle,
 });

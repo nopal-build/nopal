@@ -74,7 +74,8 @@ append-only, same as the graph it protects.
 | [0032](0032-dictated-words-land-where-typing-would.md) | Dictated words land where typing would. The button draws nothing but itself. |
 | [0033](0033-the-budget-is-one-sheet-everyone-reads-and-guides-write.md) | The budget is one sheet everyone on the project reads, and guides write. Amends 0028. |
 | [0034](0034-paid-is-what-the-payments-come-to-and-a-line-is-closed-out.md) | Paid is what the payments come to, and a line is closed out. Amends 0033. |
+| [0035](0035-a-cost-goes-on-a-line-phases-and-closing-out-under.md) | A cost goes only on a line; every line has a phase; closing out asks about what is unpaid. Amends 0033 and 0034. |
 
 0001 to 0017, 0019 and 0020 are GraphLog decisions (`graphlog` skill);
-0018 and 0021 to 0034 cover the whole repo. This directory isn't GraphLog-specific and future ADRs from
+0018 and 0021 to 0035 cover the whole repo. This directory isn't GraphLog-specific and future ADRs from
 other parts of Nopal belong here too, continuing the same numbering.

@@ -36,7 +36,7 @@
  * to) is worked out beside it and is never written anywhere.
  */
 
-import { BUDGET_GROUPS, NO_SUMS, isBasis, isEntryBasis, isValidAmount, isValidConfidence, lowHigh, sumValues, type Basis, type BudgetSums } from "./budgetLines";
+import { BUDGET_GROUPS, NO_SUMS, isBasis, isEntryBasis, isValidAmount, isValidConfidence, lowHigh, sumValues, PHASES, type Basis, type BudgetSums, type Phase } from "./budgetLines";
 
 export type BudgetChangeKind = "start" | "entry" | "split" | "mark" | "hide" | "unhide" | "add-line" | "payment" | "void" | "close" | "reopen";
 
@@ -147,11 +147,19 @@ export type BudgetLine = {
    * cost stays what the guide last said; what was paid is the payments.
    * Paid need not equal the cost (less is a saving, more an overrun). */
   closedOut: boolean;
+  /** Closed out under its cost: what the cost was when it closed. The
+   * close wrote the cost down to what was paid, at 100%, and this is
+   * the figure it came down from, so the saving is said and not only
+   * in the history. Null on an open line and on one closed any other way. */
+  closedFrom: number | null;
+  phase: Phase;
 };
 
 export type BudgetGroup = {
   id: string;
   name: string;
+  /** The phase of the group's own number while it carries one. */
+  phase: Phase;
   /** Every line, hidden ones included (a guide can unhide them). */
   lines: BudgetLine[];
   /** The group holds one number of its own and has not been split: its
@@ -220,6 +228,7 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
   const added = new Map<string, { id: string; name: string }[]>();
   const payments = new Map<string, BudgetPayment[]>();
   const closed = new Map<string, boolean>();
+  const closedFrom = new Map<string, number>();
   // A `void` names the payment row it takes back, and takes it out of
   // every day's view: read from all the rows, whatever day is shown and
   // whatever day the void carries (ones written before 2026-12-08 are
@@ -234,8 +243,15 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
     } else if (c.kind === "mark") marks.set(c.target, !!c.beyond_build);
     else if (c.kind === "hide") hidden.set(c.target, true);
     else if (c.kind === "unhide") hidden.set(c.target, false);
-    else if (c.kind === "close") closed.set(c.target, true);
-    else if (c.kind === "reopen") closed.set(c.target, false);
+    else if (c.kind === "close") {
+      closed.set(c.target, true);
+      // A close that came in under carries the cost it came down from.
+      if (isValidAmount(c.amount)) closedFrom.set(c.target, c.amount);
+      else closedFrom.delete(c.target);
+    } else if (c.kind === "reopen") {
+      closed.set(c.target, false);
+      closedFrom.delete(c.target);
+    }
     else if (c.kind === "split") {
       if (!splits.has(c.target)) splits.set(c.target, { date: c.date, authorHumanId: c.author_human_id });
     } else if (c.kind === "add-line" && c.group_id && c.name) {
@@ -248,8 +264,8 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
 
   const groups: BudgetGroup[] = BUDGET_GROUPS.map((def) => {
     const defs = [
-      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild, dividedFrom: l.dividedFrom })),
-      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false, dividedFrom: undefined })),
+      ...def.lines.map((l) => ({ id: l.id, name: l.name, csi: l.csi, added: false, beyondBuild: !!l.beyondBuild, dividedFrom: l.dividedFrom, phase: l.phase ?? def.phase })),
+      ...(added.get(def.id) ?? []).map((l) => ({ id: l.id, name: l.name, csi: [] as readonly string[], added: true, beyondBuild: false, dividedFrom: undefined, phase: def.phase })),
     ];
     const lines: BudgetLine[] = defs.map((l) => {
       const history = [...(entries.get(l.id) ?? [])].sort(newestFirst);
@@ -269,11 +285,13 @@ export function budgetFromChanges(all: readonly BudgetChange[], opts: { asOf?: s
         history,
         payments: [...(payments.get(l.id) ?? [])].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
         closedOut: closed.get(l.id) ?? false,
+        closedFrom: (closed.get(l.id) && closedFrom.get(l.id)) || null,
+        phase: l.phase,
       };
     });
     const ownHistory = [...(entries.get(def.id) ?? [])].sort(newestFirst);
     const split = splits.get(def.id) ?? null;
-    return { id: def.id, name: def.name, lines, carrying: ownHistory.length > 0 && !split, own: ownHistory[0] ?? null, ownHistory, split };
+    return { id: def.id, name: def.name, phase: def.phase, lines, carrying: ownHistory.length > 0 && !split, own: ownHistory[0] ?? null, ownHistory, split };
   });
   return { startedOn: start.date, groups };
 }
@@ -298,10 +316,49 @@ export function findLine(sheet: BudgetSheet, id: string): BudgetLine | null {
   return null;
 }
 
-/** The lines a group shows: not hidden, and not the client's own when
- * that switch is off. */
-export function shownLines(group: BudgetGroup, opts: { beyondBuild: boolean }): BudgetLine[] {
-  return group.lines.filter((l) => !l.hidden && (opts.beyondBuild || !l.beyondBuild));
+/** What of the sheet is being read: with or without the lines beyond
+ * the build, and which phases of the project (all of them when none
+ * are named). The two mix. */
+export type Shown = { beyondBuild: boolean; phases?: readonly Phase[] };
+
+function inPhase(opts: Shown, phase: Phase): boolean {
+  return !opts.phases || opts.phases.includes(phase);
+}
+
+/** Whether the whole project is being read: every phase. */
+export function everyPhase(opts: Shown): boolean {
+  return !opts.phases || PHASES.every((p) => opts.phases!.includes(p));
+}
+
+/** The lines a group shows: not hidden, not the client's own when
+ * that switch is off, and in one of the phases being read. A line beyond the build is
+ * outside the phases (Austin, 2026-12-15: land is beyond the build, not
+ * discovery): its chip alone decides it. */
+export function shownLines(group: BudgetGroup, opts: Shown): BudgetLine[] {
+  return group.lines.filter((l) => !l.hidden && (l.beyondBuild ? opts.beyondBuild : inPhase(opts, l.phase)));
+}
+
+/** Whether a group's one number is what it shows here: it still carries
+ * one, it is on the sheet, and the group's own phase is among those
+ * being read. One guess for a whole group can't be divided by phase, so
+ * it counts in the group's phase and in no other, and read without that
+ * phase the group is the lines it has in the others. */
+export function carriesHere(group: BudgetGroup, opts: Shown): boolean {
+  // A group whose showing lines are all beyond the build (the beyond group) is outside the
+  // phases, as those lines are.
+  const outside = group.lines.every((l) => l.hidden || l.beyondBuild);
+  return !!(group.carrying && group.own) && groupIsShown(group, opts) && (outside || inPhase(opts, group.phase));
+}
+
+/** What closed lines came in under their costs, over the lines shown. */
+export function cameInUnder(lines: readonly BudgetLine[]): number {
+  return lines.reduce((t, l) => t + lineUnder(l), 0);
+}
+
+/** How far under its cost a line closed, or 0. */
+export function lineUnder(line: BudgetLine): number {
+  if (!line.closedOut || line.closedFrom === null || !line.current) return 0;
+  return Math.max(0, Math.round(line.closedFrom * 100) - Math.round(line.current.amount * 100)) / 100;
 }
 
 /** A group's number, low and high: its own entry while it carries one,
@@ -310,8 +367,9 @@ export function shownLines(group: BudgetGroup, opts: { beyondBuild: boolean }): 
  * number is out when every line it shows is marked (the Beyond the build
  * group before it is split), since nothing says how much of one guess
  * is the client's. */
-export function groupSums(group: BudgetGroup, opts: { beyondBuild: boolean }): BudgetSums {
-  if (group.carrying && group.own) return groupIsShown(group, opts) ? { amount: group.own.amount, ...lowHigh(group.own) } : NO_SUMS;
+export function groupSums(group: BudgetGroup, opts: Shown): BudgetSums {
+  if (carriesHere(group, opts)) return { amount: group.own!.amount, ...lowHigh(group.own!) };
+  if (group.carrying && group.own && everyPhase(opts)) return NO_SUMS;
   return sumValues(shownLines(group, opts).flatMap((l) => (l.current ? [l.current] : [])));
 }
 
@@ -323,8 +381,8 @@ export function groupSums(group: BudgetGroup, opts: { beyondBuild: boolean }): B
  * before they are added, and the page shows a whole percent. Worked out
  * for the row and never written. Null while the group carries its own number (that entry has
  * a confidence a guide chose) and while its lines come to nothing. */
-export function groupConfidence(group: BudgetGroup, opts: { beyondBuild: boolean }): number | null {
-  if (group.carrying && group.own) return null;
+export function groupConfidence(group: BudgetGroup, opts: Shown): number | null {
+  if (carriesHere(group, opts)) return null;
   const current = shownLines(group, opts).flatMap((l) => (l.current ? [l.current] : []));
   const amount = current.reduce((t, e) => t + e.amount, 0);
   if (amount <= 0) return null;
@@ -332,7 +390,7 @@ export function groupConfidence(group: BudgetGroup, opts: { beyondBuild: boolean
 }
 
 /** The sheet's total: the sum of its groups. */
-export function sheetSums(sheet: BudgetSheet, opts: { beyondBuild: boolean }): BudgetSums {
+export function sheetSums(sheet: BudgetSheet, opts: Shown): BudgetSums {
   return sheet.groups.reduce<BudgetSums>((t, g) => {
     const s = groupSums(g, opts);
     return { amount: t.amount + s.amount, low: t.low + s.low, high: t.high + s.high };
@@ -345,9 +403,10 @@ export function sheetSums(sheet: BudgetSheet, opts: { beyondBuild: boolean }): B
  * group counts line by line. Like `groupConfidence`, it is the
  * confidence that gives the total's low and high (to within rounding,
  * as there), worked out for the row and never written. Null while the sheet comes to nothing. */
-export function sheetConfidence(sheet: BudgetSheet, opts: { beyondBuild: boolean }): number | null {
+export function sheetConfidence(sheet: BudgetSheet, opts: Shown): number | null {
   const counted = sheet.groups.flatMap((g) => {
-    if (g.carrying && g.own) return groupIsShown(g, opts) ? [g.own] : [];
+    if (carriesHere(g, opts)) return [g.own!];
+    if (g.carrying && g.own && everyPhase(opts)) return [];
     return shownLines(g, opts).flatMap((l) => (l.current ? [l.current] : []));
   });
   const amount = counted.reduce((t, e) => t + e.amount, 0);
@@ -360,7 +419,7 @@ export function sheetConfidence(sheet: BudgetSheet, opts: { beyondBuild: boolean
  * shown counts nothing, its own number included, so the total never
  * holds a figure no row shows. (`refuseHide` keeps a carrying group
  * from losing its last line.) */
-export function groupIsShown(group: BudgetGroup, opts: { beyondBuild: boolean }): boolean {
+export function groupIsShown(group: BudgetGroup, opts: Shown): boolean {
   return shownLines(group, opts).length > 0;
 }
 
@@ -418,17 +477,17 @@ export function paymentsTotal(line: Pick<BudgetLine, "payments">): number {
 /** A group's paid to date: its shown lines' payments. A group carrying
  * one number counts them too (its lines aren't drawn, their payments
  * are still money that moved). */
-export function groupPaid(group: BudgetGroup, opts: { beyondBuild: boolean }): number {
+export function groupPaid(group: BudgetGroup, opts: Shown): number {
   return shownLines(group, opts).reduce((t, l) => t + paymentsTotal(l), 0);
 }
 
 /** The sheet's paid to date. */
-export function sheetPaid(sheet: BudgetSheet, opts: { beyondBuild: boolean }): number {
+export function sheetPaid(sheet: BudgetSheet, opts: Shown): number {
   return sheet.groups.reduce((t, g) => t + groupPaid(g, opts), 0);
 }
 
 /** Whether every line a group shows is closed out (and it shows one). */
-export function groupClosedOut(group: BudgetGroup, opts: { beyondBuild: boolean }): boolean {
+export function groupClosedOut(group: BudgetGroup, opts: Shown): boolean {
   const shown = shownLines(group, opts);
   return shown.length > 0 && shown.every((l) => l.closedOut);
 }
@@ -522,25 +581,25 @@ export function isCalendarDay(s: unknown): s is string {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** Why an entry can't land on this line or group, or null. */
+/** Why an entry can't land here, or null. A cost goes on a line and
+ * nowhere else: a group is what its lines come to (Austin, 2026-12-13:
+ * "editing a line made up of other lines creates a mess"). Until then
+ * a group could carry one number before its lines did (ADR-033). A
+ * group that still does keeps it, read as saved, and takes no new one.
+ * Its lines are on the page like any group's and take a cost: the
+ * first one retires the group's number (`saveEntry` writes it as a
+ * split of that one line), and from then the group is its lines. */
 export function refuseEntryTarget(sheet: BudgetSheet, target: string): string | null {
   const group = findGroup(sheet, target);
   if (group) {
     if (group.split) return `${group.name} has been split. Its number is the sum of its lines now.`;
     if (group.lines.length < 2) return `${group.name} is one line. Put the number on the line.`;
-    // A cost no row would show: every line is hidden.
-    if (group.lines.every((l) => l.hidden)) return `Every line of ${group.name} is hidden. Bring one back first.`;
-    if (!group.carrying && group.lines.some((l) => l.current)) return `${group.name}'s lines already carry numbers.`;
-    // While a group carries one cost its lines aren't drawn, and what
-    // is recorded under them would drop out of sight.
-    if (!group.carrying && group.lines.some((l) => l.payments.length > 0)) return `${group.name}'s lines already hold payments. Put the cost on the lines.`;
-    return null;
+    if (group.carrying) return `${group.name} is one number for all of its lines. Put a cost on one of its lines to replace it.`;
+    return `${group.name} is what its lines come to. Put the cost on a line.`;
   }
   const line = findLine(sheet, target);
   if (!line) return "That line isn't on this budget.";
   if (line.hidden) return `${line.name} is hidden on this project.`;
-  const parent = findGroup(sheet, line.groupId)!;
-  if (parent.carrying) return `${parent.name} is carrying one number. Split it across its lines first.`;
   return null;
 }
 
@@ -555,7 +614,7 @@ export function refuseHide(sheet: BudgetSheet, lineId: string, linkedCount = 0):
   if (line.hidden) return null;
   if (linkedCount > 0) return `${line.name} has ${linkedCount === 1 ? "a document" : "documents"} linked. Unlink ${linkedCount === 1 ? "it" : "them"} first.`;
   const group = findGroup(sheet, line.groupId)!;
-  if (group.carrying && group.lines.filter((l) => !l.hidden).length === 1) return `${group.name} is carrying one number. Split it or keep a line showing.`;
+  if (group.carrying && group.lines.filter((l) => !l.hidden).length === 1) return `${group.name} is carrying one number. Put a cost on one of its lines first, or keep a line showing.`;
   return null;
 }
 

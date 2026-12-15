@@ -48,20 +48,23 @@ import { Cluster } from "stamps/Cluster";
 import { Input } from "stamps/Input";
 import { Select } from "stamps/Select";
 import { Chip } from "stamps/Chip";
-import { Switch } from "stamps/Switch";
 import { Disclosure } from "stamps/Disclosure";
 import { Modal } from "stamps/Modal";
-import { Ledger, LedgerRow, LedgerShare, type LedgerFigure } from "stamps/Ledger";
+import { Ledger, LedgerRow, LedgerShare, LedgerReach, LedgerUnder, type LedgerFigure } from "stamps/Ledger";
 import { ink, margin, paidInk, pen } from "stamps/ink.css";
 import { button } from "stamps/button.css";
 import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { ENTRY_BASES, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis } from "robustness-core/data/budgetLines";
+import { ENTRY_BASES, PHASES, PHASE_WORDS, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis, type Phase } from "robustness-core/data/budgetLines";
 import {
   ROUTES,
   ROUTE_WORDS,
+  cameInUnder,
+  carriesHere,
+  everyPhase,
+  lineUnder,
   groupClosedOut,
   groupConfidence,
   groupPaid,
@@ -80,13 +83,14 @@ import {
   type BudgetPage,
   type BudgetPayment,
   type LinkedDocument,
+  type Shown,
 } from "robustness-core/data/budgetSheet";
 import { localDateString } from "./TodayLog";
 
 export type BudgetNames = Record<string, string>;
 
 const SWITCH_KEY = "nopal:budget:beyond-build";
-/** yay!, the number, its confidence, oops, and paid to date. Paid has
+/** yay!, the number over its confidence, oops, and paid to date. Paid has
  * its own column (Austin, 2026-12-08: said in words after the name it
  * was "extra text that someone reads every time", and the first thing
  * to wrap on a phone). It is last and in a plain weight: first and
@@ -94,9 +98,14 @@ const SWITCH_KEY = "nopal:budget:beyond-build";
  * cost unclear. It is empty where nothing is paid, so early in a
  * project the column is mostly air. The dollar columns are
  * two characters wider than a seven-figure cost, and that slack is the
- * space between them. The confidence is set left in its column, so it
- * sits one gap from the cost it belongs to and well clear of oops. */
-const COLUMNS = ["12ch", "12ch", "5ch", "12ch", "12ch"];
+ * space between them. The confidence has no column: it is a second,
+ * smaller line centred under the cost it belongs to (Austin,
+ * 2026-12-10), which makes every row with a cost two lines tall. */
+const COLUMNS = ["12ch", "18ch", "12ch", "12ch"];
+/** Every figure sits in the middle of its column (Austin, 2026-12-10),
+ * and the cost's column is wider than the rest: the room either side of
+ * the cost is where its two arrows are drawn. */
+const mid = { align: "center" } as const;
 
 function dollars(n: number): string {
   return `$${Math.round(n).toLocaleString("en-US")}`;
@@ -118,11 +127,11 @@ const KIND_WORDS: Record<string, string> = { estimate: "estimates", bid: "bids",
 const quiet = { color: semanticColors.textSubtle };
 /** A summary's chevron and its gap: a row with nothing to open sits here. */
 const CHEVRON = 20;
-/** The viewer's switch: the whole home, or only what we build. */
-const FULL = "Full cost of the home";
+/** The viewer's switch: on counts the lines beyond the build, off only what we build. Same words as the line's mark and the group, on purpose (Austin, 2026-12-09). */
+const FULL = "beyond the build";
 /** A line's own mark, a guide's. */
-const BEYOND = "Beyond the build";
-const CLOSED = "Closed out";
+const BEYOND = "beyond the build";
+const CLOSED = "closed out";
 /** A route as the payment form offers it. */
 const ROUTE_PICK: Record<(typeof ROUTES)[number], string> = {
   nopal: "To Nopal",
@@ -136,6 +145,8 @@ type Ctx = {
   page: BudgetPage;
   names: BudgetNames;
   showDirect: boolean;
+  /** The phases being read; all of them is the whole project. */
+  phases: readonly Phase[];
   /** The largest group's cost within the build: what every row's share is of. */
   most: number;
   act: (body: Record<string, unknown>) => Promise<string | null>;
@@ -190,6 +201,13 @@ export function BudgetView({
     return data.error ?? "That didn't save.";
   };
 
+  // Which phases of the project are read. Each visit starts on all of
+  // them, the whole project, so a total is never part of it without
+  // the reader having picked it.
+  const [phases, setPhases] = useState<readonly Phase[]>(PHASES);
+  // One phase always stays on: a sheet of nothing reads as a broken page.
+  const togglePhase = (p: Phase) => setPhases((on) => (on.includes(p) ? (on.length > 1 ? on.filter((x) => x !== p) : on) : PHASES.filter((x) => x === p || on.includes(x))));
+
   const [editing, setEditing] = useState(false);
   // Gone back in time with the panel open (the page landed after Edit
   // was pressed): the panel is closed for good, not reopened on return.
@@ -201,14 +219,15 @@ export function BudgetView({
   if (down) return <Problem>The budget didn't load. Give it a moment and reload the page.</Problem>;
   if (!budget) return canStart ? <StartBudget act={act} /> : null;
 
-  const opts = { beyondBuild: showDirect };
+  const opts: Shown = { beyondBuild: showDirect, phases };
   const total = sheetSums(budget.sheet, opts);
   const groups = budget.sheet.groups.filter((g) => groupIsShown(g, opts));
   const costs = groups.map((g) => groupCost(g, opts));
   // Measured against the build: land or a loan would dwarf every trade.
   // A row beyond the build that is larger fills the width and stops.
-  const most = Math.max(0, ...groups.map((g) => groupCost(g, { beyondBuild: false }))) || Math.max(0, ...costs);
-  const ctx: Ctx = { projectFolderId, page: budget, names, showDirect, most, act };
+  const most = Math.max(0, ...groups.map((g) => groupCost(g, { beyondBuild: false, phases }))) || Math.max(0, ...costs);
+  const ctx: Ctx = { projectFolderId, page: budget, names, showDirect, phases, most, act };
+  const under = cameInUnder(groups.flatMap((g) => shownLines(g, opts)));
   const shareAt = (i: number) => (i < 0 || i >= costs.length ? undefined : shareOf(costs[i], most));
   // What has been paid, on the same scale, drawn over the cost: the
   // near range filling in against the far one.
@@ -220,7 +239,18 @@ export function BudgetView({
       <Cluster gap={4} align="center" className={textSize.sm} style={{ justifyContent: "space-between" }}>
         <Legend sheet={budget.sheet} />
         <Cluster gap={4} align="center">
-          <Switch checked={showDirect} onChange={flip} label={FULL} />
+          {/* Each chip is on or off by itself (Austin, 2026-12-15): any phases together, with or
+              without what is beyond the build. All of them on is the whole project. */}
+          <Cluster gap={1} role="group" aria-label="What the sheet shows">
+            {PHASES.map((p) => (
+              <Chip key={p} active={phases.includes(p)} onClick={() => togglePhase(p)}>
+                {PHASE_WORDS[p]}
+              </Chip>
+            ))}
+            <Chip active={showDirect} onClick={() => flip(!showDirect)}>
+              {FULL}
+            </Chip>
+          </Cluster>
           {/* Kept in its place back in time, and off: nothing is changed from an earlier day. */}
           {budget.keepsBudget && (
             <button type="button" className={button({ variant: "outline", size: "compact" })} disabled={!budget.canWrite} title={budget.canWrite ? undefined : "Return to today to change the budget"} onClick={() => setEditing(true)}>
@@ -231,13 +261,21 @@ export function BudgetView({
       </Cluster>
       <TimeTravel asOf={budget.asOf} since={budget.since} />
       <Ledger columns={COLUMNS} label="Budget">
-        <LedgerRow tone="head" name="" figures={[{ value: <HeadWord>yay!</HeadWord> }, { value: <HeadWord>cost</HeadWord> }, { value: null }, { value: <HeadWord>oops</HeadWord> }, { value: <HeadWord>paid</HeadWord> }]} />
+        <LedgerRow tone="head" name="" figures={[{ ...mid, value: "yay!" }, { ...mid, value: "cost" }, { ...mid, value: "oops" }, { ...mid, value: "paid" }]} />
         {groups.map((g, i) => (
           <LedgerShare key={g.id} share={shareAt(i) ?? 0} before={shareAt(i - 1)} after={shareAt(i + 1)} spent={spentAt(i) ?? 0} spentBefore={spentAt(i - 1)} spentAfter={spentAt(i + 1)} done={groupClosedOut(g, opts)} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, padding: "10px 0" }}>
             {isOneLine(g) ? <LineRow ctx={ctx} line={g.lines[0]} top /> : <GroupRow ctx={ctx} group={g} />}
           </LedgerShare>
         ))}
-        <LedgerRow tone="total" name="Total" figures={figures(paid, total.amount, sheetConfidence(budget.sheet, opts), total.low, total.high, null)} />
+        <LedgerRow
+          tone="total"
+          name={
+            <>
+              total
+              <Marks words={[!everyPhase(opts) && `${PHASES.filter((p) => phases.includes(p)).map((p) => PHASE_WORDS[p]).join(" + ")} only`, under > 0 && `${dollars(under)} under on closed lines`]} />
+            </>
+          }
+          figures={figures(paid, total.amount, sheetConfidence(budget.sheet, opts), total.low, total.high, null)} />
       </Ledger>
       {budget.canWrite && <EditPanel ctx={ctx} open={editing} onClose={() => setEditing(false)} />}
     </Stack>
@@ -319,7 +357,7 @@ function EditPanel({ ctx, open, onClose }: { ctx: Ctx; open: boolean; onClose: (
       {count > 0 && (
         <Cluster gap={3} align="center" className={textSize.sm} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, paddingTop: 10, marginTop: 10, justifyContent: "flex-end" }}>
           <span style={quiet}>
-            {some} not saved{canSaveAll ? "" : ": a payment or a split, saved with its own button"}
+            {some} not saved{canSaveAll ? "" : ": a payment, saved with its own button"}
             {leaving ? ". Close anyway?" : ""}
           </span>
           {canSaveAll && (
@@ -425,14 +463,6 @@ function Problem({ children }: { children: ReactNode }) {
       {children}
     </p>
   );
-}
-
-/** A column's word, centred over the figures under it. The figures are
- * set right in a column wider than they are, so the word is centred in
- * the right-hand part a typical figure fills (eight of the row's
- * characters; the head row's own type is smaller, hence the ratio). */
-function HeadWord({ children }: { children: ReactNode }) {
-  return <span style={{ display: "block", width: "calc(8ch * 0.875 / 0.75)", marginLeft: "auto", textAlign: "center" }}>{children}</span>;
 }
 
 const DAY_MS = 86_400_000;
@@ -548,18 +578,26 @@ function Legend({ sheet }: { sheet: BudgetPage["sheet"] }) {
   );
 }
 
-/** A row's five figures: yay!, the number in its ink, the confidence, oops, and what is paid. */
+/** A row's four figures: yay!, the number in its ink over the confidence, oops, and what is paid. */
 function figures(paid: number, amount: number | null, confidence: number | null, low: number, high: number, basis: Basis | null): LedgerFigure[] {
   // What has been paid: money that moved, in its own deep green
   // (`paidInk`), in a plain weight on every row (the cost is the row's heavy number), and
   // nothing at all where nothing is.
-  const spent: LedgerFigure = paid > 0 ? { label: "paid", value: <span className={paidInk} style={{ fontWeight: 400 }}>{dollars(paid)}</span> } : { value: null };
-  if (amount === null) return [{ value: null }, { value: <span style={quiet}>·</span> }, { value: null }, { value: null }, spent];
+  const spent: LedgerFigure = paid > 0 ? { ...mid, label: "paid", value: <span className={paidInk} style={{ fontWeight: 400 }}>{dollars(paid)}</span> } : { value: null };
+  if (amount === null) return [{ value: null }, { ...mid, value: <span style={quiet}>·</span> }, { value: null }, spent];
+  const cost = (
+    <LedgerUnder note={confidence === null ? null : percent(confidence)}>
+      <span className={basis ? ink({ basis }) : undefined}>{dollars(amount)}</span>
+    </LedgerUnder>
+  );
+  // No arrows where there is no range to reach across: a row whose
+  // yay! and oops both print as its cost (100% sure) (Austin, 2026-12-10).
+  const ranged = dollars(low) !== dollars(amount) || dollars(high) !== dollars(amount);
   return [
-    { label: "yay!", value: <span style={quiet}>{dollars(low)}</span> },
-    { value: <span className={basis ? ink({ basis }) : undefined}>{dollars(amount)}</span> },
-    { value: confidence === null ? null : <span style={{ ...quiet, display: "block", textAlign: "left" }}>{percent(confidence)}</span> },
-    { label: "oops", value: <span style={quiet}>{dollars(high)}</span> },
+    { ...mid, label: "yay!", value: <span style={quiet}>{dollars(low)}</span> },
+    // From the cost out to each end: an arrow off toward yay!, and one toward oops.
+    { ...mid, value: ranged ? <LedgerReach>{cost}</LedgerReach> : cost },
+    { ...mid, label: "oops", value: <span style={quiet}>{dollars(high)}</span> },
     spent,
   ];
 }
@@ -695,7 +733,7 @@ function PaymentList({ payments, onVoid }: { payments: BudgetPayment[]; onVoid?:
 /** What a line's marks say after its name. */
 function lineMarks(line: BudgetLine, docs: LinkedDocument[], withNote: boolean): (string | false)[] {
   return [
-    line.closedOut && "closed out",
+    line.closedOut && (lineUnder(line) > 0 ? `closed out ${dollars(lineUnder(line))} under` : "closed out"),
     line.beyondBuild && "beyond the build",
     withNote && !!line.current?.note && "note",
     docs.length > 0 && `${docs.length} ${docs.length === 1 ? "document" : "documents"}`,
@@ -719,7 +757,7 @@ function isOneLine(group: BudgetGroup): boolean {
 
 /** A group's cost on the sheet as it shows: its one cost while it
  * carries one, the sum of its lines after. */
-function groupCost(group: BudgetGroup, opts: { beyondBuild: boolean }): number {
+function groupCost(group: BudgetGroup, opts: Shown): number {
   return groupSums(group, opts).amount ?? 0;
 }
 
@@ -743,12 +781,13 @@ function spentShare(paid: number, cost: number | null | undefined, most: number)
 
 /** A group, read: closed it is its name and its figures; open, its lines. */
 function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
-  const opts = { beyondBuild: ctx.showDirect };
+  const opts: Shown = { beyondBuild: ctx.showDirect, phases: ctx.phases };
   const lines = shownLines(group, opts);
   const drawn = lines.filter((l) => !l.hidden);
   const lineShare = (i: number) => (i < 0 || i >= drawn.length ? undefined : shareOf(drawn[i].current?.amount, ctx.most));
   const lineSpent = (i: number) => (i < 0 || i >= drawn.length ? undefined : spentShare(paymentsTotal(drawn[i]), drawn[i].current?.amount, ctx.most));
-  const carrying = !!(group.carrying && group.own && groupIsShown(group, opts));
+  const carrying = carriesHere(group, opts);
+  const under = cameInUnder(lines);
   return (
     <Disclosure
       flush
@@ -758,27 +797,32 @@ function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
           name={
             <>
               {group.name}
-              <Marks words={[groupClosedOut(group, opts) && "closed out", carrying && !!group.own?.note && "note"]} />
+              <Marks words={[groupClosedOut(group, opts) && "closed out", under > 0 && `${dollars(under)} under`, carrying && !!group.own?.note && "note"]} />
             </>
           }
           figures={groupFigures(ctx, group)}
         />
       }
     >
-      {carrying ? (
-        <Unpacked ctx={ctx} entry={group.own} history={group.ownHistory}>
-          <p className={margin} style={{ margin: 0 }}>
-            One cost for all of {group.name} so far: {lines.map((l) => l.name).join(" · ")}
-          </p>
-        </Unpacked>
-      ) : (
+      {
         <>
+          {/* One number for the whole group, from before a cost could
+              only go on a line (Austin, 2026-12-13: "why not just show
+              all the open lines"). Its lines are here like any group's;
+              the first cost on one of them replaces the group's number. */}
+          {carrying && (
+            <Unpacked ctx={ctx} entry={group.own} history={group.ownHistory}>
+              <p className={margin} style={{ margin: 0 }}>
+                One cost for all of {group.name} so far.{ctx.page.keepsBudget ? " The first cost on one of its lines replaces it." : ""}
+              </p>
+            </Unpacked>
+          )}
           {drawn.map((l, i) => (
             <LedgerShare key={l.id} share={lineShare(i) ?? 0} before={lineShare(i - 1)} after={lineShare(i + 1)} spent={lineSpent(i) ?? 0} spentBefore={lineSpent(i - 1)} spentAfter={lineSpent(i + 1)} done={l.closedOut} nested>
               <LineRow ctx={ctx} line={l} />
             </LedgerShare>
           ))}
-          {group.ownHistory.length > 0 && (
+          {!group.carrying && group.ownHistory.length > 0 && (
             <div style={{ paddingLeft: CHEVRON }}>
               <p className={margin} style={{ margin: 0 }}>
                 Before it was split{group.split ? `, ${day(group.split.date)}` : ""}:
@@ -787,7 +831,7 @@ function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
             </div>
           )}
         </>
-      )}
+      }
     </Disclosure>
   );
 }
@@ -796,9 +840,9 @@ function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
  * sum of its lines after with how sure they are together (weighted by
  * cost), nothing while every line is empty. */
 function groupFigures(ctx: Ctx, group: BudgetGroup): LedgerFigure[] {
-  const opts = { beyondBuild: ctx.showDirect };
+  const opts: Shown = { beyondBuild: ctx.showDirect, phases: ctx.phases };
   const paid = groupPaid(group, opts);
-  if (group.carrying && group.own && groupIsShown(group, opts)) return entryFigures(group.own, paid);
+  if (carriesHere(group, opts)) return entryFigures(group.own, paid);
   if (shownLines(group, opts).every((l) => !l.current)) return figures(paid, null, null, 0, 0, null);
   const sums = groupSums(group, opts);
   return figures(paid, sums.amount, groupConfidence(group, opts), sums.low, sums.high, null);
@@ -970,42 +1014,26 @@ function DocumentList({ ctx, docs, onUnlink }: { ctx: Ctx; docs: LinkedDocument[
 
 /** A group, edited: always open, every line's cost in a box. */
 function EditGroup({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
-  const [splitting, setSplitting] = useState(false);
-  const [guessing, setGuessing] = useState(false);
   const one = group.lines.length === 1;
   const lines = group.lines.filter((l) => !l.hidden);
   const hidden = group.lines.filter((l) => l.hidden);
   const carrying = !!(group.carrying && group.own);
-  // One cost for the whole group takes its lines off the page, so it is
-  // offered only while they hold nothing: no cost, payment or document.
-  const canGuess = !one && !group.split && !carrying && group.lines.every((l) => !l.current && l.payments.length === 0 && (ctx.page.documents[l.id] ?? []).length === 0);
-  const actions = <GroupActions ctx={ctx} group={group} hidden={hidden} canGuess={canGuess && !guessing} onGuess={() => setGuessing(true)} />;
+  const actions = <GroupActions ctx={ctx} group={group} hidden={hidden} />;
   return (
     <Stack gap={2}>
       {!one && <EditCells name={<strong>{group.name}</strong>} cost={<GroupSum ctx={ctx} group={group} />} sure={<GroupSure group={group} />} basis={null} />}
-      {carrying ? (
-        splitting ? (
-          <SplitForm ctx={ctx} group={group} lines={lines} onDone={() => setSplitting(false)} />
-        ) : (
-          <>
-            <EditRow key={group.own?.id} ctx={ctx} target={group.id} from={group.own} label={`All of ${group.name}`} />
-            <p className={margin} style={{ margin: 0 }}>
-              One cost for all of {group.name} so far: {lines.map((l) => l.name).join(" · ")}
-            </p>
-            <div>
-              <button type="button" className={button({ variant: "outline", size: "compact" })} onClick={() => setSplitting(true)}>
-                Split this across its lines
-              </button>
-            </div>
-          </>
-        )
-      ) : (
+      {
         <>
-          {guessing && <EditRow ctx={ctx} target={group.id} from={null} label={`All of ${group.name}`} onCancel={() => setGuessing(false)} />}
+          {/* The group's own number is not edited (a cost goes on a line): the first line's cost replaces it. */}
+          {carrying && (
+            <p className={margin} style={{ margin: 0 }}>
+              One cost for all of {group.name} so far. The first cost on one of its lines replaces it.
+            </p>
+          )}
           {/* A group of one line has no row of its own: what a guide does to the group sits under the line's More. */}
-          {!guessing && lines.map((l) => <EditLine key={l.id} ctx={ctx} line={l} bold={one} more={one ? actions : undefined} />)}
+          {lines.map((l) => <EditLine key={l.id} ctx={ctx} line={l} bold={one} more={one ? actions : undefined} />)}
         </>
-      )}
+      }
       {(!one || lines.length === 0) && actions}
     </Stack>
   );
@@ -1118,11 +1146,17 @@ function LineMore({
   /** Something else typed beside this block that hiding or marking the line would drop. */
   holdIf?: () => boolean;
 }) {
-  const [doing, setDoing] = useState<"nothing" | "payment" | "document">(proposed ? "payment" : "nothing");
+  const [doing, setDoing] = useState<"nothing" | "payment" | "document" | "closing">(proposed ? "payment" : "nothing");
+  // What the line's cost still has unpaid, in cents so a cost paid to
+  // the cent reads as paid. Closing out a line with some of it unpaid
+  // first offers the rest as one payment (Austin, 2026-12-14: closed
+  // out "implies that the work is completed and paid for").
+  const cost = line.current?.amount ?? null;
+  const unpaid = cost === null ? 0 : Math.max(0, Math.round(cost * 100) - Math.round(paymentsTotal(line) * 100)) / 100;
   const [pick, setPick] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
-  const typed = (doing === "payment" && paying) || (doing === "document" && pick !== "");
+  const typed = ((doing === "payment" || doing === "closing") && paying) || (doing === "document" && pick !== "");
   const told = useRef(onDirty);
   told.current = onDirty;
   useEffect(() => {
@@ -1152,6 +1186,7 @@ function LineMore({
         {line.payments.length > 0 && <PaymentList payments={line.payments} onVoid={async (paymentId) => setError(await ctx.act({ act: "void-payment", paymentId }))} />}
         {docs.length > 0 && <DocumentList ctx={ctx} docs={docs} onUnlink={async (fileId) => setError(await ctx.act({ act: "unlink", fileId }))} />}
         {doing === "payment" && <PaymentForm ctx={ctx} line={line} onDone={done} proposed={proposed} onTyped={setPaying} />}
+        {doing === "closing" && <PaymentForm key="closing" ctx={ctx} line={line} onDone={done} closing={unpaid} onTyped={setPaying} />}
         {doing === "document" && linkable.length > 0 && (
           <Cluster gap={2} align="center">
             <Select
@@ -1182,6 +1217,8 @@ function LineMore({
             </button>
           </Cluster>
         )}
+        {/* While the line is being closed out, its question is the only thing asked here. */}
+        {doing !== "closing" && (
         <Cluster gap={4} align="center">
           {(doing === "nothing" || (doing === "document" && linkable.length === 0)) && (
             <button type="button" className={link} onClick={() => setDoing("payment")}>
@@ -1193,10 +1230,21 @@ function LineMore({
               Link a document
             </button>
           )}
-          {/* Switches: each takes effect as it is flipped and shows how the line stands (Austin,
-              2026-12-08: "we should probably use more toggles"). */}
-          <Switch checked={line.closedOut} onChange={async (on) => setError(await ctx.act({ act: on ? "close" : "reopen", lineId: line.id }))} label={CLOSED} />
-          <Switch checked={line.beyondBuild} onChange={async (on) => (held() ? undefined : setError(await ctx.act({ act: "mark", lineId: line.id, beyondBuild: on })))} label={BEYOND} />
+          {/* Each takes effect as it is pressed and shows how the line stands. Chips, like the
+              sheet's own at the top (Austin, 2026-12-15); they were switches before. */}
+          <Chip
+            active={line.closedOut}
+            onClick={async () => {
+              // With some of the cost unpaid the chip asks first, and stays off until answered.
+              if (!line.closedOut && unpaid > 0) return setDoing("closing");
+              setError(await ctx.act({ act: line.closedOut ? "reopen" : "close", lineId: line.id }));
+            }}
+          >
+            {CLOSED}
+          </Chip>
+          <Chip active={line.beyondBuild} onClick={async () => (held() ? undefined : setError(await ctx.act({ act: "mark", lineId: line.id, beyondBuild: !line.beyondBuild })))}>
+            {BEYOND}
+          </Chip>
           {/* Taking a line off this project's sheet (a remodel has no site utilities) is the
               panel's: that is where it is brought back, under its group. On the sheet the line
               would vanish with no way back in sight. */}
@@ -1206,6 +1254,7 @@ function LineMore({
             </button>
           )}
         </Cluster>
+        )}
         {extra}
         {error && <Problem>{error}</Problem>}
       </Stack>
@@ -1217,12 +1266,43 @@ function LineMore({
  * what it was, and the route it took. The route has no starting value:
  * a guide says it each time. It is kept under the line's cost, changes
  * no cost, and counts toward what the line has paid to date. */
-function PaymentForm({ ctx, line, onDone, proposed, onTyped }: { ctx: Ctx; line: BudgetLine; onDone: () => void; proposed?: { amount: string; date: string } | null; /** Told whether an amount or a note is typed. */ onTyped?: (typed: boolean) => void }) {
-  const [draft, setDraft] = useState({ amount: proposed?.amount ?? "", date: proposed?.date ?? localDateString(), note: "", route: "" });
+function PaymentForm({
+  ctx,
+  line,
+  onDone,
+  proposed,
+  closing,
+  onTyped,
+}: {
+  ctx: Ctx;
+  line: BudgetLine;
+  onDone: () => void;
+  proposed?: { amount: string; date: string } | null;
+  /** The line is being closed out with this much of its cost unpaid: the
+   * form starts with it, and saving adds the payment and closes the line
+   * in one write. */
+  closing?: number;
+  /** Told whether an amount or a note is typed. */
+  onTyped?: (typed: boolean) => void;
+}) {
+  const rest = closing === undefined ? null : closing.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const [draft, setDraft] = useState({ amount: rest ?? proposed?.amount ?? "", date: proposed?.date ?? localDateString(), note: "", route: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const typed = draft.amount.trim() !== "" || draft.note.trim() !== "";
   useUnsaved(`payment:${line.id}`, typed);
+  const paidSoFar = paymentsTotal(line);
+  const route = (
+    <Select
+      label="How it was paid"
+      name={`paid-route-${line.id}`}
+      size="small"
+      value={draft.route}
+      placeholder="Which way…"
+      options={ROUTES.map((r) => ({ value: r, label: ROUTE_PICK[r] }))}
+      onChange={(e) => setDraft({ ...draft, route: e.target.value })}
+    />
+  );
   const told = useRef(onTyped);
   told.current = onTyped;
   useEffect(() => {
@@ -1237,35 +1317,54 @@ function PaymentForm({ ctx, line, onDone, proposed, onTyped }: { ctx: Ctx; line:
         if (amount === null || amount <= 0) return setError("A payment is dollars, like 2,500.");
         if (!isRoute(draft.route)) return setError("Say which way it was paid.");
         setBusy(true);
-        const err = await ctx.act({ act: "payment", lineId: line.id, amount, date: draft.date, note: draft.note, route: draft.route });
+        const payment = { amount, date: draft.date, note: draft.note, route: draft.route };
+        const err = await ctx.act(rest === null ? { act: "payment", lineId: line.id, ...payment } : { act: "close", lineId: line.id, payment });
         setBusy(false);
         setError(err);
         if (!err) onDone();
       }}
     >
       <Stack gap={2}>
+        {rest !== null && (
+          <p className={margin} style={{ margin: 0 }}>
+            Closing out {line.name}: ${rest} of its cost isn't down as paid. Was it?
+          </p>
+        )}
         <Cluster gap={2} align="flex-end">
           <div style={{ width: "8rem" }}>
             <Input size="small" autoFocus className={sprinkles({ textAlign: "right" })} label="Paid" name={`paid-amount-${line.id}`} value={draft.amount} placeholder="2,500" onChange={(e) => setDraft({ ...draft, amount: e.target.value })} />
           </div>
           <Input size="small" type="date" label="Date" name={`paid-date-${line.id}`} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+          {rest !== null && route}
+          {rest === null && (
           <div style={{ flex: "1 1 10rem" }}>
             <Input size="small" label="What it was" name={`paid-note-${line.id}`} value={draft.note} placeholder="Air testing, paid to Kevin" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
           </div>
+          )}
         </Cluster>
-        <Cluster gap={2} align="flex-end">
-          <Select
-            label="How it was paid"
-            name={`paid-route-${line.id}`}
-            size="small"
-            value={draft.route}
-            placeholder="Which way…"
-            options={ROUTES.map((r) => ({ value: r, label: ROUTE_PICK[r] }))}
-            onChange={(e) => setDraft({ ...draft, route: e.target.value })}
-          />
+        <Cluster gap={3} align="flex-end">
+          {rest === null && route}
           <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={busy}>
-            Add it
+            {rest === null ? "Add it" : "Yes, paid. Close it out"}
           </button>
+          {rest !== null && (
+            <button
+              type="button"
+              className={link}
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                // Something paid and the rest not owed: the line came in under. Nothing paid at all:
+                // the line closes as it stands (work that never happened).
+                const err = await ctx.act(paidSoFar > 0 ? { act: "close", lineId: line.id, under: true } : { act: "close", lineId: line.id });
+                setBusy(false);
+                setError(err);
+                if (!err) onDone();
+              }}
+            >
+              {paidSoFar > 0 ? `No, it came in at ${dollars(paidSoFar)}, $${rest} under` : "No, close it with nothing paid"}
+            </button>
+          )}
           <button type="button" className={link} onClick={onDone}>
             Cancel
           </button>
@@ -1481,69 +1580,6 @@ function EditRow({
   );
 }
 
-function SplitForm({ ctx, group, lines, onDone }: { ctx: Ctx; group: BudgetGroup; lines: BudgetLine[]; onDone: () => void }) {
-  const own = group.own!;
-  // A line starts at the group's own confidence and basis. Lines can
-  // arrive while this is open (one added, one brought back), so a draft
-  // is read through `draftOf`, never straight from the map.
-  const fresh: Draft = { ...draftFrom(null), note: "", confidence: String(Math.round(own.confidence * 100)), basis: own.basis === "paid" ? "guess" : own.basis };
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const draftOf = (id: string): Draft => drafts[id] ?? fresh;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? fresh), ...patch } }));
-  const filled = lines.filter((l) => draftOf(l.id).amount.trim() !== "");
-  const sum = filled.reduce((t, l) => t + (parseDollars(draftOf(l.id).amount) ?? 0), 0);
-  useUnsaved(`split:${group.id}`, filled.length > 0);
-  return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const out: Record<string, unknown>[] = [];
-        for (const l of filled) {
-          const read = readDraft(draftOf(l.id));
-          if (typeof read === "string") return setError(`${l.name}: ${read}`);
-          out.push({ lineId: l.id, amount: read.amount, confidence: read.confidence, basis: read.basis });
-        }
-        if (out.length === 0) return setError("Put a cost on at least one line.");
-        setBusy(true);
-        const err = await ctx.act({ act: "split", groupId: group.id, lines: out });
-        setBusy(false);
-        setError(err);
-        if (!err) onDone();
-      }}
-    >
-      <Stack gap={2}>
-        <p className={textSize.sm} style={{ ...quiet, margin: 0 }}>
-          {dollars(own.amount)} was the guess. The lines don't have to add up to it, and a line left empty counts as nothing.
-        </p>
-        {lines.map((l) => (
-          <Cluster key={l.id} gap={2} align="flex-end">
-            <span className={textSize.sm} style={{ flex: "1 1 12rem" }}>
-              {l.name}
-            </span>
-            <Input label={`${l.name}, cost`} hideLabel name={`split-amount-${l.id}`} value={draftOf(l.id).amount} placeholder="Cost" onChange={(e) => set(l.id, { amount: e.target.value })} />
-            <Input label={`${l.name}, confidence`} hideLabel name={`split-confidence-${l.id}`} value={draftOf(l.id).confidence} placeholder="%" onChange={(e) => set(l.id, { confidence: e.target.value })} />
-            <BasisChips value={draftOf(l.id).basis} onChange={(basis) => set(l.id, { basis })} />
-          </Cluster>
-        ))}
-        <p className={margin} style={{ margin: 0 }}>
-          {filled.length} of {lines.length} lines · {dollars(sum)}
-        </p>
-        {error && <Problem>{error}</Problem>}
-        <Cluster gap={2}>
-          <button type="submit" className={button({ variant: "primary", size: "compact" })} disabled={busy}>
-            Split it
-          </button>
-          <button type="button" className={link} onClick={onDone}>
-            Cancel
-          </button>
-        </Cluster>
-      </Stack>
-    </form>
-  );
-}
-
 function HiddenLines({ ctx, hidden }: { ctx: Ctx; hidden: BudgetLine[] }) {
   const [error, setError] = useState<string | null>(null);
   if (hidden.length === 0) return null;
@@ -1562,9 +1598,9 @@ function HiddenLines({ ctx, hidden }: { ctx: Ctx; hidden: BudgetLine[] }) {
   );
 }
 
-/** What a guide does to a group itself: one cost for all of it before
- * its lines carry any, a line of this project's own, hidden lines back. */
-function GroupActions({ ctx, group, hidden, canGuess, onGuess }: { ctx: Ctx; group: BudgetGroup; hidden: BudgetLine[]; canGuess: boolean; onGuess: () => void }) {
+/** What a guide does to a group itself: a line of this project's own,
+ * hidden lines back. Never a cost: that goes on a line. */
+function GroupActions({ ctx, group, hidden }: { ctx: Ctx; group: BudgetGroup; hidden: BudgetLine[] }) {
   const [mode, setMode] = useState<"none" | "add">("none");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -1596,11 +1632,6 @@ function GroupActions({ ctx, group, hidden, canGuess, onGuess }: { ctx: Ctx; gro
       )}
       {mode === "none" && (
         <Cluster gap={3} className={textSize.sm}>
-          {canGuess && (
-            <button type="button" className={link} onClick={onGuess}>
-              One cost for all of {group.name}
-            </button>
-          )}
           <button type="button" className={link} onClick={() => setMode("add")}>
             Add a line
           </button>

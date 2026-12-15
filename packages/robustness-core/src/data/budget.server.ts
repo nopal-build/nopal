@@ -25,7 +25,7 @@
 
 import { RecordId } from "surrealdb";
 import { defineTable, newRecordId, query } from "./generic.server";
-import { isBasis, type Basis } from "./budgetLines";
+import { isBasis, isEntryBasis, type Basis } from "./budgetLines";
 import {
   budgetFromChanges,
   findGroup,
@@ -37,6 +37,7 @@ import {
   refuseSplit,
   isCalendarDay,
   isRoute,
+  paymentsTotal,
   type Route,
   type BudgetChange,
   type BudgetChangeKind,
@@ -151,14 +152,21 @@ async function sheetFor(projectFolderId: string): Promise<BudgetSheet | { ok: fa
   return (await loadBudget(projectFolderId)) ?? { ok: false, error: "This project has no budget yet.", status: 404 };
 }
 
-/** A number on a line, or on a whole group before its lines carry any.
- * The guide's own: nothing in code sets or changes it. */
+/** A number on a line (a group takes none: `refuseEntryTarget`). The
+ * guide's own: nothing in code sets or changes it. On a line of a group
+ * still carrying one number from before, it is that group's split, of
+ * this one line: the split row and the entry go in together, so there
+ * is never a saved state with both the group's number and a line's. */
 export async function saveEntry(input: Who & { target: string; amount: number; confidence: number; basis: Basis; note?: string; date?: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
   const values = { amount: input.amount, confidence: input.confidence, basis: input.basis, note: input.note, date: input.date ?? input.today };
   const bad = refuseEntryValues(values, input.today) ?? refuseEntryTarget(sheet, input.target);
   if (bad) return { ok: false, error: bad, status: 400 };
+  const parent = sheet.groups.find((g) => g.lines.some((l) => l.id === input.target));
+  if (parent?.carrying) {
+    return splitGroup({ projectFolderId: input.projectFolderId, authorHumanId: input.authorHumanId, today: input.today, groupId: parent.id, lines: [{ lineId: input.target, ...values }] });
+  }
   const note = (input.note ?? "").trim();
   return saved(
     await append(input.projectFolderId, input.authorHumanId, [
@@ -231,13 +239,55 @@ export async function addPayment(input: Who & { lineId: string; amount: number; 
 
 /** A line is closed out (nothing more is expected on it), or open
  * again. A mark and nothing else: the cost stays the guide's, the
- * payments stay what was paid, and neither has to match the other. */
-export async function closeOutLine(input: Who & { lineId: string; closedOut: boolean }): Promise<BudgetResult> {
+ * payments stay what was paid, and neither has to match the other.
+ *
+ * Closing can carry one payment (the rest of what was paid, said in
+ * the same breath): the payment and the mark are written together or
+ * not at all, so a refused payment never leaves the line closed. */
+export async function closeOutLine(input: Who & { lineId: string; closedOut: boolean; payment?: { amount: number; date?: string; note?: string; route: string }; under?: boolean }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
   const line = findLine(sheet, input.lineId);
   if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
   if (line.hidden) return { ok: false, error: `${line.name} is hidden on this project.`, status: 400 };
+  const pay = input.payment;
+  // Closed under its cost (Austin, 2026-12-15): the cost comes down to
+  // what was paid, at 100%, and the close row keeps the figure it came
+  // down from, so the total holds the saving and the line still says
+  // it came in under. One write, like a close with its payment.
+  if (input.under) {
+    if (!input.closedOut || pay) return { ok: false, error: "Closing a line under its cost is one thing on its own.", status: 400 };
+    if (line.closedOut) return { ok: false, error: `${line.name} is already closed out.`, status: 409 };
+    const cost = line.current;
+    // To the cent: payments are summed as floats.
+    const paid = Math.round(paymentsTotal(line) * 100) / 100;
+    if (!cost) return { ok: false, error: `${line.name} has no cost to come in under.`, status: 400 };
+    if (paid <= 0) return { ok: false, error: `Nothing is down as paid on ${line.name} yet.`, status: 400 };
+    if (Math.round(paid * 100) >= Math.round(cost.amount * 100)) return { ok: false, error: `${line.name} isn't under its cost.`, status: 400 };
+    return saved(
+      await append(input.projectFolderId, input.authorHumanId, [
+        // Dated no earlier than the cost it replaces (another writer's day can be a day ahead),
+        // or it would sort under that cost and change nothing. The cost's basis and note stand; a basis from before 2026-12-07 ("paid") can't be written again.
+        { kind: "entry", target: line.id, amount: paid, confidence: 1, basis: isEntryBasis(cost.basis) ? cost.basis : "invoice", date: cost.date > input.today ? cost.date : input.today, ...(cost.note ? { note: cost.note } : {}) },
+        { kind: "close", target: line.id, date: input.today, amount: cost.amount },
+      ]),
+    );
+  }
+  if (pay) {
+    if (!input.closedOut) return { ok: false, error: "A payment goes with closing a line out, not with opening it again.", status: 400 };
+    // Answering "ok" here would drop the payment without a word.
+    if (line.closedOut) return { ok: false, error: `${line.name} is already closed out. Add the payment on its own.`, status: 409 };
+    const date = pay.date ?? input.today;
+    const bad = refusePayment(sheet, line.id, { amount: pay.amount, date, note: pay.note, route: pay.route }, input.today);
+    if (bad) return { ok: false, error: bad, status: 400 };
+    const note = (pay.note ?? "").trim();
+    return saved(
+      await append(input.projectFolderId, input.authorHumanId, [
+        { kind: "payment", target: line.id, amount: pay.amount, date, route: pay.route as Route, ...(note ? { note } : {}) },
+        { kind: "close", target: line.id, date: input.today },
+      ]),
+    );
+  }
   if (line.closedOut === input.closedOut) return { ok: true };
   return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.closedOut ? "close" : "reopen", target: line.id, date: input.today }]));
 }

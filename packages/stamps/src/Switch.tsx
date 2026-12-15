@@ -13,9 +13,10 @@ type SwitchProps = {
 };
 
 /**
- * On or off, taking effect as it is flipped (Budget round, 2026-12-02:
- * "full cost of the home"). Use `Checkbox` for a choice that is saved
- * with a form, and a row of `Chip`s to pick one of several.
+ * On or off, taking effect as it is flipped. Made for the Budget
+ * (2026-12-02), which has used `Chip`s for its on/off states since
+ * 2026-12-15; nothing uses this just now. Use `Checkbox` for a choice
+ * that is saved with a form, and a row of `Chip`s to pick among several.
  */
 export function Switch({ checked, onChange, label, name, disabled, className }: SwitchProps) {
   return (
