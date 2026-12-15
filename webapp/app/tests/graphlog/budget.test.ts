@@ -69,7 +69,7 @@ const ON = { beyondBuild: true };
 const OFF = { beyondBuild: false };
 
 describe("the standard list", () => {
-  it("is 12 groups holding 34 lines, in the order a house goes together", () => {
+  it("is 13 groups holding 48 lines, in the order a house goes together", () => {
     expect(BUDGET_GROUPS.map((g) => g.name)).toEqual([
       "Nopal guide",
       "design and engineering",
@@ -77,6 +77,7 @@ describe("the standard list", () => {
       "site",
       "structure",
       "enclosure",
+      "cladding",
       "systems",
       "interiors",
       "outside",
@@ -84,7 +85,7 @@ describe("the standard list", () => {
       "taxes",
       "beyond the build",
     ]);
-    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(34);
+    expect(BUDGET_GROUPS.flatMap((g) => g.lines)).toHaveLength(48);
   });
 
   it("keeps what was saved on Nopal's one line when the list gave it two (2026-12-07)", () => {
@@ -158,7 +159,10 @@ describe("the standard list", () => {
     const groups = BUDGET_GROUPS.map((g) => g.id);
     const lines = BUDGET_GROUPS.flatMap((g) => g.lines.map((l) => l.id));
     expect(new Set([...groups, ...lines]).size).toBe(groups.length + lines.length);
-    for (const g of BUDGET_GROUPS) for (const l of g.lines) expect(l.id.startsWith(`${g.id}.`)).toBe(true);
+    // One line moved group and kept its id, so its saved rows stay: cladding's first line.
+    const moved = ["envelope.cladding"];
+    for (const g of BUDGET_GROUPS) for (const l of g.lines) expect(moved.includes(l.id) || l.id.startsWith(`${g.id}.`)).toBe(true);
+    expect(BUDGET_GROUPS.find((g) => g.id === "cladding")!.lines.map((l) => l.id)).toEqual(["envelope.cladding", "cladding.metal", "cladding.wood", "cladding.trim"]);
     for (const id of groups) expect(id).not.toContain(".");
   });
 
@@ -259,7 +263,7 @@ describe("a budget exists once a guide starts it", () => {
 
   it("starts as the standard list with every line empty, counting zero", () => {
     const sheet = budgetFromChanges([start()])!;
-    expect(sheet.groups).toHaveLength(12);
+    expect(sheet.groups).toHaveLength(13);
     expect(sheet.groups.flatMap((g) => g.lines).every((l) => l.current === null && !l.hidden)).toBe(true);
     expect(sheetSums(sheet, ON)).toEqual({ amount: 0, low: 0, high: 0 });
   });
@@ -536,7 +540,7 @@ describe("a line closed out", () => {
   });
 
   it("closes a group only when every line it shows is closed", () => {
-    const rows = [start(), entry("structure.foundation", 90000, 0.7), entry("structure.framing", 7500, 0.7), row("close", { target: "structure.foundation" })];
+    const rows = [start(), entry("structure.foundation", 90000, 0.7), entry("structure.framing", 7500, 0.7), row("hide", { target: "structure.masonry" }), row("hide", { target: "structure.steel" }), row("close", { target: "structure.foundation" })];
     expect(groupClosedOut(findGroup(budgetFromChanges(rows)!, "structure")!, ON)).toBe(false);
     expect(groupClosedOut(findGroup(budgetFromChanges([...rows, row("close", { target: "structure.framing" })])!, "structure")!, ON)).toBe(true);
     expect(groupClosedOut(findGroup(budgetFromChanges([...rows, row("hide", { target: "structure.framing" })])!, "structure")!, ON)).toBe(true);
@@ -699,7 +703,7 @@ describe("the sheet as of an earlier day", () => {
 
   it("is the standard list, empty, on a day before the budget began; and the sheet as it stands with no day", () => {
     const before = at("2026-01-01");
-    expect(before.groups).toHaveLength(12);
+    expect(before.groups).toHaveLength(13);
     expect(sheetSums(before, ON).amount).toBe(0);
     expect(budgetFromChanges(rows)).toEqual(budgetFromChanges(rows, {}));
     expect(findLine(budgetFromChanges(rows)!, "systems.hvac")!.closedOut).toBe(true);
@@ -759,7 +763,7 @@ describe("lines a project hides and adds", () => {
   it("a hidden line shows nothing and counts nothing, and keeps its history", () => {
     const sheet = budgetFromChanges(rows)!;
     const site = findGroup(sheet, "site")!;
-    expect(shownLines(site, ON).map((l) => l.id)).toEqual(["site.demo", "site.prep"]);
+    expect(shownLines(site, ON).map((l) => l.id)).toEqual(["site.demo", "site.demolition", "site.prep"]);
     expect(groupSums(site, ON).amount).toBe(60000);
     expect(findLine(sheet, "site.utilities")!.history).toHaveLength(1);
     expect(refuseEntryTarget(sheet, "site.utilities")).toMatch(/hidden/);

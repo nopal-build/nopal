@@ -243,7 +243,7 @@ function filingFor(f: CostFile, amount = f.amount): Filing {
  *   - payments by each route, with what they do to a line: one paid in
  *     full and closed out (Discovery and design), one closed out for
  *     less than its cost (Permits and fees, a saving), one paid past
- *     its yay! (Demo and remediation), one paid over its cost
+ *     its yay! (remediation, the old "demo and remediation"), one paid over its cost
  *     (Landscape), and one paid with no cost on the line (Site prep);
  *     the last three raise signals in a guide's pack;
  *   - a line beyond the build (Land and closing);
@@ -404,7 +404,7 @@ async function checkWalk(project: VaultFolder, people: { guide: Human; crafter: 
 
   // A document is on one line at most, and the database is what says so.
   const second = await post("guide", { act: "link", lineId: "systems.plumbing", fileId: id("trent-remediation-invoice.pdf") });
-  check("a second link for a linked document is refused, naming the line it is on", second.status === 409 && second.text.includes("demo and remediation"), `${second.status}`);
+  check("a second link for a linked document is refused, naming the line it is on", second.status === 409 && second.text.includes("remediation"), `${second.status}`);
   // Past the route and past `linkDocument`'s look: the CREATE alone. (The database helper logs the refusal below as a failed query.)
   const direct = await createBudgetLink({ projectFolderId: project._id, fileId: id("trent-remediation-invoice.pdf"), lineId: "systems.plumbing", authorHumanId: people.guide._id, vendor: "x", kind: "invoice" });
   check("the same link written straight to the table is refused by the record's id", direct === false);
