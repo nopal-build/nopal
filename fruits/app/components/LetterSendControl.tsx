@@ -14,7 +14,7 @@
 // form asked) is asked here: two buttons, the clients or the team, no
 // default and no list of people.
 import { useState } from "react";
-import { HOUSE_LABEL, type House } from "robustness-core/data/letterHouses";
+import { HOUSE_LABEL, houseLabel, type House, type HouseKey } from "robustness-core/data/letterHouses";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { localDateString } from "./TodayLog";
@@ -23,24 +23,27 @@ import { dayLabel } from "./dayLabel";
 // The question's two halves, so naming the house in the middle can't
 // drift from the words: `sendAsk` puts them together.
 export const SEND_ASK_VERB = "Send this letter";
-export const SEND_ASK_TAIL = "It goes in their mailbox on the project page as it is now. Nothing you change after reaches them until you send again.";
+export const SEND_ASK_TAIL = "It goes in their mailbox as it is now. Nothing you change after reaches them until you send again.";
 export const SEND_AGAIN_ASK_VERB = "Send the update";
 export const SEND_AGAIN_ASK_TAIL = "They see the letter as it is now, marked as updated, and their flag goes up again.";
 export const SEND_ASK = `${SEND_ASK_VERB}? ${SEND_ASK_TAIL}`;
 export const SEND_FOLLOWUP_MISSED = "Sent. Something that follows a send didn't finish; it's done again the next time you send.";
 export const SEND_AGAIN_ASK = `${SEND_AGAIN_ASK_VERB}? ${SEND_AGAIN_ASK_TAIL}`;
 
-/** The question before a send, naming the house when it is known. */
-export function sendAsk(again: boolean, house: House | null | undefined): string {
+/** The question before a send, naming the house when it is known: a
+ * side of the project by its own word, any other house by the label the
+ * server gave it (`toLabel`). */
+export function sendAsk(again: boolean, house: HouseKey | null | undefined, label?: string | null): string {
   const [verb, tail] = again ? [SEND_AGAIN_ASK_VERB, SEND_AGAIN_ASK_TAIL] : [SEND_ASK_VERB, SEND_ASK_TAIL];
-  return `${verb}${house ? ` to ${HOUSE_LABEL[house]}` : ""}? ${tail}`;
+  const named = label || houseLabel(house);
+  return `${verb}${named ? ` to ${named}` : ""}? ${tail}`;
 }
 
 /** `sentDate` is the sender's day (YYYY-MM-DD), null before the first
  * send. `toHouse` is where the letter goes when that is already decided;
  * `asksHouse` when the guide has to say (both absent on a page that
  * hasn't been told, which sends as before and lets the server refuse). */
-export type LetterSendState = { sentDate: string | null; sentCount: number; editedSinceSent: boolean; toHouse?: House | null; asksHouse?: boolean };
+export type LetterSendState = { sentDate: string | null; sentCount: number; editedSinceSent: boolean; toHouse?: HouseKey | null; toLabel?: string | null; asksHouse?: boolean };
 
 /** The page reads "edited since" once per load, and a letter's autosave
  * doesn't reload the page (`vault.tsx`), so a save that lands after the
@@ -57,8 +60,10 @@ export function LetterSendControl({ fileId, state, onSent }: { fileId: string; s
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // `to` is posted only when the guide picks a side here (`asksHouse`);
+  // otherwise the server already knows where the letter goes.
   const send = async (again: boolean, to: House | null) => {
-    if (!window.confirm(sendAsk(again, to))) return;
+    if (!window.confirm(sendAsk(again, to ?? state.toHouse, to ? null : state.toLabel))) return;
     setBusy(true);
     setError(null);
     try {
@@ -84,13 +89,14 @@ export function LetterSendControl({ fileId, state, onSent }: { fileId: string; s
   };
 
   const note = { color: semanticColors.textSubtle } as const;
+  const toWords = state.toLabel || houseLabel(state.toHouse);
   const sendWord = state.sentDate ? "Send again" : "Send";
   return (
     <span className={textSize.xs} style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 8 }} data-letter-send data-sent={state.sentDate ? (state.editedSinceSent ? "edited" : "sent") : "never"}>
       {state.sentDate && (
         <span style={note}>
           {state.editedSinceSent ? "Edited since you sent it" : `Sent ${dayLabel(state.sentDate)}${state.sentCount > 1 ? ", updated" : ""}`}
-          {state.toHouse && !state.editedSinceSent && <span data-sent-to>{` to ${HOUSE_LABEL[state.toHouse]}`}</span>}
+          {state.toHouse && !state.editedSinceSent && <span data-sent-to>{` to ${toWords}`}</span>}
         </span>
       )}
       {(!state.sentDate || state.editedSinceSent) &&
@@ -106,12 +112,12 @@ export function LetterSendControl({ fileId, state, onSent }: { fileId: string; s
           // sentence: "Send to the clients" (Austin, 2026-11-05). Kept
           // together on one line.
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-            <button type="button" className="vault-toolbar-btn" disabled={busy} onClick={() => void send(!!state.sentDate, state.toHouse ?? null)} data-send-button>
+            <button type="button" className="vault-toolbar-btn" disabled={busy} onClick={() => void send(!!state.sentDate, null)} data-send-button>
               {sendWord}
             </button>
             {state.toHouse && (
               <span style={note} data-send-to-note>
-                to {HOUSE_LABEL[state.toHouse]}
+                to {toWords}
               </span>
             )}
           </span>

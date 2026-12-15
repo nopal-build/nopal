@@ -69,13 +69,13 @@ describe("resolveSharedLetter", () => {
   it("finds a shared markdown file in a Letters folder of a live project", async () => {
     const found = await resolveSharedLetter("shared1");
     expect(found?.file._id).toBe("shared1");
-    expect(found?.project._id).toBe("proj");
+    expect(found?.project?._id).toBe("proj");
   });
 
   it("finds one in a folder still stored as `deliverables`, so a link from before the rename keeps answering", async () => {
     const found = await resolveSharedLetter("legacy1");
     expect(found?.file._id).toBe("legacy1");
-    expect(found?.project._id).toBe("proj");
+    expect(found?.project?._id).toBe("proj");
   });
 
   it("is nothing when the link is off, the file sits outside Letters, the project is trashed, or the id is unknown", async () => {

@@ -41,13 +41,18 @@ import { resolveLetterForWriter, sentCopyOf, type LetterWriterKind } from "./let
 import { deleteFileRef } from "./vault.server";
 import type { FileRef, VaultFolder } from "./vault.types";
 
-/** The letter, when this person may write it at its project's desk.
- * `project` is the project an address names, and the letter has to be in
- * it; a caller with no address (the delete, by the letter's own id)
- * passes null and the letter's own project is the one asked about. */
-export async function resolveLetterAtDesk(project: Pick<VaultFolder, "_id"> | null, fileId: string | undefined, user: Pick<Human, "_id" | "role">): Promise<{ file: FileRef; writer: LetterWriterKind } | null> {
+/** Which desk an address names: a project's (its folder), or an
+ * Organization's (`/org/letter/:fileId`, 2026-12-14). */
+export type DeskAddress = Pick<VaultFolder, "_id"> | { orgId: string };
+
+/** The letter, when this person may write it at its desk. `at` is the
+ * desk an address names, and the letter has to live there; a caller with
+ * no address (the delete, by the letter's own id) passes null and the
+ * letter's own place is the one asked about. */
+export async function resolveLetterAtDesk(at: DeskAddress | null, fileId: string | undefined, user: Pick<Human, "_id" | "role">): Promise<{ file: FileRef; writer: LetterWriterKind } | null> {
   const mine = fileId ? await resolveLetterForWriter(fileId, user) : null;
-  if (!mine || (project && mine.project._id !== project._id)) return null;
+  if (!mine) return null;
+  if (at && "orgId" in at ? !(mine.place.kind === "org" && mine.place.orgId === at.orgId) : at && mine.project?._id !== at._id) return null;
   return { file: mine.file, writer: mine.writer };
 }
 
@@ -58,8 +63,8 @@ export type LetterWritingPage = { file: FileRef; writer: LetterWriterKind; brief
 
 /** What the writing page is handed, or null for anyone `resolveLetterAtDesk`
  * refuses. */
-export async function letterWritingFor(project: Pick<VaultFolder, "_id">, fileId: string | undefined, user: Pick<Human, "_id" | "role">): Promise<LetterWritingPage | null> {
-  const mine = await resolveLetterAtDesk(project, fileId, user);
+export async function letterWritingFor(at: DeskAddress, fileId: string | undefined, user: Pick<Human, "_id" | "role">): Promise<LetterWritingPage | null> {
+  const mine = await resolveLetterAtDesk(at, fileId, user);
   if (!mine) return null;
   return { file: mine.file, writer: mine.writer, brief: await getLetterBriefForPage(mine.file._id), send: await letterSendStateFor(mine.file) };
 }

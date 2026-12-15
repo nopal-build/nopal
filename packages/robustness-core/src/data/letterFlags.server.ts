@@ -60,6 +60,19 @@ export async function lowerLetterFlag(letterFileId: string, humanId: string): Pr
   await remove(TABLE, letterFlagId(letterFileId, humanId));
 }
 
+/** Which of these letters this person has a flag up for, wherever the
+ * letters live (a project, or an Organization's Letters folder). Only
+ * ever asked about the viewer themself. */
+export async function flaggedAmong(humanId: string, letterFileIds: readonly string[]): Promise<Set<string>> {
+  if (letterFileIds.length === 0) return new Set();
+  await ensureTable();
+  const result = await query<[{ letter_file_id: string }[]]>(
+    `SELECT letter_file_id FROM ${TABLE} WHERE human_id = $humanId AND letter_file_id IN $ids`,
+    { humanId, ids: [...letterFileIds] },
+  );
+  return new Set((result?.[0] ?? []).map((r) => r.letter_file_id));
+}
+
 /** The letters on a project this person has a flag up for. Only ever
  * asked about the viewer themself. */
 export async function flaggedLetterIds(projectFolderId: string, humanId: string): Promise<Set<string>> {

@@ -1,6 +1,9 @@
 // app/routes/org.tsx
 //
-// The Org tab: the meetings coming up (booked through a scheduler's page,
+// The Org tab: the Organization's Letters at the top (2026-12-14: what
+// reached it or a team in it, what it sent, the viewer's own drafts, and
+// New letter for its Guides; `OrgLetters`, `orgLettersFor`), then the
+// meetings coming up (booked through a scheduler's page,
 // `schedule.$schedulerId.tsx`; listed and cancelled by
 // `meetings.server.ts`), observed holidays, and named "meeting
 // schedulers" built from one or more people's own "professor's hours"
@@ -27,7 +30,7 @@
 // `requireOrgAccess` below. The nav tab itself (`AppLayout.tsx`'s
 // `showOrg`) uses the identical rule, fed by `navFor`'s `orgGuide` flag,
 // so the tab and the page can't drift apart.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, redirect, useFetcher, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
@@ -39,10 +42,13 @@ import {
   setOrganizationHolidays,
   setOrganizationMemberRole,
   setOrganizationSchedulers,
+  setOrganizationTeams,
+  withoutHuman,
   organizationOf,
   NOPAL_ORGANIZATION_ID,
   type MeetingScheduler,
   type OrganizationHoliday,
+  type OrganizationTeam,
 } from "robustness-core/data/organizations.server";
 import {
   durationLabel,
@@ -70,11 +76,18 @@ import { Checkbox } from "stamps/Checkbox";
 import { Select, type SelectOption } from "stamps/Select";
 import { Badge } from "stamps/Badge";
 import { Modal } from "stamps/Modal";
+import { Grid } from "stamps/Grid";
+import { CircleButton, RemoveIcon } from "stamps/CircleButton";
+import { ActionBar, ActionBarButton, ActionBarGroup } from "stamps/ActionBar";
 import { button } from "stamps/button.css";
 import { textSize } from "stamps/typography.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { ORG_TERM, ORG_TERM_SHORT } from "../data/orgBranding";
+import { orgLettersFor } from "robustness-core/data/orgLetters.server";
+import { orgAddressBook } from "robustness-core/data/letterHouses.server";
+import { OrgLetters } from "../components/OrgLetters";
+import { orgLetterDeskPath } from "../components/letterPaths";
 
 const DEFAULT_TITLE_NAME = ORG_TERM_SHORT;
 
@@ -127,6 +140,8 @@ type PotentialClient = {
 const MEMBERS_BOX_MAX_HEIGHT = 360;
 const MEETINGS_BOX_MAX_HEIGHT = 460;
 type SchedulerView = { id: string; name: string; members: OrgMember[]; settings: SchedulerSettings };
+/** A team as the Guides card reads it: its Guides, by id, in name order. */
+type TeamView = { id: string; name: string; memberIds: string[] };
 
 function asOrgMember(human: Human, role: Group): OrgMember {
   return { id: human._id, name: human.name || human.email, email: human.email, role };
@@ -175,6 +190,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
         .map((h) => ({ value: h._id, label: h.name ? `${h.name} (${h.email})` : h.email }))
         .sort((a, b) => a.label.localeCompare(b.label));
 
+      // Only Guides are drawn on a team; an id left behind by someone no
+      // longer a Guide (or no longer here) is skipped, never shown.
+      const teams: TeamView[] = (organization?.teams ?? []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        memberIds: guides.filter((g) => t.humanIds.includes(g.id)).map((g) => g.id),
+      }));
+
       const schedulers: SchedulerView[] = (organization?.schedulers ?? []).map((s) => ({
         settings: schedulerSettings(s),
         id: s.id,
@@ -184,6 +207,13 @@ export async function loader({ request }: LoaderFunctionArgs) {
           .filter((h): h is Human => !!h)
           .map((h) => asOrgMember(h, roleByHumanId.get(h._id) ?? "Client")),
       }));
+
+      // The Letters section (2026-12-14): what reached the Organization or a
+      // team the viewer is on, what it sent, and the viewer's own drafts
+      // there (`orgLettersFor`); and where a new one may go and come from,
+      // for its Guides (`orgAddressBook`, empty for anyone else).
+      const orgLetters = await orgLettersFor(organizationId, user._id, orgLetterDeskPath);
+      const letterBook = await orgAddressBook(organizationId, user._id);
 
       // `null` when they couldn't be read: the page says so, rather than "none".
       const meetings = await upcomingMeetings(user).catch((err) => {
@@ -221,8 +251,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
         tab,
         clients,
         guides,
+        teams,
         addGuideCandidates,
         schedulers,
+        orgLetters,
+        letterTo: letterBook.to.map(({ key, label }) => ({ key, label })),
+        letterFrom: letterBook.from.map(({ key, label }) => ({ key, label })),
       };
     },
   );
@@ -241,6 +275,10 @@ type ActionResult =
         | "update-scheduler-settings"
         | "add-guide"
         | "remove-guide"
+        | "create-team"
+        | "delete-team"
+        | "add-team-member"
+        | "remove-team-member"
         | "cancel-meeting";
     }
   | { ok: false; intent: string; error: string };
@@ -364,16 +402,47 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     const role: Group = intent === "add-guide" ? "Guide" : "Client";
     await setOrganizationMemberRole(humanId, role, organizationId);
     if (intent === "remove-guide") {
-      // Keeps "only Guides are on a scheduler" true going forward — a
-      // demoted Guide would otherwise linger on any scheduler they were
+      // Keeps "only Guides are on a scheduler (or a team)" true going
+      // forward — a demoted Guide would otherwise linger on any they were
       // already added to.
       const organization = await getOrganization(organizationId);
-      const schedulers = (organization?.schedulers ?? []).map((s) => ({
-        ...s,
-        humanIds: s.humanIds.filter((id) => id !== humanId),
-      }));
-      await setOrganizationSchedulers(schedulers, organizationId);
+      await setOrganizationSchedulers(withoutHuman(organization?.schedulers ?? [], humanId), organizationId);
+      if (organization?.teams?.length) await setOrganizationTeams(withoutHuman(organization.teams, humanId), organizationId);
     }
+    return { ok: true, intent };
+  }
+
+  if (intent === "create-team" || intent === "delete-team" || intent === "add-team-member" || intent === "remove-team-member") {
+    // Teams are managed by whoever manages the Guides (an admin, the same
+    // rule as `add-guide`); every other Guide sees them read-only.
+    if (!isStaff(user)) return { ok: false, intent, error: "Only an admin can change teams" };
+    const organization = await getOrganization(organizationId);
+    const current = organization?.teams ?? [];
+    let teams: OrganizationTeam[];
+    if (intent === "create-team") {
+      const name = String(form.get("name") ?? "").trim();
+      if (!name) return { ok: false, intent, error: "Name the team" };
+      if (current.some((t) => t.name.toLowerCase() === name.toLowerCase())) return { ok: false, intent, error: "There's already a team by that name" };
+      teams = [...current, { id: newRecordId(), name, humanIds: [] }];
+    } else {
+      const id = String(form.get("id") ?? "");
+      if (!current.some((t) => t.id === id)) return { ok: false, intent, error: "That team isn't here anymore" };
+      if (intent === "delete-team") {
+        teams = current.filter((t) => t.id !== id);
+      } else {
+        const humanId = String(form.get("humanId") ?? "");
+        if (!humanId) return { ok: false, intent, error: "Pick a Guide" };
+        if (intent === "add-team-member" && (await getOrganizationRole(humanId, organizationId)) !== "Guide") {
+          return { ok: false, intent, error: "Only a Guide can be on a team" };
+        }
+        teams = current.map((t) => {
+          if (t.id !== id) return t;
+          const rest = t.humanIds.filter((h) => h !== humanId);
+          return { ...t, humanIds: intent === "add-team-member" ? [...rest, humanId] : rest };
+        });
+      }
+    }
+    await setOrganizationTeams(teams, organizationId);
     return { ok: true, intent };
   }
 
@@ -787,45 +856,21 @@ function SchedulerCard({ scheduler, guides }: { scheduler: SchedulerView; guides
   );
 }
 
-/** One row of the Members box: name/email, their role as a `Badge`, and
- * — for an admin viewing a current Guide (the Guides tab) — a "Remove as
- * Guide" action right there inline. `action`'s own `remove-guide`
- * re-checks `isStaff` regardless of whether this button is even
- * rendered. */
-function MemberRow({ member, isAdmin }: { member: OrgMember; isAdmin: boolean }) {
-  const fetcher = useFetcher<typeof action>();
-  const pending = fetcher.state !== "idle";
+/** One row of the Clients tab: name/email and their role as a `Badge`
+ * (a Crafter or Observer is listed here too, so the badge says which). */
+function MemberRow({ member }: { member: OrgMember }) {
   return (
     <Cluster gap={3} align="center" style={{ justifyContent: "space-between" }}>
       <NameAndEmail name={member.name} email={member.email} />
-      <Cluster gap={3} align="center">
-        <Badge variant={member.role === "Guide" ? "accent" : "neutral"}>{member.role}</Badge>
-        {isAdmin && member.role === "Guide" && (
-          <fetcher.Form
-            method="post"
-            onSubmit={(e) => {
-              if (!window.confirm(`Remove ${member.name} as a Guide? They'll come off every meeting scheduler too.`)) e.preventDefault();
-            }}
-          >
-            <input type="hidden" name="intent" value="remove-guide" />
-            <input type="hidden" name="humanId" value={member.id} />
-            <button type="submit" className={`${button({ variant: "quiet" })} ${textSize.xs}`} disabled={pending}>
-              Remove as Guide
-            </button>
-          </fetcher.Form>
-        )}
-      </Cluster>
+      <Badge variant="neutral">{member.role}</Badge>
     </Cluster>
   );
 }
 
-/** One tab's worth of current org members (Clients or Guides) — between
- * them they directly answer "it's not clear who is currently a part of
- * an organization", and (for an admin) the Guides tab doubles as where a
- * Guide gets removed; adding one happens from the "Add a Guide" link
- * under the Guides list (a modal), since it can name someone not on
- * either list at all yet. */
-function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: boolean }) {
+/** The Clients tab: every org member who isn't a Guide — with the Guides
+ * tab, it directly answers "it's not clear who is currently a part of an
+ * organization". */
+function MembersList({ members }: { members: OrgMember[] }) {
   if (members.length === 0) {
     return (
       <p className={subtleText} style={subtle}>
@@ -836,8 +881,263 @@ function MembersList({ members, isAdmin }: { members: OrgMember[]; isAdmin: bool
   return (
     <Stack gap={2}>
       {members.map((m) => (
-        <MemberRow key={m.id} member={m} isAdmin={isAdmin} />
+        <MemberRow key={m.id} member={m} />
       ))}
+    </Stack>
+  );
+}
+
+/** A quiet × that asks before it posts `fields` to this page's action:
+ * subtle at rest, red when reached for (`CircleButton`'s `quietRed`). */
+function ConfirmRemove({ label, ask, fields }: { label: string; ask: string; fields: Record<string, string> }) {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  return (
+    <fetcher.Form
+      method="post"
+      onSubmit={(e) => {
+        if (!window.confirm(ask)) e.preventDefault();
+      }}
+    >
+      {Object.entries(fields).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <CircleButton type="submit" variant="quietRed" size={28} aria-label={label} title={label} disabled={pending}>
+        <RemoveIcon />
+      </CircleButton>
+    </fetcher.Form>
+  );
+}
+
+/** One Guide, given room: name, email, and the teams they're on, with
+ * space to grow. `remove` is the × in its corner, when the viewer may
+ * use it (removing them as a Guide, or off the team being looked at). */
+function GuideCard({ guide, teamNames, remove }: { guide: OrgMember; teamNames: string[]; remove?: ReactNode }) {
+  return (
+    <div className={`${surfaceBorderOnly} ${sprinkles({ p: 4 })}`} data-guide={guide.id}>
+      <Cluster gap={2} align="flex-start" wrap={false} style={{ justifyContent: "space-between" }}>
+        <Stack gap={1} style={{ minWidth: 0 }}>
+          <span className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`}>{guide.name}</span>
+          {guide.name !== guide.email && (
+            <span className={textSize.xs} style={{ ...subtle, overflowWrap: "anywhere" }}>
+              {guide.email}
+            </span>
+          )}
+          {teamNames.length > 0 && (
+            <Cluster gap={1.5} className={sprinkles({ mt: 1.5 })}>
+              {teamNames.map((name) => (
+                <Badge key={name} variant="accent">
+                  {name}
+                </Badge>
+              ))}
+            </Cluster>
+          )}
+        </Stack>
+        {remove}
+      </Cluster>
+    </div>
+  );
+}
+
+const GUIDE_CARD_MIN_WIDTH = 260;
+
+/** Adds one of the org's Guides to a team, from those not on it yet. */
+function AddTeamMemberForm({ teamId, options }: { teamId: string; options: SelectOption[] }) {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  const [humanId, setHumanId] = useState("");
+  const result = fetcher.data?.intent === "add-team-member" ? fetcher.data : null;
+  const error = result && !result.ok ? result.error : null;
+  useEffect(() => {
+    if (result?.ok) setHumanId("");
+  }, [result]);
+  if (options.length === 0) return null;
+  return (
+    <fetcher.Form method="post">
+      <input type="hidden" name="intent" value="add-team-member" />
+      <input type="hidden" name="id" value={teamId} />
+      <Cluster gap={2} align="center">
+        <div style={{ flex: "1 1 220px" }}>
+          <Select
+            label="Guide"
+            hideLabel
+            size="small"
+            name="humanId"
+            value={humanId}
+            onChange={(e) => setHumanId(e.target.value)}
+            placeholder="Add a Guide…"
+            options={options}
+          />
+        </div>
+        <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={pending || !humanId}>
+          Add
+        </button>
+      </Cluster>
+      {error && (
+        <p className={`${textSize.xs} ${sprinkles({ mt: 1.5 })}`} style={subtle}>
+          {error}
+        </p>
+      )}
+    </fetcher.Form>
+  );
+}
+
+function CreateTeamForm() {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.state !== "idle";
+  const result = fetcher.data?.intent === "create-team" ? fetcher.data : null;
+  const error = result && !result.ok ? result.error : null;
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (result?.ok) formRef.current?.reset();
+  }, [result]);
+  return (
+    <fetcher.Form method="post" ref={formRef}>
+      <input type="hidden" name="intent" value="create-team" />
+      <Cluster gap={2} align="center">
+        <div style={{ flex: "1 1 220px" }}>
+          <Input size="small" label="Team name" hideLabel name="name" placeholder="e.g. Leadership" required />
+        </div>
+        <button type="submit" className={button({ variant: "secondary", size: "compact" })} disabled={pending}>
+          New team
+        </button>
+      </Cluster>
+      {error && (
+        <p className={`${textSize.xs} ${sprinkles({ mt: 1.5 })}`} style={subtle}>
+          {error}
+        </p>
+      )}
+    </fetcher.Form>
+  );
+}
+
+const sectionHeading = `${textSize.sm} ${sprinkles({ fontWeight: "bold", m: 0 })}`;
+
+/** The Guides tab. Two ways to look: every Guide, each with the teams
+ * they're on; or by team, each team with its Guides and then whoever is
+ * on none. Whoever manages Guides (an admin: `manages`) removes a Guide
+ * from the first view and runs the teams from the second; everyone else
+ * sees both read-only. `action` re-checks every change regardless. */
+function GuidesPanel({ guides, teams, manages }: { guides: OrgMember[]; teams: TeamView[]; manages: boolean }) {
+  const [view, setView] = useState<"all" | "teams">(teams.length > 0 ? "teams" : "all");
+  const guideById = new Map(guides.map((g) => [g.id, g]));
+  const teamNamesOf = (guideId: string, except?: string) => teams.filter((t) => t.id !== except && t.memberIds.includes(guideId)).map((t) => t.name);
+  const onNoTeam = guides.filter((g) => !teams.some((t) => t.memberIds.includes(g.id)));
+
+  if (guides.length === 0) {
+    return (
+      <p className={subtleText} style={subtle}>
+        None yet.
+      </p>
+    );
+  }
+
+  const removeAsGuide = (g: OrgMember) =>
+    manages ? (
+      <ConfirmRemove
+        label={`Remove ${g.name} as a Guide`}
+        ask={`Remove ${g.name} as a Guide? They'll come off every team and meeting scheduler too.`}
+        fields={{ intent: "remove-guide", humanId: g.id }}
+      />
+    ) : undefined;
+
+  return (
+    <Stack gap={5}>
+      {(teams.length > 0 || manages) && (
+        <ActionBar>
+          <ActionBarGroup>
+            <ActionBarButton aria-label="Every Guide" active={view === "all"} onClick={() => setView("all")}>
+              All Guides
+            </ActionBarButton>
+            <ActionBarButton aria-label="Guides by team" active={view === "teams"} onClick={() => setView("teams")}>
+              By team
+            </ActionBarButton>
+          </ActionBarGroup>
+        </ActionBar>
+      )}
+
+      {view === "all" ? (
+        <Grid gap={3} minColumnWidth={GUIDE_CARD_MIN_WIDTH}>
+          {guides.map((g) => (
+            <GuideCard key={g.id} guide={g} teamNames={teamNamesOf(g.id)} remove={removeAsGuide(g)} />
+          ))}
+        </Grid>
+      ) : (
+        <Stack gap={6}>
+          {teams.length === 0 && (
+            <p className={subtleText} style={subtle}>
+              No teams yet.
+            </p>
+          )}
+          {teams.map((t) => {
+            const options: SelectOption[] = guides.filter((g) => !t.memberIds.includes(g.id)).map((g) => ({ value: g.id, label: g.name }));
+            return (
+              <section key={t.id} aria-label={t.name} data-team={t.id}>
+                <Stack gap={3}>
+                  <Cluster gap={2} align="center" style={{ justifyContent: "space-between" }}>
+                    <Cluster gap={2} align="baseline">
+                      <h3 className={sectionHeading}>{t.name}</h3>
+                      <span className={textSize.xs} style={subtle}>
+                        {t.memberIds.length === 1 ? "1 Guide" : `${t.memberIds.length} Guides`}
+                      </span>
+                    </Cluster>
+                    {manages && (
+                      <ConfirmRemove
+                        label={`Delete the ${t.name} team`}
+                        ask={`Delete the ${t.name} team? Its Guides stay Guides.`}
+                        fields={{ intent: "delete-team", id: t.id }}
+                      />
+                    )}
+                  </Cluster>
+                  {t.memberIds.length === 0 ? (
+                    <p className={subtleText} style={subtle}>
+                      Nobody on it yet.
+                    </p>
+                  ) : (
+                    <Grid gap={3} minColumnWidth={GUIDE_CARD_MIN_WIDTH}>
+                      {t.memberIds.map((id) => {
+                        const g = guideById.get(id)!;
+                        return (
+                          <GuideCard
+                            key={id}
+                            guide={g}
+                            teamNames={teamNamesOf(id, t.id)}
+                            remove={
+                              manages ? (
+                                <ConfirmRemove
+                                  label={`Take ${g.name} off ${t.name}`}
+                                  ask={`Take ${g.name} off ${t.name}? They stay a Guide.`}
+                                  fields={{ intent: "remove-team-member", id: t.id, humanId: id }}
+                                />
+                              ) : undefined
+                            }
+                          />
+                        );
+                      })}
+                    </Grid>
+                  )}
+                  {manages && <AddTeamMemberForm teamId={t.id} options={options} />}
+                </Stack>
+              </section>
+            );
+          })}
+          {teams.length > 0 && onNoTeam.length > 0 && (
+            <section aria-label="Not on a team">
+              <Stack gap={3}>
+                <h3 className={sectionHeading} style={subtle}>
+                  Not on a team
+                </h3>
+                <Grid gap={3} minColumnWidth={GUIDE_CARD_MIN_WIDTH}>
+                  {onNoTeam.map((g) => (
+                    <GuideCard key={g.id} guide={g} teamNames={[]} />
+                  ))}
+                </Grid>
+              </Stack>
+            </section>
+          )}
+          {manages && <CreateTeamForm />}
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -954,7 +1254,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, addGuideCandidates, schedulers } =
+  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, teams, addGuideCandidates, schedulers, orgLetters, letterTo, letterFrom } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -977,6 +1277,8 @@ export default function Org() {
             </Stack>
           </Modal>
 
+          <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} />
+
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Upcoming meetings</h2>
             {/* Scrolls past about five meetings, so a full week doesn't bury the rest of the page. */}
@@ -997,12 +1299,15 @@ export default function Org() {
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Members</h2>
-            <CardTabs tabs={MEMBERS_TABS} active={tab} label="Members" maxHeight={MEMBERS_BOX_MAX_HEIGHT}>
+            {/* The Guides card isn't capped: there are few Guides, and each is given room. */}
+            <CardTabs tabs={MEMBERS_TABS} active={tab} label="Members" maxHeight={tab === "guides" ? undefined : MEMBERS_BOX_MAX_HEIGHT}>
               <Stack gap={4}>
                 {tab === "potential" ? (
                   <PotentialClientsList people={potentialClients} meetingsUnread={meetings === null} />
+                ) : tab === "guides" ? (
+                  <GuidesPanel guides={guides} teams={teams} manages={isAdmin} />
                 ) : (
-                  <MembersList members={tab === "guides" ? guides : clients} isAdmin={isAdmin} />
+                  <MembersList members={clients} />
                 )}
                 {/* A link, not a header button: adding a Guide is rare. */}
                 {tab === "guides" && isAdmin && (

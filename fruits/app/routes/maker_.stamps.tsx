@@ -45,7 +45,7 @@ import { Chip } from "stamps/Chip";
 import { Input } from "stamps/Input";
 import { Checkbox } from "stamps/Checkbox";
 import { CopyField } from "stamps/CopyField";
-import { CircleButton } from "stamps/CircleButton";
+import { CircleButton, RemoveIcon } from "stamps/CircleButton";
 import { HamburgerNeqIcon } from "stamps/HamburgerNeqIcon";
 import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
@@ -955,6 +955,26 @@ function IconsSection() {
               <LabeledCard label="MoreIcon — stamps/MoreMenu">
                 An oversized "•••" — MoreMenu's default trigger glyph,
                 bigger and bolder than a typed ellipsis character.
+              </LabeledCard>
+            </Stack>
+          </Surface>
+
+          <Surface className={sprinkles({ p: 5 })}>
+            <Stack gap={3}>
+              <Cluster gap={3}>
+                <CircleButton variant="quietRed" size={28} aria-label="Remove (quietRed, decorative)">
+                  <RemoveIcon />
+                </CircleButton>
+                <CircleButton variant="red" size={28} aria-label="Remove (red, decorative)">
+                  <RemoveIcon />
+                </CircleButton>
+              </Cluster>
+              <LabeledCard label="RemoveIcon — stamps/CircleButton">
+                A plain "×" in <Code>currentColor</Code>. Hover each:{" "}
+                <Code>variant="quietRed"</Code> (left) stays subtle until
+                it's reached for, then turns red, for a remove that sits in
+                a list row (the Org page's Guides);{" "}
+                <Code>variant="red"</Code> (right) is red at rest too.
               </LabeledCard>
             </Stack>
           </Surface>

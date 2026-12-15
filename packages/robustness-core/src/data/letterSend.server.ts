@@ -25,12 +25,12 @@
 import { merge } from "./generic.server";
 import { markDate } from "./graphLogMarks.server";
 import { raiseLetterFlags } from "./letterFlags.server";
-import { flagRecipients, houseAtSend, housesOf, mayWriteLetter, projectHasClients, sendAsksForHouse, type House } from "./letterHouses";
-import { houseMembers, houseOfActor } from "./letterHouses.server";
+import { addressedTo, flagRecipients, HOUSE_NOT_CHOSEN, houseAtSend, houseLabel, housesOf, isHouse, isHouseKey, mayWriteLetter, orgHouseKey, projectHasClients, sendAsksForHouse, type HouseKey } from "./letterHouses";
+import { houseMemberIds, houseMembers, houseNames, houseOfActor, letterPlace, mayWriteOrgLetter, placeIsClosed, type LetterPlace } from "./letterHouses.server";
 import { enqueueLetterPdfIfSent } from "./letterPdf.server";
 import { syncLettersProjection } from "./letterSync.server";
 import { landTalkThrough } from "./outline.server";
-import { contentFingerprint, isMarkdownFileName, letterEditedSinceSent, letterHome, letterSendRefusal, letterViewerOf, sentCopyOf, type LetterRefusal } from "./letters.server";
+import { contentFingerprint, isMarkdownFileName, letterEditedSinceSent, letterSendRefusal, letterViewerOf, sentCopyOf, type LetterRefusal } from "./letters.server";
 import { getProjectRole } from "./projectSharing.server";
 import type { Human } from "./humans.server";
 import type { FileRef } from "./vault.types";
@@ -38,7 +38,7 @@ import type { FileRef } from "./vault.types";
 /** `missed`: what follows a send that did not finish this time (the
  * flags, the graph's copy, the talk-through, the PDF). The letter is
  * sent regardless, and each is done again at the next send. */
-export type SendLetterResult = { ok: true; sentAt: string; count: number; toHouse: House; missed: SendFollowUp[] } | ({ ok: false } & LetterRefusal);
+export type SendLetterResult = { ok: true; sentAt: string; count: number; toHouse: HouseKey; missed: SendFollowUp[] } | ({ ok: false } & LetterRefusal);
 export type SendFollowUp = "flags" | "projection" | "talk" | "pdf";
 
 /** The only writer of a letter's sent fields and its two houses, and of
@@ -67,17 +67,11 @@ export type SendFollowUp = "flags" | "projection" | "talk" | "pdf";
  * receiving house now, except whoever is sending and whoever it is from.
  * Every send raises them, so a send again tells its readers. */
 export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileRef, input: { date?: string; toHouse?: unknown } = {}): Promise<SendLetterResult> {
-  const home = await letterHome(file);
-  const role = home ? await getProjectRole(home.project, actor._id) : null;
-  const members = home ? await houseMembers(home.project) : [];
-  const refusal = letterSendRefusal({ writes: mayWriteLetter(letterViewerOf(actor._id, role), file, members), inLetters: !!home, isMarkdown: isMarkdownFileName(file.name) });
-  if (refusal || !home) return { ok: false, ...(refusal ?? { status: 400, error: "Only a file in the project's Letters folder can be sent" }) };
-
-  // Whoever may send is a Guide on the project (the guides' house) or a
-  // client (theirs).
-  const senderHouse = houseOfActor(actor, role) ?? "guides";
-  const decided = houseAtSend({ current: file, senderHouse, projectHasClients: projectHasClients(members), asked: input.toHouse });
-  if (!decided.ok) return decided;
+  const place = await letterPlace(file);
+  if (!place || placeIsClosed(place)) return { ok: false, status: 400, error: "Only a file in a Letters folder can be sent" };
+  const decision = place.kind === "org" ? await orgSendDecision(actor, file, place) : await projectSendDecision(actor, file, place, input.toHouse);
+  if (!decision.ok) return decision;
+  const { senderHouse, toHouse, members } = decision;
   const kept = housesOf(file);
   const fromHumanId = kept?.fromHumanId ?? file.from_human_id ?? file.sent_by_human_id ?? actor._id;
 
@@ -98,7 +92,7 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
     // send it has.
     ...(file.first_sent_at ? {} : { first_sent_at: before?.at ?? sentAt }),
     // Once: a letter that has its houses is sent again without them.
-    ...(kept ? {} : { from_human_id: fromHumanId, from_house: senderHouse, to_house: decided.toHouse }),
+    ...(kept ? {} : { from_human_id: fromHumanId, from_house: senderHouse, to_house: toHouse }),
   };
   await merge("file_refs", file._id, sent);
   const after: FileRef = { ...file, ...sent };
@@ -118,41 +112,83 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
       console.error(`[letters] after sending letter ${file._id}, ${what} did not finish:`, err);
     }
   };
-  await follow("flags", () =>
+  const except = [actor._id, fromHumanId];
+  await follow("flags", async () =>
     raiseLetterFlags({
       letterFileId: file._id,
-      projectFolderId: home.project._id,
-      humanIds: flagRecipients(members, decided.toHouse, [actor._id, fromHumanId]),
+      // Where the letter lives: its project, or its Organization's Letters folder.
+      projectFolderId: place.kind === "project" ? place.project._id : place.folder._id,
+      humanIds: isHouse(toHouse) ? flagRecipients(members, toHouse, except) : [...new Set(await houseMemberIds(toHouse, place))].filter((id) => !except.includes(id)),
       at: sentAt,
     }),
   );
-  await follow("projection", () => syncLettersProjection(home.project));
-  // What was said toward this letter goes on the record with it, as its
-  // speaker's words, once.
-  await follow("talk", () => landTalkThrough(home.project, file._id, sent.sent_date));
+  // A project's letter goes on that project's record. An Organization's
+  // letter has no project graph or daily Card to land on.
+  if (place.kind === "project") {
+    await follow("projection", () => syncLettersProjection(place.project));
+    // What was said toward this letter goes on the record with it, as its
+    // speaker's words, once.
+    await follow("talk", () => landTalkThrough(place.project, file._id, sent.sent_date));
+  }
   // The PDF is of the sent copy, made when the link is on and after each
   // send while it is (`letterPdf.server.ts`).
   await follow("pdf", () => enqueueLetterPdfIfSent(after));
-  return { ok: true, sentAt, count: sent.sent_count, toHouse: decided.toHouse, missed };
+  return { ok: true, sentAt, count: sent.sent_count, toHouse, missed };
+}
+
+type SendDecision = { ok: true; senderHouse: HouseKey; toHouse: HouseKey; members: { human: string; house: HouseKey }[] } | ({ ok: false } & LetterRefusal);
+
+/** A project's letter: who may send is who may write it (`mayWriteLetter`),
+ * and where it goes is `houseAtSend`'s. */
+async function projectSendDecision(actor: Pick<Human, "_id" | "role">, file: FileRef, place: Extract<LetterPlace, { kind: "project" }>, asked: unknown): Promise<SendDecision> {
+  const role = await getProjectRole(place.project, actor._id);
+  const members = await houseMembers(place.project);
+  const refusal = letterSendRefusal({ writes: mayWriteLetter(letterViewerOf(actor._id, role), file, members), inLetters: true, isMarkdown: isMarkdownFileName(file.name) });
+  if (refusal) return { ok: false, ...refusal };
+  // Whoever may send is a Guide on the project (the guides' house) or a
+  // client (theirs).
+  const senderHouse = houseOfActor(actor, role) ?? "guides";
+  const decided = houseAtSend({ current: file, senderHouse, projectHasClients: projectHasClients(members), asked });
+  if (!decided.ok) return decided;
+  return { ok: true, senderHouse, toHouse: decided.toHouse, members };
+}
+
+/** An Organization's letter: sent by the Guide who started it, from the
+ * house picked when it was started (the whole org when none was), to the
+ * house it was addressed to then. Nothing is asked at Send. */
+async function orgSendDecision(actor: Pick<Human, "_id" | "role">, file: FileRef, place: Extract<LetterPlace, { kind: "org" }>): Promise<SendDecision> {
+  const refusal = letterSendRefusal({ writes: await mayWriteOrgLetter(file, place.orgId, actor._id), inLetters: true, isMarkdown: isMarkdownFileName(file.name) });
+  if (refusal) return { ok: false, ...refusal };
+  const toHouse = addressedTo(file);
+  if (!toHouse) return { ok: false, status: 400, error: HOUSE_NOT_CHOSEN };
+  const senderHouse = isHouseKey(file.from_house) ? file.from_house : orgHouseKey(place.orgId);
+  return { ok: true, senderHouse, toHouse, members: [] };
 }
 
 /** What the send control on a letter's page is given (`LetterSendControl`):
  * the three send states, and where the letter goes. `toHouse` is set
  * when that is already decided (the letter has a house, its draft was
  * addressed when it was started, or the project has no clients);
- * `asksHouse` when the guide has to say. Read in the page's loader: the component can't import
+ * `asksHouse` when the guide has to say. `toLabel` is where it goes, as
+ * a person reads it (a team's or an Organization's name, which the page
+ * can't look up). Read in the page's loader: the component can't import
  * this module. */
-export async function letterSendStateFor(file: FileRef): Promise<{ sentDate: string | null; sentCount: number; editedSinceSent: boolean; toHouse: House | null; asksHouse: boolean }> {
-  const home = await letterHome(file);
-  const members = home ? await houseMembers(home.project) : [];
+export async function letterSendStateFor(file: FileRef): Promise<{ sentDate: string | null; sentCount: number; editedSinceSent: boolean; toHouse: HouseKey | null; toLabel: string | null; asksHouse: boolean }> {
+  const place = await letterPlace(file);
+  const members = place?.kind === "project" ? await houseMembers(place.project) : [];
   const hasClients = projectHasClients(members);
-  const asksHouse = sendAsksForHouse({ current: file, projectHasClients: hasClients });
-  const decided = asksHouse ? null : houseAtSend({ current: file, senderHouse: "guides", projectHasClients: hasClients });
+  // An Organization's letter was addressed when it was started; nothing is asked.
+  const asksHouse = place?.kind === "project" && sendAsksForHouse({ current: file, projectHasClients: hasClients });
+  const decided = asksHouse ? null : place?.kind === "org" ? addressedTo(file) : (() => {
+    const at = houseAtSend({ current: file, senderHouse: "guides", projectHasClients: hasClients });
+    return at.ok ? at.toHouse : null;
+  })();
   return {
     sentDate: sentCopyOf(file)?.date ?? null,
     sentCount: sentCopyOf(file)?.count ?? 0,
     editedSinceSent: letterEditedSinceSent(file),
-    toHouse: decided?.ok ? decided.toHouse : null,
+    toHouse: decided,
+    toLabel: decided ? houseLabel(decided, await houseNames([decided])) : null,
     asksHouse,
   };
 }

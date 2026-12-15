@@ -46,6 +46,26 @@ export type Organization = Data & {
    * — see `MeetingScheduler`'s own doc. `null`/absent/empty means none
    * yet. */
   schedulers?: MeetingScheduler[] | null;
+  /** Named groups of this Organization's Guides — see
+   * `OrganizationTeam`'s own doc. `null`/absent/empty means none yet. */
+  teams?: OrganizationTeam[] | null;
+};
+
+/**
+ * A named team inside an Organization (2026-12-14), e.g. Nopal's
+ * "Leadership" (Gerald, Austin, Lucas). Only Guides are on a team for now:
+ * `org.tsx`'s `add-team-member` re-checks it, and removing someone as a
+ * Guide takes them off every team (`withoutHuman`). Teams are meant to
+ * become flexible later; today they are just a name and who's on it. A
+ * letter addressed to an Organization will be able to name one of these to
+ * narrow who reads it, which is why the id is stable while the name may
+ * change.
+ */
+export type OrganizationTeam = {
+  /** Stable id (`newRecordId()`), same reason as `MeetingScheduler.id`. */
+  id: string;
+  name: string;
+  humanIds: string[];
 };
 
 export type OrganizationHoliday = {
@@ -322,6 +342,22 @@ export async function setOrganizationSchedulers(
 ): Promise<Organization | undefined> {
   const record = await merge("organizations", organizationId, { schedulers });
   return record ? formatRecord(record as unknown as Organization) : undefined;
+}
+
+/** Replaces this Organization's whole `teams` list, the same "read,
+ * change in memory, write the whole array" shape as
+ * `setOrganizationSchedulers`. The one intended writer of this field. */
+export async function setOrganizationTeams(
+  teams: OrganizationTeam[],
+  organizationId: string = NOPAL_ORGANIZATION_ID,
+): Promise<Organization | undefined> {
+  const record = await merge("organizations", organizationId, { teams });
+  return record ? formatRecord(record as unknown as Organization) : undefined;
+}
+
+/** Every scheduler or team with `humanId` taken off it. Pure. */
+export function withoutHuman<T extends { humanIds: string[] }>(groups: readonly T[], humanId: string): T[] {
+  return groups.map((g) => ({ ...g, humanIds: g.humanIds.filter((id) => id !== humanId) }));
 }
 
 export async function removeOrganizationMember(
