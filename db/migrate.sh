@@ -42,7 +42,6 @@ fi
 USER="${SURREAL_USER:-root}"
 PASS="${SURREAL_PASS:-root}"
 
-printf "${USER} and ${PASS}"
 
 # ── Connection & surreal command ───────────────────────────────────────────────
 # On Fly.io the release machine has /surreal available and can reach the
@@ -71,18 +70,49 @@ fi
 
 # ── SQL helpers ────────────────────────────────────────────────────────────────
 
+# Every call asks for JSON (`--json`), stderr folded in (`2>&1`) so a parse
+# error is seen too. Without `--json`, SurrealDB 3's shell prints rows as
+# SurrealQL (`[{ name: '0000_init' }]`), which the applied-migrations grep
+# below never matched -- so EVERY start re-ran EVERY migration, and
+# 0014's seed reset `organizations:nopal`, wiping its teams, holidays,
+# schedulers and board pointer on every deploy and restart (found
+# 2026-12-16). And an error is not `"status":"ERR"` any more, so
+# `check_errors` never fired and nobody saw it.
+
 # Root-level SQL (stdin). No namespace / database pre-selected.
 # Used during bootstrap where the namespace may not exist yet.
-root_sql() { _run_surreal "$@"; }
+root_sql() { _run_surreal --json --hide-welcome "$@" 2>&1; }
 
 # SQL (stdin) pre-scoped to $NS / $DB.
-app_sql() { _run_surreal --namespace "${NS}" --database "${DB}" "$@"; }
+app_sql() { _run_surreal --namespace "${NS}" --database "${DB}" --json --hide-welcome "$@" 2>&1; }
 
-# Exit with an error if the SurrealDB response JSON contains an ERR status.
+# Whether `--json` output holds a failed statement. Each statement's
+# result is one element of a top-level array: `null`, a list, or an
+# object when it worked, and a bare string (the error message) when it
+# didn't. A parse error isn't JSON at all and comes in on stderr.
+has_failure() {
+  printf '%s' "$1" | grep -q -E 'Parse error|There was a problem|^--<' && return 0
+  printf '%s\n' "$1" | grep '^\[' | awk '
+    { buf = buf $0 "\n" }
+    END {
+      d = 0; s = 0; e = 0; found = 0
+      n = length(buf)
+      for (i = 1; i <= n; i++) {
+        c = substr(buf, i, 1)
+        if (s) { if (e) e = 0; else if (c == "\\") e = 1; else if (c == "\"") s = 0; continue }
+        if (c == "\"") { if (d == 1) { found = 1; break } s = 1; continue }
+        if (c == "[" || c == "{") d++
+        else if (c == "]" || c == "}") d--
+      }
+      exit found ? 0 : 1
+    }'
+}
+
+# Exit with an error if any statement failed.
 check_errors() {
   _out="$1"
   _label="$2"
-  if printf '%s' "${_out}" | grep -q '"status":"ERR"'; then
+  if has_failure "${_out}"; then
     printf '\n✗  %s failed:\n%s\n' "${_label}" "${_out}" >&2
     exit 1
   fi
@@ -108,10 +138,20 @@ EOF
 check_errors "${bootstrap_out}" "bootstrap"
 
 # ── 2. Already-applied migrations ─────────────────────────────────────────────
-applied=$(printf 'SELECT name FROM migration ORDER BY name ASC;' \
-  | app_sql \
+applied_out=$(printf 'SELECT name FROM migration ORDER BY name ASC;' | app_sql)
+check_errors "${applied_out}" "reading applied migrations"
+applied=$(printf '%s' "${applied_out}" \
   | grep -o '"name":"[^"]*"' \
   | sed 's/"name":"//g; s/"//g')
+
+# Never re-run everything because the list couldn't be read: if the table
+# has rows and none were understood, stop (this is what went wrong before).
+count_out=$(printf 'SELECT count() AS n FROM migration GROUP ALL;' | app_sql)
+recorded=$(printf '%s' "${count_out}" | grep -o '"n":[0-9]*' | sed 's/"n"://' | head -1)
+if [ -n "${recorded}" ] && [ "${recorded}" -gt 0 ] && [ -z "${applied}" ]; then
+  printf '\n✗  %s migrations are recorded but none could be read back; refusing to re-run them.\n%s\n' "${recorded}" "${applied_out}" >&2
+  exit 1
+fi
 
 # ── 3. Apply pending migrations ────────────────────────────────────────────────
 applied_count=0
