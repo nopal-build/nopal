@@ -205,7 +205,9 @@ vi.mock("robustness-core/data/projectSharing.server", async (importOriginal) => 
 });
 vi.mock("robustness-core/data/organizations.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/organizations.server")>();
-  return { ...actual, getOrganizationMembers: vi.fn(async () => [{ human_id: "orgGuide", role: "Guide" }, { human_id: "orgClient", role: "Client" }]) };
+  // The Organization's own row (its name and teams) is read for who a
+  // letter may be addressed to (2026-12-14); no database in a test.
+  return { ...actual, getOrganization: vi.fn(async () => ({ _id: "nopal", name: "Nopal", created_at: "2026-01-01T00:00:00Z", teams: [] })), getOrganizationMembers: vi.fn(async () => [{ human_id: "orgGuide", role: "Guide" }, { human_id: "orgClient", role: "Client" }]) };
 });
 vi.mock("robustness-core/data/generic.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/generic.server")>();
