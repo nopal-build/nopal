@@ -169,7 +169,11 @@ export function LetterBrief({
   startWith,
   extraSheets,
   raise,
+  slipsInto,
 }: {
+  /** Put the papers' buttons in this element (the page's toolbar) instead
+   * of above the Preview (2026-12-15). */
+  slipsInto?: HTMLElement | null;
   /** False on an Organization's letter (2026-12-14): its talk-through and
    * outline would land on a project's record, and it has none. The pile
    * is the brief (and the editor's Photos) alone. */
@@ -199,8 +203,11 @@ export function LetterBrief({
   // Which paper is up. One at a time, over the Preview.
   const [up, setUp] = useState<string | null>(() => {
     const first = startWith !== undefined ? startWith : paperUpAtStart(initial, openByDefault, withBrief);
-    // Without the talk and outline, the brief is the only paper to raise.
-    return withTalk || first === null || first === "brief" ? first : withBrief ? "brief" : null;
+    // Without the talk and outline (an Organization's letter), the brief is
+    // the only paper, and it is up only when there is one to read: written
+    // or being written because the writer asked for it before they got
+    // here (2026-12-15). Otherwise the Preview.
+    return withTalk || first === null || first === "brief" ? first : null;
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -544,6 +551,9 @@ export function LetterBrief({
       up={up}
       onUp={onUp}
       aria-label={briefShown ? "The brief, the talk-through and the outline" : "The talk-through and the outline"}
+      slipsInto={slipsInto}
+      // Still paper slips, only now in the toolbar (2026-12-15).
+      slipClassName="paper-pile__slip"
       data-letter-brief
       data-brief-state={briefState}
       data-outline-state={outlineState}

@@ -66,7 +66,7 @@ export type LetterWritingPage = { file: FileRef; writer: LetterWriterKind; brief
 export async function letterWritingFor(at: DeskAddress, fileId: string | undefined, user: Pick<Human, "_id" | "role">): Promise<LetterWritingPage | null> {
   const mine = await resolveLetterAtDesk(at, fileId, user);
   if (!mine) return null;
-  return { file: mine.file, writer: mine.writer, brief: await getLetterBriefForPage(mine.file._id), send: await letterSendStateFor(mine.file) };
+  return { file: mine.file, writer: mine.writer, brief: await getLetterBriefForPage(mine.file._id), send: await letterSendStateFor(mine.file, user) };
 }
 
 /** Whether a letter has ever gone to anyone: sent, or its link turned on

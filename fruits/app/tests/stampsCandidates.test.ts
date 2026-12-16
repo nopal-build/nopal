@@ -10,10 +10,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../components/stamps-candidates");
-const ALLOWED = [/^react$/, /^react-router$/, /^stamps\//, /^\.\/[\w.-]+$/];
+// `react-dom` for `createPortal` (PaperPile's slips drawn elsewhere, 2026-12-15).
+const ALLOWED = [/^react$/, /^react-dom$/, /^react-router$/, /^stamps\//, /^\.\/[\w.-]+$/];
 
 describe("stamps candidates stay free of app code", () => {
-  it("import only react, react-router, stamps and each other", () => {
+  it("import only react, react-dom, react-router, stamps and each other", () => {
     const offenders: string[] = [];
     for (const name of readdirSync(DIR).filter((n) => /\.(ts|tsx)$/.test(n))) {
       const src = readFileSync(path.join(DIR, name), "utf8");

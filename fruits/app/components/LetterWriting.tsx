@@ -20,11 +20,10 @@
 // "Edited since sent" is read once per load and a letter's autosave does
 // not reload the page, so a save that lands moves the send control on
 // here (`sendStateAfterSaves`); a send clears it.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { LetterBriefForPage } from "robustness-core/data/brief.server";
 import { CopyLinkButton } from "./CopyLinkButton";
-import { LetterBrief, isLetterOnlyItsHeading, type PaperRaise } from "./LetterBrief";
-import { PaperPile, type PaperSheet } from "./stamps-candidates/PaperPile";
+import { LetterBrief, isLetterOnlyItsHeading } from "./LetterBrief";
 import { LetterSendControl, sendStateAfterSaves, type LetterSendState } from "./LetterSendControl";
 import { LetterSplitEditor } from "./LetterSplitEditor";
 import { letterPublicPath } from "./letterPaths";
@@ -85,6 +84,10 @@ export function LetterWriting({
   onSent: () => void;
 }) {
   const loadedKey = letterEditorKey(file);
+  // Where the workings' buttons ("The brief", and on a project's letter the
+  // talk and the outline) go: the toolbar, after everything else in it
+  // (2026-12-15), so the Preview keeps the room their row took.
+  const [workingsSlot, setWorkingsSlot] = useState<HTMLSpanElement | null>(null);
   const [savedOver, setSavedOver] = useState<string | null>(null);
   const onSave = useCallback(
     async (fileId: string, content: string) => {
@@ -104,8 +107,9 @@ export function LetterWriting({
       <LetterSplitEditor
         key={loadedKey}
         expandable={expandable}
-        // No pile at all on a letter with no workings and no way to edit.
-        papers={!brief && !editable ? undefined : ({ sheets, raise }) =>
+        // The pile is the letter's workings; none on a letter without them.
+        // Photos open in a drawer from "Add photos" (2026-12-15).
+        papers={
           brief ? (
             <LetterBrief
               key={`brief-${file._id}`}
@@ -116,12 +120,9 @@ export function LetterWriting({
               withBrief={writer !== "client"}
               withTalk={withTalk}
               openByDefault={isLetterOnlyItsHeading(file.content ?? "")}
-              extraSheets={sheets}
-              raise={raise}
+              slipsInto={workingsSlot}
             />
-          ) : (
-            <PhotosPile sheets={sheets} raise={raise} />
-          )
+          ) : undefined
         }
         fileId={file._id}
         folderId={file.folder_id ?? null}
@@ -132,37 +133,27 @@ export function LetterWriting({
         headerLeft={headerLeft}
         toolbarRight={
           <>
-            {send && (
-              <LetterSendControl
-                fileId={file._id}
-                state={sendStateAfterSaves(send, loadedKey, savedOver)}
-                onSent={() => {
-                  setSavedOver(null);
-                  onSent();
-                }}
-              />
-            )}
             {file.shared_at && <CopyLinkButton path={letterPublicPath(file._id)} />}
             {toolbarExtra}
+            {brief && <span ref={setWorkingsSlot} style={{ display: "contents" }} data-letter-workings-buttons />}
           </>
+        }
+        // The page's main action, bottom right of the Preview (2026-12-15).
+        previewFooter={
+          send && (
+            <LetterSendControl
+              fileId={file._id}
+              state={sendStateAfterSaves(send, loadedKey, savedOver)}
+              onSent={() => {
+                setSavedOver(null);
+                onSent();
+              }}
+            />
+          )
         }
         purpose={file.purpose ?? null}
         recordable={!!send}
       />
     </>
   );
-}
-
-/** The pile on a letter with no workings to show: the editor's Photos
- * sheet alone over the Preview, and nothing at all when there is no
- * sheet either (a letter that can't be edited). */
-function PhotosPile({ sheets, raise }: { sheets: PaperSheet[]; raise: PaperRaise | null }) {
-  const [up, setUp] = useState<string | null>(null);
-  const raisedKey = raise?.key;
-  const raisedN = raise?.n;
-  useEffect(() => {
-    if (raisedKey && raisedN) setUp(raisedKey);
-  }, [raisedKey, raisedN]);
-  if (sheets.length === 0) return null;
-  return <PaperPile under="Preview" sheets={sheets} up={up} onUp={setUp} aria-label="Photos" data-letter-photos-pile />;
 }

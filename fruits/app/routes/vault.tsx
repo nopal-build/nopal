@@ -376,7 +376,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       if (writes) {
         letterBrief = await timeRequestPerf("fn", "getLetterBriefForPage", { fileId: file._id }, () => getLetterBriefForPage(file._id));
         // With where it goes: decided already, or the guide's to say (`houseAtSend`).
-        letterSend = await letterSendStateFor(file);
+        letterSend = await letterSendStateFor(file, user);
       }
     }
     const websiteAnchorForFile = findWebsiteAnchor(ancestry);

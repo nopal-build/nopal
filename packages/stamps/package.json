@@ -8,6 +8,7 @@
     "./Badge": "./src/Badge.tsx",
     "./badge.css": "./src/badge.css.ts",
     "./Chip": "./src/Chip.tsx",
+    "./TimeAgo": "./src/TimeAgo.tsx",
     "./Input": "./src/Input.tsx",
     "./Checkbox": "./src/Checkbox.tsx",
     "./checkbox.css": "./src/checkbox.css.ts",

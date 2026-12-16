@@ -66,7 +66,23 @@ export type OrganizationTeam = {
   id: string;
   name: string;
   humanIds: string[];
+  /** Who made it and when. Absent on a team made before 2026-12-15. */
+  createdBy?: string | null;
+  createdAt?: string | null;
+  /** Set when the team is deleted (2026-12-15). A deleted team stays on
+   * the record: letters sent to it still name it and still reach the
+   * people who were on it, it can be brought back, and the record says
+   * who deleted it. It is offered nowhere new (`liveTeams`). A team
+   * removed outright before this left its letters addressed to nobody. */
+  deletedAt?: string | null;
+  deletedBy?: string | null;
 };
+
+/** The teams that haven't been deleted: what the Org page lists and what
+ * a new letter may be addressed to. Pure. */
+export function liveTeams(org: Pick<Organization, "teams"> | null | undefined): OrganizationTeam[] {
+  return (org?.teams ?? []).filter((t) => !t.deletedAt);
+}
 
 export type OrganizationHoliday = {
   /** "YYYY-MM-DD" (a plain calendar date, not tied to any one timezone)

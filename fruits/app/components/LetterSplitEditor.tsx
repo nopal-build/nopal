@@ -14,11 +14,6 @@ import { LetterRecorder } from "./LetterRecorder";
 import { setLeadingRecording } from "./letterRecording";
 import { MarkdownSplitEditor } from "./MarkdownSplitEditor";
 import { ProjectPhotoPicker, type ProjectPhoto } from "./ProjectPhotoPicker";
-import type { PaperRaise } from "./LetterBrief";
-import type { PaperSheet } from "./stamps-candidates/PaperPile";
-
-/** The Photos sheet's key in the pile. */
-export const PHOTOS_PAPER = "photos";
 
 // ─── Letter editor ──────────────────────────────────────────────────
 // A letter is a website page that lives in a project (Austin,
@@ -40,6 +35,7 @@ export function LetterSplitEditor({
   onSave,
   headerLeft,
   toolbarRight,
+  previewFooter,
   purpose,
   recordable = false,
   papers,
@@ -48,11 +44,9 @@ export function LetterSplitEditor({
   /** See `MarkdownSplitEditor`'s `expandable`. */
   expandable?: boolean;
   /** The papers kept at the top of the Preview side while writing: the
-   * letter's workings (`LetterBrief`) where there are any, and the
-   * Photos sheet this editor makes. Handed that sheet (none on a letter
-   * that can't be edited) and the ask to bring it up, to put in the
-   * pile. */
-  papers?: (photos: { sheets: PaperSheet[]; raise: PaperRaise | null }) => ReactNode;
+   * letter's workings (`LetterBrief`) where there are any. Photos aren't
+   * among them since 2026-12-15: they open in a drawer from "Add photos". */
+  papers?: ReactNode;
   fileId: string;
   folderId: string | null;
   /** The project the letter belongs to: where "Add photos" looks
@@ -63,6 +57,8 @@ export function LetterSplitEditor({
   onSave: (fileId: string, content: string) => Promise<unknown>;
   headerLeft?: ReactNode;
   toolbarRight?: ReactNode;
+  /** The letter's To and Send, pinned bottom right of the Preview. */
+  previewFooter?: ReactNode;
   /** What the letter is for, in the guide's words (`FileRef.purpose`):
    * read under the header while writing, since the chain (purpose,
    * brief, talk-through, outline, letter) lives on this page. */
@@ -140,16 +136,11 @@ export function LetterSplitEditor({
       onSave={onSave}
       headerLeft={headerWithPurpose}
       toolbarRight={toolbarRight}
-      previewPapers={
-        papers &&
-        (({ insert, upload, asked, body }) =>
-          papers({
-            sheets: editable
-              ? [{ key: PHOTOS_PAPER, label: "Photos", content: <PhotoPickerLoader photos={photos} error={photosError} load={loadPhotos} insert={insert} upload={upload} body={body} /> }]
-              : [],
-            raise: asked ? { key: PHOTOS_PAPER, n: asked } : null,
-          }))
-      }
+      previewFooter={previewFooter}
+      // The letter's workings stay in the pile; the photos open in a drawer
+      // along the bottom of the screen from "Add photos" (2026-12-15).
+      previewPapers={papers}
+      photoDrawer={editable ? ({ insert, upload, body }) => <PhotoPickerLoader photos={photos} error={photosError} load={loadPhotos} insert={insert} upload={upload} body={body} /> : undefined}
       expandable={expandable}
       onInsertFiles={insertPictures}
       spellCheck
@@ -191,9 +182,9 @@ export function LetterSplitEditor({
   );
 }
 
-/** Fetches the project's photos when the Photos sheet is first up (a
- * sheet is drawn only while it is up), then hands them to
- * `ProjectPhotoPicker`. A pick stays on the sheet. */
+/** Fetches the project's photos when the drawer first opens (it is drawn
+ * only while open), then hands them to `ProjectPhotoPicker`. A pick
+ * stays in the drawer, so several can be added in a row. */
 function PhotoPickerLoader({
   photos,
   error,

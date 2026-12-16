@@ -977,6 +977,104 @@
   padding-top: 4px;
 }
 
+/* The page's main action (a letter's To and Send, `previewFooter`),
+   pinned to the bottom of the Preview column and right-aligned
+   (2026-12-15). Made to sit and read like the Markdown pane's own footer
+   (`.vault-website-editor-save-row`): flush with the bottom of the
+   screen where that pane ends (`bottom: 0` clamps at the scroller's
+   padding edge, the same edge `useStickyPaneMaxHeight` sizes the pane
+   to), the same padding, the pane's 8px bottom corners and, like the
+   pane, no shadow. Its own background and border colours are the Preview's. It
+   sticks within its column, so it never covers the Markdown. */
+.vault-website-editor-preview-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 10px 14px;
+  border: 1px solid var(--color-surface-border);
+  /* Square on top: it is the Preview's bottom edge, not a box of its own. */
+  border-radius: 0 0 8px 8px;
+  background: var(--color-surface-card);
+}
+
+/* With a footer, the Preview's box hands its bottom edge to it: no
+   bottom border or bottom corners, so the two meet with one line and no
+   gap when the page is scrolled to the end. And room under the last
+   lines of the letter, so they don't end crowded against the bar. */
+.vault-website-editor-preview[data-has-footer] .vault-website-editor-preview-surface {
+  border-bottom-width: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.vault-website-editor-preview[data-has-footer] .vault-website-editor-preview-body {
+  padding-bottom: 96px;
+}
+
+/* The photo drawer (`photoDrawer`, 2026-12-15): opened by "Add photos",
+   a card laid on the Preview column near the bottom of the screen, as
+   wide as the column (set inline from its box). Drawn as the paper pile's
+   sheets are (`paperPile.css`): the same paper, a slight lean, and two
+   more sheets peeking out under it. Scrolls inside itself. On a phone it
+   spans the screen. */
+.vault-website-editor-photo-drawer {
+  position: fixed;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 30;
+  transform: rotate(-0.25deg);
+}
+.vault-website-editor-photo-drawer::before,
+.vault-website-editor-photo-drawer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-surface-border);
+  border-radius: 2px;
+  box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.35);
+}
+.vault-website-editor-photo-drawer::before { transform: rotate(0.6deg) translate(2px, 2px); }
+.vault-website-editor-photo-drawer::after { transform: rotate(-0.35deg) translate(-2px, 4px); }
+.vault-website-editor-photo-drawer-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-surface-border);
+  border-radius: 2px;
+  box-shadow: 0 1px 0 var(--color-surface-border), 0 18px 30px -18px rgba(0, 0, 0, 0.45);
+}
+.vault-website-editor-photo-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px 8px;
+}
+.vault-website-editor-photo-drawer-title {
+  font-weight: 600;
+}
+.vault-website-editor-photo-drawer-body {
+  overflow-y: auto;
+  padding: 4px 18px 18px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vault-website-editor-photo-drawer,
+  .vault-website-editor-photo-drawer::before,
+  .vault-website-editor-photo-drawer::after { transform: none; }
+}
+.vault-website-editor-mobile-footer {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+
 /* The reading-column max-width, the `.ox-content` padding reset, and the
    `:::section{...}` full-bleed-until-capped/border-radius treatment all
    moved to the SHARED `WebsitePageContent` component (`packages/stamps`)
@@ -1055,6 +1153,7 @@
      on those sides) is what makes the bar reach the screen edges. */
   .vault-website-editor-mobile-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
