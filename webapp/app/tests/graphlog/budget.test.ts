@@ -978,6 +978,16 @@ describe("TPT, worked out from the lines that go through the GC", () => {
     expect(sheetSums(sheet, ON).amount).toBe(75000 + 10000 + 3750);
   });
 
+  it("the contractor's design and preconstruction start as not through the GC; the rest of the contractor does", () => {
+    const sheet = budgetFromChanges([start(), entry("contractor.design", 10000, 1), entry("contractor.precon", 5000, 1), entry("contractor.supervision", 100000, 1), entry("contractor.fee", 20000, 1), rate(5)])!;
+    expect(findLine(sheet, "contractor.design")!.gc).toBe(false);
+    expect(findLine(sheet, "contractor.precon")!.gc).toBe(false);
+    expect(findLine(sheet, "contractor.design")!.tpt).toBe(0);
+    expect(findLine(sheet, "contractor.precon")!.tpt).toBe(0);
+    for (const id of ["contractor.conditions", "contractor.supervision", "contractor.fee", "contractor.insurance"]) expect(findLine(sheet, id)!.gc).toBe(true);
+    expect(sheet.tax).toMatchObject({ base: 120000, amount: 6000 });
+  });
+
   it("is one number with no confidence: it counts the same low and high, and how sure the sheet is leaves it out", () => {
     const sheet = budgetFromChanges([start(), entry("systems.hvac", 75000, 0.8), rate(5)])!;
     expect(sheetSums(sheet, ON)).toEqual({ amount: 78750, low: 60000 + 3750, high: 90000 + 3750 });
@@ -1047,11 +1057,12 @@ describe("TPT, worked out from the lines that go through the GC", () => {
     expect(refuseEntryTarget(budgetFromChanges(rows())!, "taxes.taxes")).toMatch(/TPT rate/);
   });
 
-  it("every group of trades starts through the GC; the guide, design, permits, taxes and beyond the build do not", () => {
+  it("every group of trades starts through the GC but for the contractor's design and preconstruction; the guide, design, permits, taxes and beyond the build do not", () => {
     const sheet = budgetFromChanges([start()])!;
     const not = sheet.groups.filter((g) => g.lines.every((l) => !l.gc)).map((g) => g.id);
     expect(not).toEqual(["guide", "design", "permits", "taxes", "beyond"]);
-    expect(sheet.groups.filter((g) => !not.includes(g.id)).every((g) => g.lines.every((l) => l.gc))).toBe(true);
+    const offInAGcGroup = sheet.groups.filter((g) => !not.includes(g.id)).flatMap((g) => g.lines.filter((l) => !l.gc).map((l) => l.id));
+    expect(offInAGcGroup).toEqual(["contractor.design", "contractor.precon"]);
   });
 });
 

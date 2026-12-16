@@ -236,8 +236,10 @@ export const BUDGET_GROUPS: readonly BudgetGroupDef[] = [
     lines: [
       // The contractor's work before the build: integrated design during
       // design, preconstruction during permitting (one phase here).
-      { id: "contractor.design", name: "integrated design", csi: [], phase: "design" },
-      { id: "contractor.precon", name: "preconstruction", csi: [], phase: "design" },
+      // Not through the GC to start with: design under its own contract is
+      // outside what TPT is worked out on (ADR-036). The rest of the group is.
+      { id: "contractor.design", name: "integrated design", csi: [], phase: "design", gc: false },
+      { id: "contractor.precon", name: "preconstruction", csi: [], phase: "design", gc: false },
       { id: "contractor.conditions", name: "general conditions", csi: ["01000", "01500"] },
       // "supervision" until 2026-12-15 (Austin: whoever is fully in charge of keeping the
       // project moving, at a desk or on site). The id stays, so what is saved on it stays.
