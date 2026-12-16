@@ -64,6 +64,8 @@ export function isHouse(value: unknown): value is House {
  * and `to_house`:
  * - `guides` / `clients`: a side of the letter's OWN project, as every
  *   letter before this was addressed, so nothing stored has to change;
+ * - `project:<folderId>`: everyone on a named project, both sides
+ *   (2026-12-15);
  * - `project:<folderId>:guides|clients`: a side of a named project (a
  *   letter from an Organization to one of its projects);
  * - `org:<orgId>`: an Organization's Guides ("the whole org");
@@ -74,7 +76,8 @@ export type HouseKey = House | `project:${string}` | `org:${string}` | `team:${s
 
 export type HouseAddress =
   | { kind: "side"; side: House }
-  | { kind: "project"; projectId: string; side: House }
+  /** `side` null: the whole project, both sides. */
+  | { kind: "project"; projectId: string; side: House | null }
   | { kind: "org"; orgId: string }
   | { kind: "team"; orgId: string; teamId: string };
 
@@ -84,8 +87,9 @@ export function orgHouseKey(orgId: string): HouseKey {
 export function teamHouseKey(orgId: string, teamId: string): HouseKey {
   return `team:${orgId}:${teamId}`;
 }
-export function projectHouseKey(projectId: string, side: House): HouseKey {
-  return `project:${projectId}:${side}`;
+/** A project's side, or with no side the whole project. */
+export function projectHouseKey(projectId: string, side?: House | null): HouseKey {
+  return side ? `project:${projectId}:${side}` : `project:${projectId}`;
 }
 
 /** A stored house read back, or null for anything that isn't one. */
@@ -96,6 +100,7 @@ export function parseHouseKey(value: unknown): HouseAddress | null {
   if (rest.length > 0 || !a) return null;
   if (kind === "org" && b === undefined) return { kind: "org", orgId: a };
   if (kind === "team" && b) return { kind: "team", orgId: a, teamId: b };
+  if (kind === "project" && b === undefined) return { kind: "project", projectId: a, side: null };
   if (kind === "project" && isHouse(b)) return { kind: "project", projectId: a, side: b };
   return null;
 }
@@ -121,6 +126,7 @@ export function houseLabel(key: string | null | undefined, names: Readonly<Recor
   if (address.kind === "side") return HOUSE_LABEL[address.side];
   if (address.kind === "org") return "the org";
   if (address.kind === "team") return "a team";
+  if (!address.side) return "a project";
   return address.side === "clients" ? "a project's clients" : "a project's team";
 }
 

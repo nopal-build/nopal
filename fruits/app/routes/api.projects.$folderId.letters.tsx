@@ -21,7 +21,7 @@ import {
   type UploadedPicture,
 } from "robustness-core/data/letters.server";
 import { merge } from "robustness-core/data/generic.server";
-import { houseAtStart, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
+import { houseAtStart, mayStartLetter, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
 import { houseMembers, projectOrgChoices } from "robustness-core/data/letterHouses.server";
 import type { FileRef } from "robustness-core/data/vault.types";
 
@@ -133,7 +133,8 @@ export async function action({ request, params }: ActionFunctionArgs) {
       : houseAtStart({
           projectHasClients: projectHasClients(await houseMembers(project)),
           asked: form.get("to"),
-          others: viewer.guiding ? (await projectOrgChoices(project)).map((c) => c.key) : [],
+          // The whole project too (2026-12-15), named absolutely.
+          others: viewer.guiding ? [projectHouseKey(project._id), ...(await projectOrgChoices(project)).map((c) => c.key)] : [],
         });
     if (!address.ok) return Response.json({ error: address.error }, { status: address.status });
     // Started from what this guide said about a letter they read (`from`,

@@ -127,7 +127,8 @@ export async function houseMemberIds(key: string, place: LetterPlace | null): Pr
   if (address.kind === "project") {
     const project = await getFolderById(address.projectId);
     if (!project || !(await isProjectFolder(project))) return [];
-    return (await houseMembers(project)).filter((m) => m.house === address.side).map((m) => m.human);
+    // No side: everyone on the project.
+    return (await houseMembers(project)).filter((m) => !address.side || m.house === address.side).map((m) => m.human);
   }
   const guides = await organizationGuideIds(address.orgId);
   if (address.kind === "org") return guides;
@@ -190,7 +191,11 @@ export async function orgHouseKeysFor(orgId: string, humanId: string): Promise<S
  * to the project names it that way), and the Organization's houses. */
 export async function projectViewerKeys(project: VaultFolder, humanId: string, side: House | null): Promise<Set<string>> {
   const keys = await orgHouseKeysFor(project.organization_id || NOPAL_ORGANIZATION_ID, humanId);
-  if (side) keys.add(projectHouseKey(project._id, side));
+  if (side) {
+    keys.add(projectHouseKey(project._id, side));
+    // And the whole project, which everyone on it is in.
+    keys.add(projectHouseKey(project._id));
+  }
   return keys;
 }
 
@@ -201,6 +206,26 @@ export async function projectViewerKeys(project: VaultFolder, humanId: string, s
  * Organization reads as its name alone ("Nopal"). */
 export function teamLabel(orgName: string, teamName: string): string {
   return `${orgName} → ${teamName}`;
+}
+
+/** How a project reads wherever a house is named (2026-12-15), the way a
+ * team does: the project alone for everyone on it, and with an arrow for
+ * a side ("Crouch Casita → Clients", "Crouch Casita → Team"). */
+export function projectLabel(projectName: string, side: House | null): string {
+  if (!side) return projectName;
+  return `${projectName} → ${side === "clients" ? "Clients" : "Team"}`;
+}
+
+/** The three ways to address a project (2026-12-15): the whole project,
+ * then each side, the clients only when it has some. `keyFor` names each
+ * as the caller stores it (a project's own letters keep "clients"/"guides"
+ * for its sides). */
+export function projectChoices(projectName: string, hasClients: boolean, keyFor: (side: House | null) => string): HouseChoice[] {
+  return [
+    { key: keyFor(null), label: projectLabel(projectName, null), group: "project" },
+    ...(hasClients ? [{ key: keyFor("clients"), label: projectLabel(projectName, "clients"), group: "side" as const }] : []),
+    { key: keyFor("guides"), label: projectLabel(projectName, "guides"), group: "side" },
+  ];
 }
 
 /** How a letter's team reads when the team isn't on the record at all
@@ -259,7 +284,7 @@ export async function houseNames(keys: Iterable<string | null | undefined>): Pro
     else {
       const project = await getFolderById(address.projectId);
       const title = project?.name ?? "a project";
-      names[key] = address.side === "clients" ? `${title}'s clients` : `${title}'s team`;
+      names[key] = projectLabel(title, address.side);
     }
   }
   return names;
@@ -283,8 +308,9 @@ export async function orgAddressBook(orgId: string, humanId: string): Promise<{ 
   const whole: HouseChoice = { key: orgHouseKey(orgId), label: orgName, group: "org" };
   const teamChoices: HouseChoice[] = teams.map((t) => ({ key: teamHouseKey(orgId, t.id), label: teamLabel(orgName, t.name), group: "team" }));
   const projectChoices: HouseChoice[] = (await listOrganizationProjects(orgId)).flatMap((p) => [
-    { key: projectHouseKey(p._id, "clients"), label: `${p.name}: the clients`, group: "project" as const },
-    { key: projectHouseKey(p._id, "guides"), label: `${p.name}: the team`, group: "project" as const },
+    { key: projectHouseKey(p._id), label: projectLabel(p.name, null), group: "project" as const },
+    { key: projectHouseKey(p._id, "clients"), label: projectLabel(p.name, "clients"), group: "project" as const },
+    { key: projectHouseKey(p._id, "guides"), label: projectLabel(p.name, "guides"), group: "project" as const },
   ]);
   return {
     to: [whole, ...teamChoices, ...projectChoices],

@@ -165,6 +165,7 @@ export function LettersView({
   asClient = false,
   asksHouse = false,
   sides = ["clients", "guides"],
+  ownHouses,
   otherHouses = [],
   startFrom = null,
   onChanged,
@@ -187,6 +188,9 @@ export function LettersView({
   asksHouse?: boolean;
   /** The project's own sides on offer: the clients only when it has some. */
   sides?: readonly House[];
+  /** The project's own houses, labelled (`ownProjectChoices`: the whole
+   * project, "→ Clients", "→ Team"); when given, used instead of `sides`. */
+  ownHouses?: readonly HouseOption[];
   /** Houses beyond the project a Guide may write to: its Organization and
    * the teams in it (`projectOrgChoices`). */
   otherHouses?: readonly HouseOption[];
@@ -314,7 +318,7 @@ export function LettersView({
             setFrom(null);
           }}
           asksHouse={asksHouse && !asClient}
-          houses={[...sides.map((side) => ({ key: side, label: LETTER_FOR_LABEL[side] })), ...otherHouses]}
+          houses={[...(ownHouses ?? sides.map((side) => ({ key: side, label: LETTER_FOR_LABEL[side] }))), ...otherHouses]}
           asClient={asClient}
           startFrom={from}
           onStart={(name, purpose, withBrief, to) => void create(name, purpose, withBrief, to)}

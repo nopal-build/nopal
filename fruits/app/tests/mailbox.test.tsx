@@ -184,9 +184,9 @@ describe("who a letter is for, picked when it is started", () => {
 
   it("the route refuses a new letter with nobody picked, keeps the pick on the draft, and is the only writer of it besides Send; a client's goes to the team and says who it is from", () => {
     const src = route("api.projects.$folderId.letters.tsx");
-    // The pick, and only a house the form offered beyond the project (its
-    // Organization and teams, for a Guide: `projectOrgChoices`, 2026-12-14).
-    expect(src).toMatch(/: houseAtStart\(\{\s*projectHasClients: [^}]*asked: form\.get\("to"\),\s*others: viewer\.guiding \? \(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\) : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
+    // The pick, and only a house the form offered beyond the project's sides
+    // (the whole project, its Organization and teams, for a Guide).
+    expect(src).toMatch(/: houseAtStart\(\{\s*projectHasClients: [^}]*asked: form\.get\("to"\),\s*(?:\/\/[^\n]*\n\s*)?others: viewer\.guiding \? \[projectHouseKey\(project\._id\), \.\.\.\(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\)\] : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
     expect(src).toContain('{ ok: true, toHouse: "guides" } as const');
     expect(src).toContain('await merge("file_refs", fileRef._id, { to_house: address.toHouse, ...(asClient ? { from_human_id: user._id } : {}) });');
     expect((src.match(/to_house/g) ?? []).length).toBe(1);

@@ -25,8 +25,8 @@
 import { merge } from "./generic.server";
 import { markDate } from "./graphLogMarks.server";
 import { raiseLetterFlags } from "./letterFlags.server";
-import { addressedTo, flagRecipients, HOUSE_NOT_CHOSEN, houseAtSend, houseLabel, houseOf, housesOf, isHouse, isHouseKey, mayWriteLetter, orgHouseKey, projectHasClients, sendAsksForHouse, type HouseKey } from "./letterHouses";
-import { houseExists, houseMemberIds, houseMembers, houseNames, houseOfActor, letterPlace, mayWriteOrgLetter, orgAddressBook, placeIsClosed, projectOrgChoices, type HouseChoice, type LetterPlace } from "./letterHouses.server";
+import { addressedTo, flagRecipients, HOUSE_NOT_CHOSEN, houseAtSend, houseLabel, houseOf, housesOf, isHouse, isHouseKey, mayWriteLetter, orgHouseKey, projectHasClients, projectHouseKey, sendAsksForHouse, type HouseKey } from "./letterHouses";
+import { houseExists, houseMemberIds, houseMembers, houseNames, houseOfActor, letterPlace, mayWriteOrgLetter, orgAddressBook, placeIsClosed, projectChoices, projectOrgChoices, type HouseChoice, type LetterPlace } from "./letterHouses.server";
 import { isStaff } from "./humans.server";
 import { enqueueLetterPdfIfSent } from "./letterPdf.server";
 import { syncLettersProjection } from "./letterSync.server";
@@ -34,7 +34,7 @@ import { landTalkThrough } from "./outline.server";
 import { contentFingerprint, isMarkdownFileName, letterEditedSinceSent, letterSendRefusal, letterViewerOf, sentCopyOf, type LetterRefusal } from "./letters.server";
 import { getProjectRole } from "./projectSharing.server";
 import type { Human } from "./humans.server";
-import type { FileRef } from "./vault.types";
+import type { FileRef, VaultFolder } from "./vault.types";
 
 /** `missed`: what follows a send that did not finish this time (the
  * flags, the graph's copy, the talk-through, the PDF). The letter is
@@ -187,10 +187,17 @@ export async function letterAddressChoices(actor: Pick<Human, "_id" | "role">, f
   if (place.kind === "org") return (await orgAddressBook(place.orgId, file.from_human_id ?? actor._id)).to;
   const role = await getProjectRole(place.project, actor._id);
   const members = await houseMembers(place.project);
-  const team: HouseChoice = { key: "guides", label: houseLabel("guides"), group: "side" };
-  if (houseOf(role?.role) === "clients") return [team];
-  const sides: HouseChoice[] = [...(projectHasClients(members) ? [{ key: "clients", label: houseLabel("clients"), group: "side" as const }] : []), team];
-  return [...sides, ...(role?.guiding ? await projectOrgChoices(place.project) : [])];
+  const own = ownProjectChoices(place.project, projectHasClients(members));
+  // A client writes to the team, and nowhere else.
+  if (houseOf(role?.role) === "clients") return own.filter((c) => c.key === "guides");
+  return [...own, ...(role?.guiding ? await projectOrgChoices(place.project) : [])];
+}
+
+/** A project's own three houses, as its letters store them: the whole
+ * project (named absolutely), then its clients and its team ("clients",
+ * "guides"), labelled "Crouch Casita", "Crouch Casita → Clients", … */
+export function ownProjectChoices(project: Pick<VaultFolder, "_id" | "name">, hasClients: boolean): HouseChoice[] {
+  return projectChoices(project.name, hasClients, (side) => side ?? projectHouseKey(project._id));
 }
 
 // ─── Re-addressing a letter whose house is gone ──────────────────────────────
@@ -220,11 +227,7 @@ export async function readdressChoices(actor: Pick<Human, "_id" | "role">, file:
     return book.to.length ? book.to : null;
   }
   const members = await houseMembers(place.project);
-  const sides: HouseChoice[] = [
-    ...(projectHasClients(members) ? [{ key: "clients", label: houseLabel("clients"), group: "side" as const }] : []),
-    { key: "guides", label: houseLabel("guides"), group: "side" as const },
-  ];
-  return [...sides, ...(await projectOrgChoices(place.project))];
+  return [...ownProjectChoices(place.project, projectHasClients(members)), ...(await projectOrgChoices(place.project))];
 }
 
 export type ReaddressResult = { ok: true; toHouse: HouseKey } | ({ ok: false } & LetterRefusal);
