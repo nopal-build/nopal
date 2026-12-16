@@ -205,7 +205,9 @@ vi.mock("robustness-core/data/projectSharing.server", async (importOriginal) => 
 });
 vi.mock("robustness-core/data/organizations.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/organizations.server")>();
-  return { ...actual, getOrganizationMembers: vi.fn(async () => [{ human_id: "orgGuide", role: "Guide" }, { human_id: "orgClient", role: "Client" }]) };
+  // The Organization's own row (its name and teams) is read for who a
+  // letter may be addressed to (2026-12-14); no database in a test.
+  return { ...actual, getOrganization: vi.fn(async () => ({ _id: "nopal", name: "Nopal", created_at: "2026-01-01T00:00:00Z", teams: [] })), getOrganizationMembers: vi.fn(async () => [{ human_id: "orgGuide", role: "Guide" }, { human_id: "orgClient", role: "Client" }]) };
 });
 vi.mock("robustness-core/data/generic.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/generic.server")>();
@@ -289,14 +291,15 @@ describe("sendLetter writes who a letter is from and its houses, once", () => {
     expect(await flagsOf("clientB")).toEqual(["l1"]);
   });
 
-  it("sending again raises the flag again for the receiving house, keeps who it is from and its houses, and can't be pointed at another house", async () => {
+  it("sending again raises the flag again for the receiving house and keeps who it is from and the house it came from", async () => {
     await sendLetter(guide("guideA"), draft("l1"), { date: "2026-11-05", toHouse: "clients" });
     await lowerLetterFlag("l1", "clientA");
     await lowerLetterFlag("l1", "clientB");
-    const again = await sendLetter(guide("guideB"), files.l1 as never, { date: "2026-11-06", toHouse: "guides" });
+    const again = await sendLetter(guide("guideB"), files.l1 as never, { date: "2026-11-06" });
     expect(again.ok && again.toHouse).toBe("clients");
     expect(merged[1].data).not.toHaveProperty("from_human_id");
-    expect(merged[1].data).not.toHaveProperty("to_house");
+    expect(merged[1].data).not.toHaveProperty("from_house");
+    expect(merged[1].data.to_house).toBe("clients");
     expect(merged[1].data).toMatchObject({ sent_by_human_id: "guideB", sent_count: 2 });
     // When it was first sent is written once (the desk round, 2026-11-30:
     // a letter sent again keeps its place in its stack).
@@ -319,14 +322,21 @@ describe("sendLetter writes who a letter is from and its houses, once", () => {
     expect(await flagsOf("crafter")).toEqual(["old1"]);
   });
 
-  it("a draft addressed when it was started is delivered there, and Send can't point it elsewhere", async () => {
+  it("a draft addressed when it was started is delivered there, unless its writer picks another house they're offered", async () => {
     const addressed = draft("l4", { to_house: "guides" });
     expect(await letterSendStateFor(addressed)).toMatchObject({ asksHouse: false, toHouse: "guides" });
-    const result = await sendLetter(guide("guideA"), addressed, { date: "2026-11-05", toHouse: "clients" });
-    expect(result.ok && result.toHouse).toBe("guides");
+    // A house nobody is offered is ignored.
+    const ignored = await sendLetter(guide("guideA"), addressed, { date: "2026-11-05", toHouse: "team:elsewhere:nobody" });
+    expect(ignored.ok && ignored.toHouse).toBe("guides");
     expect(files.l4).toMatchObject({ from_human_id: "guideA", from_house: "guides", to_house: "guides" });
     expect(await flagsOf("clientA")).toEqual([]);
     expect(await flagsOf("guideB")).toEqual(["l4"]);
+    // The editing page's "To:" dropdown (2026-12-15): sent again to the
+    // clients, it goes there; who it is from and where it came from stay.
+    const moved = await sendLetter(guide("guideA"), files.l4 as never, { date: "2026-11-06", toHouse: "clients" });
+    expect(moved.ok && moved.toHouse).toBe("clients");
+    expect(files.l4).toMatchObject({ from_human_id: "guideA", from_house: "guides", to_house: "clients" });
+    expect(await flagsOf("clientA")).toEqual(["l4"]);
   });
 
   it("the send control is told when to ask and where a decided letter goes", async () => {

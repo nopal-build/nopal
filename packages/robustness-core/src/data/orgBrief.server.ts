@@ -31,7 +31,7 @@ import { houseLabel, housesOf, orgHouseKey, teamHouseKey } from "./letterHouses"
 import { houseNames, letterPlace, listOrganizationProjects, type LetterPlace } from "./letterHouses.server";
 import { letterTitle, listLettersAddressedTo, listLettersInFolder, sentCopyOf } from "./letters.server";
 import type { ToolDefinition } from "./llmProvider";
-import { getOrganization, getOrganizationMembers } from "./organizations.server";
+import { getOrganization, getOrganizationMembers, liveTeams } from "./organizations.server";
 import { splitFrontmatter } from "./project.types";
 import { getProjectSharing } from "./projectSharing.server";
 import { getProjectStatus } from "./projectStatus.server";
@@ -86,7 +86,7 @@ export async function orgBriefContext(orgId: string, letter: FileRef): Promise<s
   const org = await getOrganization(orgId);
   const orgName = org?.name ?? "the Organization";
   const members = await getOrganizationMembers(orgId);
-  const teams = org?.teams ?? [];
+  const teams = liveTeams(org);
   const schedulers = org?.schedulers ?? [];
   const projects = (await listOrganizationProjects(orgId)).slice(0, ORG_BRIEF_LIMITS.projects);
   const projectPeople = new Map<string, { human: string; role: string }[]>();

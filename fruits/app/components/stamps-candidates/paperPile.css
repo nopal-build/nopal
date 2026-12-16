@@ -5,6 +5,10 @@
    phone the pile scrolls with the page and a sheet opens in the flow.
    On stamps' semantic variables only. */
 .paper-pile { position: sticky; top: 0; z-index: 6; margin: 0 0 12px; }
+/* Slips drawn elsewhere (`slipsInto`): the pile is only where its sheet
+   opens, taking no room above the column. */
+.paper-pile--slips-elsewhere { margin: 0; height: 0; }
+.paper-pile--slips-elsewhere .paper-pile__sheet { top: 0; }
 /* The slips sit side by side, each leaning a little its own way and
    none touching the next. No tape (Austin, 2026-11-21: it read as
    clutter here), and only a slight lean (more read as too much). */
@@ -53,6 +57,7 @@
 .paper-pile__back { position: sticky; top: 0; z-index: 1; display: flex; justify-content: flex-end; padding: 16px 0 8px; background: var(--color-surface-card); }
 @media (max-width: 859px) {
   .paper-pile { position: static; }
+  .paper-pile--slips-elsewhere { height: auto; }
   .paper-pile__sheet { position: relative; top: 0; margin-top: 14px; }
   .paper-pile__scroll { max-height: none; padding: 0 16px 14px; }
 }

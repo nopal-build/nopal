@@ -466,14 +466,16 @@ describe("the brief on the letter's page (2026-10-28)", () => {
     expect((open.match(/<textarea/g) ?? []).length).toBe(1);
     expect(open).toContain("data-sheet-down");
     expect(open).toContain("Back to Preview");
-    // The Preview has the first slip, and it is the one pressed when nothing is up.
-    expect(open).toMatch(/aria-pressed="false"[^>]*data-slip-under/);
+    // The Preview has no slip of its own (2026-12-15); the sheet's own
+    // button goes back to it, and the raised paper's slip is pressed.
+    expect(open).not.toContain("data-slip-under");
+    expect(open).toMatch(/aria-pressed="true"[^>]*data-slip="brief"/);
     // A slip each, in the chain's order; no outline's until there is a talk to write it from.
     expect(open.indexOf('data-slip="brief"')).toBeLessThan(open.indexOf('data-slip="talk"'));
     expect(open).not.toContain('data-slip="outline"');
     const down = renderToStaticMarkup(<LetterBrief fileId="l1" initial={{ brief, job: null, talk: { draft: null, sent: null }, outline: null, outlineJob: null }} hasPurpose openByDefault={false} />);
     expect(down).toContain('data-up=""');
-    expect(down).toMatch(/aria-pressed="true"[^>]*data-slip-under/);
+    expect(down).not.toMatch(/aria-pressed="true"/);
     expect(down).toContain('data-slip="brief"');
     expect(down).not.toContain("data-brief-body");
     expect(down).not.toContain("data-sheet-down");
@@ -491,6 +493,12 @@ describe("the brief on the letter's page (2026-10-28)", () => {
     expect(paperUpAtStart({ ...none, brief, talk: { draft: "so far", sent: null } }, false, true)).toBe(null);
     expect(paperUpAtStart({ ...none, brief, outline: { content: "o", writtenAt: "2026-10-28T11:05:00Z", byName: "Austin", incomplete: [], editedAt: null } }, false, true)).toBe(null);
     expect(paperUpAtStart({ ...none, brief, talk: { draft: null, sent: { text: "t", at: "2026-10-28T11:00:00Z", onRecord: null, byName: "Austin" } } }, true, true)).toBe("outline");
+    // An Organization's letter (no talk, no outline): the brief is up only
+    // when one was asked for before the page opened; else the Preview.
+    const orgPile = (initial: Parameters<typeof LetterBrief>[0]["initial"]) => renderToStaticMarkup(<LetterBrief fileId="l1" initial={initial} hasPurpose openByDefault withTalk={false} />);
+    expect(orgPile(none)).toContain('data-up=""');
+    expect(orgPile({ ...none, brief })).toContain('data-up="brief"');
+    expect(orgPile({ ...none, job: { state: "active", error: null, startedAt: null, waitingOnAnotherRun: false } })).toContain('data-up="brief"');
     // Stamps and OxMarkdown draw the chain; no stylesheet of its own.
     const src = readFileSync(path.join(here, "../components/LetterBrief.tsx"), "utf8");
     expect(src).not.toMatch(/import "\.\.\/styles\//);
@@ -503,11 +511,16 @@ describe("the brief on the letter's page (2026-10-28)", () => {
     expect(never).toContain(">Send<");
     const sent = renderToStaticMarkup(<LetterSendControl fileId="l1" state={{ sentDate: "2026-10-28", sentCount: 1, editedSinceSent: false }} onSent={() => {}} />);
     expect(sent).toContain('data-sent="sent"');
-    expect(sent).toContain("Sent Oct 28, 2026");
+    // "Sent v1, <when>" (2026-12-15); the server draws the plain date and
+    // `TimeAgo` turns it into words in the browser.
+    const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(words(sent)).toContain("Sent v1 Oct 28, 2026");
+    expect(sent).toContain("data-time-ago");
     expect(sent).not.toContain("data-send-button");
     const edited = renderToStaticMarkup(<LetterSendControl fileId="l1" state={{ sentDate: "2026-10-28", sentCount: 2, editedSinceSent: true }} onSent={() => {}} />);
     expect(edited).toContain('data-sent="edited"');
-    expect(edited).toContain("Edited since you sent it");
+    expect(words(edited)).toContain("Sent v2");
+    expect(edited).toContain("data-edited-since");
     expect(edited).toContain(">Send again<");
     expect(SEND_ASK).toMatch(/Nothing you change after reaches them until you send again/);
     expect(SEND_AGAIN_ASK).toMatch(/marked as updated/);

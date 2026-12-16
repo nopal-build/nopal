@@ -48,11 +48,13 @@
 // button to itself, and `oxmarkdown.css` sets the type for paper.
 import { useState } from "react";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
-import { useLoaderData, useParams } from "react-router";
+import { useLoaderData, useParams, useRevalidator } from "react-router";
 import { resolveLetterPage, resolveLetterForWriter, resolveSentLetter, resolveSentLetterForReader, resolveSharedLetter, type FoundLetter, type LetterPage } from "robustness-core/data/letters.server";
 import { readLetter, readOrgLetter, type LetterReading } from "robustness-core/data/letterReading.server";
 import { houseLabel, parseHouseKey, type HouseKey } from "robustness-core/data/letterHouses";
 import { houseNames, organizationGuideIds } from "robustness-core/data/letterHouses.server";
+import { readdressChoices } from "robustness-core/data/letterSend.server";
+import { LetterReaddress } from "../components/LetterReaddress";
 import { requestHasRenderPass } from "robustness-core/data/letterRenderPass.server";
 import type { Human } from "robustness-core/data/humans.server";
 import { getFolderById } from "robustness-core/data/vault.server";
@@ -79,8 +81,9 @@ const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null,
  * `asThemself` is the signed-in reader with nobody looking as them: the
  * only reader handed their talk-through of it. */
 async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean) {
-  // `writeAt` is the writer's own way back to the desk on a preview, and
-  // null on every opened letter, so the page has one shape.
+  // `writeAt` is the writer's own way to the desk: "Keep writing" on a
+  // preview, "Edit" on a sent letter (2026-12-15: the author revises from
+  // the page they're reading), null for everyone else.
   // `deskAt` is the way back to the desk (Austin, 2026-11-30: "there
   // should always be a clear path back to the desk"), for a reader who
   // has the desk: on the project, with the Letters tab. Nobody arriving
@@ -92,11 +95,17 @@ async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null
     // the Org page for its Guides; a project's reader it was sent to goes
     // back to that project's desk.
     const reading = await readOrgLetter(found.file, viewer, { lowers: person });
-    return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), writeAt: null as string | null, deskAt: viewer ? await orgLetterDeskFor(found, reading.toHouse, viewer) : null };
+    return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: viewer ? await orgLetterDeskFor(found, reading.toHouse, viewer) : null };
   }
   const role = viewer ? await getProjectRole(found.project, viewer._id) : null;
   const reading = await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role });
-  return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
+  return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
+}
+
+/** Where its sender (or an admin) may point a letter whose house is gone
+ * (`readdressChoices`); null for anyone else and for any other letter. */
+async function readdressFor(found: FoundLetter, viewer: Human | null): Promise<{ key: string; label: string }[] | null> {
+  return viewer ? readdressChoices(viewer, found.file) : null;
 }
 
 /** Where a house reads in "From Gerald, to …": a side of the project by
@@ -153,7 +162,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // An Organization's letter is written at the Org page's desk.
   const writeAt = mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);
   const deskAt = mine.project ? deskPath(mine.project._id) : ORG_DESK_PATH;
-  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };
+  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };
+}
+
+/** Where the letter is written, for someone who may write it, signed in
+ * as themself (`resolveLetterForWriter`: its writer; an Organization's
+ * letter, its starter). Null for every other reader. Editing doesn't
+ * change what readers have: they see the sent copy until it's sent again. */
+async function editAtFor(found: FoundLetter, viewer: Human | null): Promise<string | null> {
+  if (!viewer || !(await resolveLetterForWriter(found.file._id, viewer))) return null;
+  return found.project ? letterDeskPath(found.project._id, found.file._id) : orgLetterDeskPath(found.file._id);
 }
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -171,7 +189,8 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export default function PublicLetterPage() {
-  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, toLabel, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
+  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, toLabel, readdress, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
+  const revalidator = useRevalidator();
   const { fileId } = useParams();
   // The reader's own talk-through: one line until they open it, open
   // already when they left words half said. Open, it sits beside the
@@ -242,6 +261,14 @@ export default function PublicLetterPage() {
               </a>
             </span>
           )}
+          {!preview && writeAt && (
+            <span className={hideInPrint}>
+              {" · "}
+              <a href={writeAt} data-edit-letter>
+                Edit
+              </a>
+            </span>
+          )}
           {!preview && (
             /* The PDF is the download; the source is the quieter second
                option. Offered on any sent copy: the worker prints a
@@ -257,6 +284,11 @@ export default function PublicLetterPage() {
             </span>
           )}
         </p>
+        {readdress && fileId && (
+          <div className={`${hideInPrint} ${sprinkles({ mt: 3 })}`}>
+            <LetterReaddress fileId={fileId} choices={readdress} onDone={() => revalidator.revalidate()} />
+          </div>
+        )}
         {reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} writesBack={!!writeBackIn} onToggle={() => setReflecting((o) => !o)} />}
       </header>
         <OxRenderer

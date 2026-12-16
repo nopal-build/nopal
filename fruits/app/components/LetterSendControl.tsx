@@ -16,9 +16,15 @@
 import { useState } from "react";
 import { HOUSE_LABEL, houseLabel, type House, type HouseKey } from "robustness-core/data/letterHouses";
 import { textSize } from "stamps/typography.css";
+
+// The page's main action (it sits bottom right of the Preview since
+// 2026-12-15): the Markdown pane's own Save button style, so the two
+// footers read as a pair (`vault.css`, disabled state included).
+const SEND_BUTTON = "vault-website-editor-save-btn";
 import { semanticColors } from "stamps/tokens";
 import { localDateString } from "./TodayLog";
-import { dayLabel } from "./dayLabel";
+import { TimeAgo } from "stamps/TimeAgo";
+import { ChipPicker } from "./stamps-candidates/ChipPicker";
 
 // The question's two halves, so naming the house in the middle can't
 // drift from the words: `sendAsk` puts them together.
@@ -43,7 +49,19 @@ export function sendAsk(again: boolean, house: HouseKey | null | undefined, labe
  * send. `toHouse` is where the letter goes when that is already decided;
  * `asksHouse` when the guide has to say (both absent on a page that
  * hasn't been told, which sends as before and lets the server refuse). */
-export type LetterSendState = { sentDate: string | null; sentCount: number; editedSinceSent: boolean; toHouse?: HouseKey | null; toLabel?: string | null; asksHouse?: boolean };
+export type LetterSendState = {
+  sentDate: string | null;
+  sentCount: number;
+  editedSinceSent: boolean;
+  toHouse?: HouseKey | null;
+  toLabel?: string | null;
+  asksHouse?: boolean;
+  /** Where the writer may send it (`letterAddressChoices`, 2026-12-15).
+   * More than one: a "To:" dropdown, and a send again may go elsewhere. */
+  choices?: { key: string; label: string }[];
+  /** The instant of the last send, for "3 hours ago". */
+  sentAt?: string | null;
+};
 
 /** The page reads "edited since" once per load, and a letter's autosave
  * doesn't reload the page (`vault.tsx`), so a save that lands after the
@@ -56,14 +74,28 @@ export function sendStateAfterSaves(state: LetterSendState, loadedKey: string | 
   return { ...state, editedSinceSent: true };
 }
 
+/** Which send this is, as the writer reads it: v1, v2, v3… */
+export function sendVersion(count: number): string {
+  return `v${Math.max(1, count)}`;
+}
+
 export function LetterSendControl({ fileId, state, onSent }: { fileId: string; state: LetterSendState; onSent: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The "To:" dropdown (2026-12-15): starts where the letter goes now, or
+  // on the first choice when that house isn't one of them (a team that's
+  // gone, an upload with no address).
+  const choices = state.choices ?? [];
+  const picks = choices.length > 1;
+  const current = choices.find((c) => c.key === state.toHouse)?.key ?? choices[0]?.key ?? "";
+  const [picked, setPicked] = useState(current);
+  const elsewhere = picks && picked !== state.toHouse;
 
-  // `to` is posted only when the guide picks a side here (`asksHouse`);
-  // otherwise the server already knows where the letter goes.
-  const send = async (again: boolean, to: House | null) => {
-    if (!window.confirm(sendAsk(again, to ?? state.toHouse, to ? null : state.toLabel))) return;
+  // `to` is posted when the writer picks a house here (the dropdown, or a
+  // side when `asksHouse`); otherwise the server already knows.
+  const send = async (again: boolean, to: string | null) => {
+    const label = to ? (choices.find((c) => c.key === to)?.label ?? null) : state.toLabel;
+    if (!window.confirm(sendAsk(again, (to ?? state.toHouse) as HouseKey | null, label))) return;
     setBusy(true);
     setError(null);
     try {
@@ -91,19 +123,52 @@ export function LetterSendControl({ fileId, state, onSent }: { fileId: string; s
   const note = { color: semanticColors.textSubtle } as const;
   const toWords = state.toLabel || houseLabel(state.toHouse);
   const sendWord = state.sentDate ? "Send again" : "Send";
+  // A sent letter that hasn't changed can still be sent again when it's
+  // pointed somewhere else.
+  const offersSend = !state.sentDate || state.editedSinceSent || elsewhere;
+  // Where it goes, in the sentence: a chip that opens the choices when
+  // there are several (`ChipPicker`, 2026-12-15), else plain words.
+  const toPart = picks ? (
+    <ChipPicker options={choices} value={picked} onPick={setPicked} label="Who this letter is for" placeholder="Pick who it's for" disabled={busy} />
+  ) : (
+    <span data-sent-to>{toWords}</span>
+  );
   return (
-    <span className={textSize.xs} style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 8 }} data-letter-send data-sent={state.sentDate ? (state.editedSinceSent ? "edited" : "sent") : "never"}>
+    <span className={textSize.sm} style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10 }} data-letter-send data-sent={state.sentDate ? (state.editedSinceSent ? "edited" : "sent") : "never"}>
+      {/* "Sent v2 to [Leadership] 3 hours ago" (2026-12-15): which send,
+          where it went, when (`TimeAgo`, the exact moment on hover). */}
       {state.sentDate && (
-        <span style={note}>
-          {state.editedSinceSent ? "Edited since you sent it" : `Sent ${dayLabel(state.sentDate)}${state.sentCount > 1 ? ", updated" : ""}`}
-          {state.toHouse && !state.editedSinceSent && <span data-sent-to>{` to ${toWords}`}</span>}
+        <span style={{ ...note, display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 5 }} data-sent-line>
+          {/* No comma before the time: "Sent v2 to Leadership 3 hours ago". */}
+          <span>Sent {sendVersion(state.sentCount)}</span>
+          {(picks || state.toHouse) && (
+            <>
+              <span>to</span>
+              {toPart}
+            </>
+          )}
+          <span>
+            <TimeAgo date={state.sentAt ?? `${state.sentDate}T00:00:00Z`} />
+            {state.editedSinceSent && <span data-edited-since> · edited since</span>}
+          </span>
         </span>
       )}
-      {(!state.sentDate || state.editedSinceSent) &&
+      {!state.sentDate && picks && (
+        <span style={{ ...note, display: "inline-flex", alignItems: "center", gap: 5 }} data-send-to-pick>
+          <span>To</span>
+          {toPart}
+        </span>
+      )}
+      {picks && offersSend && (
+        <button type="button" className={SEND_BUTTON} style={{ whiteSpace: "nowrap" }} disabled={busy || !picked} onClick={() => void send(!!state.sentDate, picked)} data-send-button>
+          {sendWord}
+        </button>
+      )}
+      {!picks && (!state.sentDate || state.editedSinceSent) &&
         (state.asksHouse ? (
           // The choice of house is the button: nothing is picked for them.
           (["clients", "guides"] as const).map((house) => (
-            <button key={house} type="button" className="vault-toolbar-btn" style={{ whiteSpace: "nowrap" }} disabled={busy} onClick={() => void send(!!state.sentDate, house)} data-send-button data-send-to={house}>
+            <button key={house} type="button" className={SEND_BUTTON} style={{ whiteSpace: "nowrap" }} disabled={busy} onClick={() => void send(!!state.sentDate, house)} data-send-button data-send-to={house}>
               {`${sendWord} to ${HOUSE_LABEL[house]}`}
             </button>
           ))
@@ -112,10 +177,10 @@ export function LetterSendControl({ fileId, state, onSent }: { fileId: string; s
           // sentence: "Send to the clients" (Austin, 2026-11-05). Kept
           // together on one line.
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-            <button type="button" className="vault-toolbar-btn" disabled={busy} onClick={() => void send(!!state.sentDate, null)} data-send-button>
+            <button type="button" className={SEND_BUTTON} style={{ whiteSpace: "nowrap" }} disabled={busy} onClick={() => void send(!!state.sentDate, null)} data-send-button>
               {sendWord}
             </button>
-            {state.toHouse && (
+            {state.toHouse && !state.sentDate && (
               <span style={note} data-send-to-note>
                 to {toWords}
               </span>

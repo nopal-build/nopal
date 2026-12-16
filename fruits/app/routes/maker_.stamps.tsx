@@ -46,6 +46,8 @@ import { Input } from "stamps/Input";
 import { Checkbox } from "stamps/Checkbox";
 import { CopyField } from "stamps/CopyField";
 import { CircleButton, RemoveIcon } from "stamps/CircleButton";
+import { TimeAgo } from "stamps/TimeAgo";
+import { ChipPicker } from "../components/stamps-candidates/ChipPicker";
 import { HamburgerNeqIcon } from "stamps/HamburgerNeqIcon";
 import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
@@ -229,6 +231,7 @@ const NAV: NavCategory[] = [
       { id: "typography", label: "Typography" },
       { id: "spacing", label: "Spacing" },
       { id: "icons", label: "Icons" },
+      { id: "dates", label: "Dates & Times" },
     ],
   },
   { label: "Layout", sections: [{ id: "layout", label: "Layouts & Approaches" }] },
@@ -769,6 +772,66 @@ function TypographySection() {
                 a-long-filename-that-would-otherwise-wrap-or-overflow.md
               </div>
               <SpecimenCaption>truncate — stamps/typography.css</SpecimenCaption>
+            </Stack>
+          </Surface>
+        </Stack>
+      </Stack>
+    </Section>
+  );
+}
+
+// ─── Dates & Times ─────────────────────────────────────────────────────────
+
+const MINUTE_MS = 60_000;
+const TIME_AGO_DEMO: { label: string; offsetMs: number }[] = [
+  { label: "20 seconds", offsetMs: 20_000 },
+  { label: "5 minutes", offsetMs: 5 * MINUTE_MS },
+  { label: "3 hours", offsetMs: 3 * 60 * MINUTE_MS },
+  { label: "1 day", offsetMs: 26 * 60 * MINUTE_MS },
+  { label: "4 days", offsetMs: 4 * 24 * 60 * MINUTE_MS },
+  { label: "2 weeks", offsetMs: 15 * 24 * 60 * MINUTE_MS },
+  { label: "2 months", offsetMs: 62 * 24 * 60 * MINUTE_MS },
+  { label: "over 3 months: the date", offsetMs: 120 * 24 * 60 * MINUTE_MS },
+];
+
+function DatesSection() {
+  return (
+    <Section id="dates" title="Dates & Times">
+      <Stack gap={8}>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          How Nopal says when something happened. One phrase everywhere, so a
+          reader learns it once.
+        </p>
+
+        <Stack gap={4}>
+          <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
+            Time ago — TimeAgo
+          </div>
+          <Surface className={sprinkles({ p: 4 })}>
+            <Stack gap={3}>
+              <Grid gap={3} minColumnWidth={180}>
+                {TIME_AGO_DEMO.map(({ label, offsetMs }) => (
+                  <Stack key={label} gap={1}>
+                    <span className={textSize.sm} style={{ color: semanticColors.textPrimary }}>
+                      <TimeAgo date={Date.now() - offsetMs} />
+                    </span>
+                    <SpecimenCaption>{label}</SpecimenCaption>
+                  </Stack>
+                ))}
+              </Grid>
+              <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "560px", margin: 0 }}>
+                <Code>TimeAgo</Code> from <Code>stamps/TimeAgo</Code> — Nopal's
+                standard way to say when: time ago in words until it is more
+                than three months old, then the date itself ("Sep 2, 2026").
+                Hover any of them for the exact moment, <Code>YYYY/MM/DD HH:mm:ss</Code>{" "}
+                in the reader's timezone. A <Code>{"<time>"}</Code> element that
+                keeps itself current once a minute. The server and the first
+                render draw the plain date and the phrase takes over in the
+                browser, so there's no hydration mismatch. The pure halves are
+                exported too: <Code>timeAgo(date, now)</Code> for the words and{" "}
+                <Code>formatTimestamp(date)</Code> for the exact form. Used by a
+                letter's send line ("Sent v2 to Nopal → Leadership 3 hours ago").
+              </p>
             </Stack>
           </Surface>
         </Stack>
@@ -2310,6 +2373,22 @@ type DemoSlopeKey = (typeof DEMO_SLOPE)[number]["key"];
 
 const DEMO_TABS = ["efforts", "photos", "files", "costs", "logbook"] as const;
 
+function ChipPickerDemo() {
+  const options = [
+    { key: "org", label: "Nopal" },
+    { key: "lead", label: "Nopal → Leadership" },
+    { key: "ops", label: "Nopal → Ops" },
+    { key: "crouch-clients", label: "Crouch Casita: the clients" },
+    { key: "crouch-team", label: "Crouch Casita: the team" },
+  ];
+  const [value, setValue] = useState("lead");
+  return (
+    <span className={textSize.sm} style={{ display: "inline-flex", alignItems: "center", gap: 5, color: semanticColors.textSubtle }}>
+      Sent v2 to <ChipPicker options={options} value={value} onPick={setValue} label="Who this letter is for" /> <TimeAgo date={Date.now() - 3 * 60 * MINUTE_MS} />
+    </span>
+  );
+}
+
 function CandidatesSection() {
   const [full, setFull] = useState<DemoSlopeKey | null>(null);
   const [compact, setCompact] = useState<DemoSlopeKey | null>("uphill");
@@ -2329,6 +2408,15 @@ function CandidatesSection() {
           its CSS rewritten in vanilla-extract, and one that doesn't is
           deleted.
         </p>
+
+        <Stack gap={3}>
+          <SpecimenCaption>
+            ChipPicker: a choice made inside a sentence. The current choice is a Chip with a caret; clicking it opens a popover holding a
+            SearchCollection of the options, filtered as you type (MoreMenu does the popover, so it flips to fit). The letter page's send line
+            uses it for who a letter goes to.
+          </SpecimenCaption>
+          <ChipPickerDemo />
+        </Stack>
 
         <Stack gap={3}>
           <SpecimenCaption>SlopeGauge: a slope set by tapping a word (the Steep-o-meter wraps it)</SpecimenCaption>
@@ -2460,6 +2548,7 @@ export default function MakerStamps() {
             <TypographySection />
             <SpacingSection />
             <IconsSection />
+            <DatesSection />
 
             <LayoutSection />
 

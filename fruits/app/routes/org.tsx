@@ -43,6 +43,7 @@ import {
   setOrganizationMemberRole,
   setOrganizationSchedulers,
   setOrganizationTeams,
+  liveTeams,
   withoutHuman,
   organizationOf,
   NOPAL_ORGANIZATION_ID,
@@ -84,7 +85,7 @@ import { textSize } from "stamps/typography.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { ORG_TERM, ORG_TERM_SHORT } from "../data/orgBranding";
-import { orgLettersFor } from "robustness-core/data/orgLetters.server";
+import { orgLetterFilters, orgLettersFor } from "robustness-core/data/orgLetters.server";
 import { orgAddressBook } from "robustness-core/data/letterHouses.server";
 import { OrgLetters } from "../components/OrgLetters";
 import { orgLetterDeskPath } from "../components/letterPaths";
@@ -192,11 +193,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
       // Only Guides are drawn on a team; an id left behind by someone no
       // longer a Guide (or no longer here) is skipped, never shown.
-      const teams: TeamView[] = (organization?.teams ?? []).map((t) => ({
+      const teams: TeamView[] = liveTeams(organization).map((t) => ({
         id: t.id,
         name: t.name,
         memberIds: guides.filter((g) => t.humanIds.includes(g.id)).map((g) => g.id),
       }));
+      // Deleted teams stay on the record (their letters still name them);
+      // listed quietly for whoever may bring one back.
+      const deletedTeams = (organization?.teams ?? []).filter((t) => t.deletedAt).map((t) => ({ id: t.id, name: t.name }));
 
       const schedulers: SchedulerView[] = (organization?.schedulers ?? []).map((s) => ({
         settings: schedulerSettings(s),
@@ -214,6 +218,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
       // for its Guides (`orgAddressBook`, empty for anyone else).
       const orgLetters = await orgLettersFor(organizationId, user._id, orgLetterDeskPath);
       const letterBook = await orgAddressBook(organizationId, user._id);
+      // The teams the viewer is on, to narrow the letters by.
+      const letterFilters = await orgLetterFilters(organizationId, user._id);
 
       // `null` when they couldn't be read: the page says so, rather than "none".
       const meetings = await upcomingMeetings(user).catch((err) => {
@@ -252,11 +258,13 @@ export async function loader({ request }: LoaderFunctionArgs) {
         clients,
         guides,
         teams,
+        deletedTeams,
         addGuideCandidates,
         schedulers,
         orgLetters,
         letterTo: letterBook.to.map(({ key, label }) => ({ key, label })),
         letterFrom: letterBook.from.map(({ key, label }) => ({ key, label })),
+        letterFilters,
       };
     },
   );
@@ -277,6 +285,7 @@ type ActionResult =
         | "remove-guide"
         | "create-team"
         | "delete-team"
+        | "restore-team"
         | "add-team-member"
         | "remove-team-member"
         | "cancel-meeting";
@@ -412,23 +421,36 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     return { ok: true, intent };
   }
 
-  if (intent === "create-team" || intent === "delete-team" || intent === "add-team-member" || intent === "remove-team-member") {
+  if (intent === "create-team" || intent === "delete-team" || intent === "restore-team" || intent === "add-team-member" || intent === "remove-team-member") {
     // Teams are managed by whoever manages the Guides (an admin, the same
     // rule as `add-guide`); every other Guide sees them read-only.
     if (!isStaff(user)) return { ok: false, intent, error: "Only an admin can change teams" };
     const organization = await getOrganization(organizationId);
     const current = organization?.teams ?? [];
+    const live = liveTeams(organization);
+    const now = new Date().toISOString();
     let teams: OrganizationTeam[];
     if (intent === "create-team") {
       const name = String(form.get("name") ?? "").trim();
       if (!name) return { ok: false, intent, error: "Name the team" };
-      if (current.some((t) => t.name.toLowerCase() === name.toLowerCase())) return { ok: false, intent, error: "There's already a team by that name" };
-      teams = [...current, { id: newRecordId(), name, humanIds: [] }];
+      if (live.some((t) => t.name.toLowerCase() === name.toLowerCase())) return { ok: false, intent, error: "There's already a team by that name" };
+      // A deleted team by that name is brought back rather than made again,
+      // so the letters sent to it find it (2026-12-15).
+      const deleted = current.find((t) => t.deletedAt && t.name.toLowerCase() === name.toLowerCase());
+      teams = deleted
+        ? current.map((t) => (t.id === deleted.id ? { ...t, deletedAt: null, deletedBy: null } : t))
+        : [...current, { id: newRecordId(), name, humanIds: [], createdBy: user._id, createdAt: now }];
     } else {
       const id = String(form.get("id") ?? "");
       if (!current.some((t) => t.id === id)) return { ok: false, intent, error: "That team isn't here anymore" };
       if (intent === "delete-team") {
-        teams = current.filter((t) => t.id !== id);
+        // Kept on the record, marked deleted: its letters still name it and
+        // still reach the people who were on it (`OrganizationTeam.deletedAt`).
+        teams = current.map((t) => (t.id === id ? { ...t, deletedAt: now, deletedBy: user._id } : t));
+      } else if (intent === "restore-team") {
+        const team = current.find((t) => t.id === id)!;
+        if (live.some((t) => t.name.toLowerCase() === team.name.toLowerCase())) return { ok: false, intent, error: "There's a team by that name already; rename or delete it first" };
+        teams = current.map((t) => (t.id === id ? { ...t, deletedAt: null, deletedBy: null } : t));
       } else {
         const humanId = String(form.get("humanId") ?? "");
         if (!humanId) return { ok: false, intent, error: "Pick a Guide" };
@@ -443,6 +465,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       }
     }
     await setOrganizationTeams(teams, organizationId);
+    // Said in the app's log, so a team that seems to vanish can be traced
+    // to who changed it and when (2026-12-15).
+    console.info(`[org] ${intent} by ${user._id} on ${organizationId}: ${JSON.stringify(teams.map((t) => ({ id: t.id, name: t.name, humanIds: t.humanIds, deletedAt: t.deletedAt ?? null })))}`);
     return { ok: true, intent };
   }
 
@@ -982,6 +1007,21 @@ function AddTeamMemberForm({ teamId, options }: { teamId: string; options: Selec
   );
 }
 
+/** Brings a deleted team back, with the people who were on it. */
+function RestoreTeam({ team }: { team: { id: string; name: string } }) {
+  const fetcher = useFetcher<typeof action>();
+  const result = fetcher.data?.intent === "restore-team" ? fetcher.data : null;
+  return (
+    <fetcher.Form method="post">
+      <input type="hidden" name="intent" value="restore-team" />
+      <input type="hidden" name="id" value={team.id} />
+      <button type="submit" className={`${button({ variant: "quiet" })} ${textSize.xs}`} disabled={fetcher.state !== "idle"} title={result && !result.ok ? result.error : undefined}>
+        Restore {team.name}
+      </button>
+    </fetcher.Form>
+  );
+}
+
 function CreateTeamForm() {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
@@ -1018,7 +1058,7 @@ const sectionHeading = `${textSize.sm} ${sprinkles({ fontWeight: "bold", m: 0 })
  * on none. Whoever manages Guides (an admin: `manages`) removes a Guide
  * from the first view and runs the teams from the second; everyone else
  * sees both read-only. `action` re-checks every change regardless. */
-function GuidesPanel({ guides, teams, manages }: { guides: OrgMember[]; teams: TeamView[]; manages: boolean }) {
+function GuidesPanel({ guides, teams, deletedTeams = [], manages }: { guides: OrgMember[]; teams: TeamView[]; deletedTeams?: { id: string; name: string }[]; manages: boolean }) {
   const [view, setView] = useState<"all" | "teams">(teams.length > 0 ? "teams" : "all");
   const guideById = new Map(guides.map((g) => [g.id, g]));
   const teamNamesOf = (guideId: string, except?: string) => teams.filter((t) => t.id !== except && t.memberIds.includes(guideId)).map((t) => t.name);
@@ -1084,7 +1124,7 @@ function GuidesPanel({ guides, teams, manages }: { guides: OrgMember[]; teams: T
                     {manages && (
                       <ConfirmRemove
                         label={`Delete the ${t.name} team`}
-                        ask={`Delete the ${t.name} team? Its Guides stay Guides.`}
+                        ask={`Delete the ${t.name} team? Its Guides stay Guides, and letters sent to it still reach the people who were on it. You can bring it back.`}
                         fields={{ intent: "delete-team", id: t.id }}
                       />
                     )}
@@ -1134,6 +1174,16 @@ function GuidesPanel({ guides, teams, manages }: { guides: OrgMember[]; teams: T
                 </Grid>
               </Stack>
             </section>
+          )}
+          {manages && deletedTeams.length > 0 && (
+            <Cluster gap={2} align="center" data-deleted-teams>
+              <span className={textSize.xs} style={subtle}>
+                Deleted:
+              </span>
+              {deletedTeams.map((t) => (
+                <RestoreTeam key={t.id} team={t} />
+              ))}
+            </Cluster>
           )}
           {manages && <CreateTeamForm />}
         </Stack>
@@ -1254,7 +1304,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, teams, addGuideCandidates, schedulers, orgLetters, letterTo, letterFrom } =
+  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, teams, deletedTeams, addGuideCandidates, schedulers, orgLetters, letterTo, letterFrom, letterFilters } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -1277,7 +1327,7 @@ export default function Org() {
             </Stack>
           </Modal>
 
-          <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} />
+          <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} filters={letterFilters} />
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Upcoming meetings</h2>
@@ -1305,7 +1355,7 @@ export default function Org() {
                 {tab === "potential" ? (
                   <PotentialClientsList people={potentialClients} meetingsUnread={meetings === null} />
                 ) : tab === "guides" ? (
-                  <GuidesPanel guides={guides} teams={teams} manages={isAdmin} />
+                  <GuidesPanel guides={guides} teams={teams} deletedTeams={deletedTeams} manages={isAdmin} />
                 ) : (
                   <MembersList members={clients} />
                 )}

@@ -83,6 +83,7 @@ import { canManageLetters, letterViewerOf, listLetters, listLettersAddressedTo, 
 import { flaggedAmong } from "robustness-core/data/letterFlags.server";
 import { houseLabel, houseOf, mayStartLetter, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
 import { houseMembers, houseNames, projectOrgChoices, projectViewerKeys } from "robustness-core/data/letterHouses.server";
+import { ownProjectChoices } from "robustness-core/data/letterSend.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
 import { letterPdfState } from "robustness-core/data/letterPdf.server";
 import { deskForViewer, isOwnLetter } from "robustness-core/data/letterStacks";
@@ -220,7 +221,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // of its sides (they live with the Organization, and nobody here writes
   // them: `elsewhere`).
   const ownLetterRows = await listLetters(folder);
-  const arrived = (await listLettersAddressedTo([projectHouseKey(folder._id, "clients"), projectHouseKey(folder._id, "guides")])).filter((a) => a.place.kind !== "project" || a.place.project._id !== folder._id);
+  const arrived = (await listLettersAddressedTo([projectHouseKey(folder._id), projectHouseKey(folder._id, "clients"), projectHouseKey(folder._id, "guides")])).filter((a) => a.place.kind !== "project" || a.place.project._id !== folder._id);
   const elsewhere = new Set(arrived.map((a) => a.row.fileId));
   const letterRows = [...ownLetterRows, ...arrived.map((a) => a.row)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   // Where each letter went, as a person reads it, for a house beyond this
@@ -435,8 +436,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     lettersAsClient: letterViewer.house === "clients",
     // A new letter asks who it is for when there are clients to send to.
     lettersAskHouse: projectHasClients(members) || letterOtherHouses.length > 0,
-    // The project's own sides a new letter may go to: the clients only when there are some.
-    letterSides: (projectHasClients(members) ? ["clients", "guides"] : ["guides"]) as ("clients" | "guides")[],
+    // The project's own houses a new letter may go to (2026-12-15): the
+    // whole project, then its clients (when it has some) and its team.
+    letterOwnHouses: ownProjectChoices(folder, projectHasClients(members)).map(({ key, label }) => ({ key, label })),
     letterOtherHouses,
     letterStartFrom,
     mail,
@@ -628,7 +630,7 @@ function Logbook({
 }
 
 export default function NewspaperRoute() {
-  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterSides, letterOtherHouses, letterStartFrom, mail, packSignals, openBills, sensorData, boxHardwareData, seeding, budget, budgetDown, budgetNames, canBudget, print } =
+  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterOwnHouses, letterOtherHouses, letterStartFrom, mail, packSignals, openBills, sensorData, boxHardwareData, seeding, budget, budgetDown, budgetNames, canBudget, print } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const { manifest, body, galleryFolders, loadCellGraphs } = project;
@@ -875,7 +877,7 @@ export default function NewspaperRoute() {
             />
           )}
           {letters && (
-            <LettersView projectFolderId={folder._id} rows={letters} desk={letterDesk} manage={manageLetters} writes={writesLetters} asClient={lettersAsClient} asksHouse={lettersAskHouse} sides={letterSides} otherHouses={letterOtherHouses} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
+            <LettersView projectFolderId={folder._id} rows={letters} desk={letterDesk} manage={manageLetters} writes={writesLetters} asClient={lettersAsClient} asksHouse={lettersAskHouse} ownHouses={letterOwnHouses} otherHouses={letterOtherHouses} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
           )}
           {tab === "sensorData" && sensorData && (
             <SensorDataView projectFolderId={folder._id} data={sensorData} />

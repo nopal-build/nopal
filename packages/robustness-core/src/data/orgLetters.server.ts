@@ -2,7 +2,9 @@
  * The Organization's Letters section, at the top of the Org page
  * (2026-12-14): the letters that went to the Organization or a team in it
  * from anywhere (a project's Guide writing to Leadership, say), the
- * letters the Organization sent, and the viewer's own drafts there. Each
+ * letters the Organization sent, and the viewer's own drafts there (the
+ * page lists the sent ones and keeps drafts behind "My drafts",
+ * 2026-12-15, with a filter by the teams the viewer is on). Each
  * shown only to whom `houseMayOpen` shows it, and each saying whether the
  * viewer's flag is still up for it (unread).
  *
@@ -17,7 +19,7 @@ import { flaggedAmong } from "./letterFlags.server";
 import { houseLabel, houseMayOpen, orgHouseKey, teamHouseKey } from "./letterHouses";
 import { findOrgLettersFolder, houseNames, orgHouseKeysFor } from "./letterHouses.server";
 import { letterPublicPath, listLettersAddressedTo, listLettersInFolder, type LetterRow } from "./letters.server";
-import { getOrganization } from "./organizations.server";
+import { getOrganization, liveTeams } from "./organizations.server";
 
 /** One letter in the section, as the page draws it. */
 export type OrgLetterLine = {
@@ -38,7 +40,23 @@ export type OrgLetterLine = {
   fromProject: string | null;
   /** The viewer's flag is up for it: sent to their house and not yet opened. */
   unread: boolean;
+  /** Its two houses, for the page's filter by team. */
+  toHouse: string | null;
+  fromHouse: string | null;
+  /** When the file last changed: what a draft is ordered and dated by. */
+  updatedAt: string;
 };
+
+/** The houses the section's filter offers: each team of the
+ * Organization's that the viewer is on, by its name ("Nopal → Leadership").
+ * Empty for someone on no team, who gets no filter. */
+export async function orgLetterFilters(orgId: string, humanId: string): Promise<{ key: string; label: string }[]> {
+  const keys = [...(await orgHouseKeysFor(orgId, humanId))].filter((k) => k.startsWith("team:"));
+  const names = await houseNames(keys);
+  // Only teams that haven't been deleted.
+  const live = new Set<string>(liveTeams(await getOrganization(orgId)).map((t) => teamHouseKey(orgId, t.id)));
+  return keys.filter((k) => live.has(k)).map((key) => ({ key, label: names[key] ?? key }));
+}
 
 /** The section's letters for one viewer, drafts first, then newest send. */
 export async function orgLettersFor(orgId: string, humanId: string, deskPath: (fileId: string) => string): Promise<OrgLetterLine[]> {
@@ -77,6 +95,9 @@ export async function orgLettersFor(orgId: string, humanId: string, deskPath: (f
       to: houseLabel(r.houses?.toHouse ?? r.toHouse, labels) || null,
       fromProject: fromProject.get(r.fileId) ?? null,
       unread: flagged.has(r.fileId),
+      toHouse: r.houses?.toHouse ?? r.toHouse ?? null,
+      fromHouse: r.houses?.fromHouse ?? null,
+      updatedAt: r.updatedAt,
     }))
     .sort((a, b) => Number(b.draft) - Number(a.draft) || (b.sentDate ?? "").localeCompare(a.sentDate ?? ""));
 }

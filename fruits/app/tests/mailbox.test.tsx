@@ -184,9 +184,9 @@ describe("who a letter is for, picked when it is started", () => {
 
   it("the route refuses a new letter with nobody picked, keeps the pick on the draft, and is the only writer of it besides Send; a client's goes to the team and says who it is from", () => {
     const src = route("api.projects.$folderId.letters.tsx");
-    // The pick, and only a house the form offered beyond the project (its
-    // Organization and teams, for a Guide: `projectOrgChoices`, 2026-12-14).
-    expect(src).toMatch(/: houseAtStart\(\{\s*projectHasClients: [^}]*asked: form\.get\("to"\),\s*others: viewer\.guiding \? \(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\) : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
+    // The pick, and only a house the form offered beyond the project's sides
+    // (the whole project, its Organization and teams, for a Guide).
+    expect(src).toMatch(/: houseAtStart\(\{\s*projectHasClients: [^}]*asked: form\.get\("to"\),\s*(?:\/\/[^\n]*\n\s*)?others: viewer\.guiding \? \[projectHouseKey\(project\._id\), \.\.\.\(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\)\] : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
     expect(src).toContain('{ ok: true, toHouse: "guides" } as const');
     expect(src).toContain('await merge("file_refs", fileRef._id, { to_house: address.toHouse, ...(asClient ? { from_human_id: user._id } : {}) });');
     expect((src.match(/to_house/g) ?? []).length).toBe(1);
@@ -214,9 +214,12 @@ describe("the house at Send", () => {
     // the button, so the two read as a sentence.
     expect(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("Send to the team");
     expect(html.indexOf("data-send-button")).toBeLessThan(html.indexOf("data-send-to-note"));
+    // A sent letter's line says which send, where it went and when
+    // (2026-12-15): "Sent v1 to the clients Nov 5, 2026", then Send again.
+    const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     const again = control({ sentDate: "2026-11-05", sentCount: 1, editedSinceSent: true, toHouse: "clients" });
-    expect(again.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("Send again to the clients");
-    expect(control({ sentDate: "2026-11-05", sentCount: 1, editedSinceSent: false, toHouse: "clients" }).replace(/<[^>]+>/g, "")).toContain("Sent Nov 5, 2026 to the clients");
+    expect(words(again)).toContain("Sent v1 to the clients Nov 5, 2026 · edited since Send again");
+    expect(words(control({ sentDate: "2026-11-05", sentCount: 1, editedSinceSent: false, toHouse: "clients" }))).toContain("Sent v1 to the clients Nov 5, 2026");
   });
 
   it("asks before each send, naming the house, and says a send again raises the flag again", () => {
@@ -235,7 +238,11 @@ describe("the house at Send", () => {
     for (const name of ["letters.server.ts", "letterReading.server.ts", "letterSync.server.ts", "fileReplace.server.ts", "letterFlags.server.ts"]) {
       expect(core(name), name).not.toMatch(/\b(to_house|from_house):\s/);
     }
-    expect((core("letterSend.server.ts").match(/to_house: /g) ?? []).length).toBe(1);
+    // The send, and re-addressing a letter whose house is gone (2026-12-15),
+    // which only `readdressLetter` does.
+    const send = core("letterSend.server.ts");
+    expect((send.match(/to_house: /g) ?? []).length).toBe(2);
+    expect(send.match(/export async function readdressLetter[\s\S]*?\n}/)?.[0]).toContain('merge("file_refs", file._id, { to_house: to });');
     // The one-time backfill for letters from before the send gives no house.
     expect(core("letters.server.ts").match(/export async function ensureSentCopy[\s\S]*?\n}/)?.[0]).not.toMatch(/house|from_human_id/);
   });
@@ -388,7 +395,7 @@ describe("one letter, alone", () => {
     expect(page).toContain("const user = rendering ? null : await getUser(request);");
     expect(page).toContain("const asThemself = !!user && !(await isImpersonating(request));");
     expect(page).toMatch(/const person = asThemself && request\.method === "GET" && [^;]*prefetch[^;]*;/);
-    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };");
+    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };");
   });
 
   it("has no Reply: writing back is a new letter started at the desk, never a button on the letter (Austin, 2026-11-05)", () => {
@@ -403,7 +410,9 @@ describe("one letter, alone", () => {
     // The box is outside the reading column, which is capped and has no room in it.
     expect(page.indexOf("</WebsitePageContent>")).toBeLessThan(page.indexOf("data-reflection-column"));
     expect(page).toContain("const reading = await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role });");
-    expect(page).toContain('return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };');
+    expect(page).toContain('return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };');
+    // "Edit" on a sent letter, for whoever may write it and nobody else (2026-12-15).
+    expect(page).toContain("if (!viewer || !(await resolveLetterForWriter(found.file._id, viewer))) return null;");
     // The way back to the desk, for a reader who has the Letters tab and
     // nobody else: not a public-link reader, not a client on hold (who
     // keeps the role with no features). Their place is read once.

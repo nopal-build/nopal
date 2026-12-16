@@ -17,7 +17,7 @@
 
 import { addressedTo, houseMayOpen, houseMembersFrom, houseOf, housesOf, orgHouseKey, parseHouseKey, projectHouseKey, teamHouseKey, type House, type HouseKey, type LetterHouseFields } from "./letterHouses";
 import { isStaff, type Human } from "./humans.server";
-import { getOrganization, getOrganizationMembers, NOPAL_ORGANIZATION_ID } from "./organizations.server";
+import { getOrganization, getOrganizationMembers, liveTeams, NOPAL_ORGANIZATION_ID } from "./organizations.server";
 import { findOwningProjectFolder, getProjectRole, getProjectSharing, isProjectFolder, type ResolvedProjectRole } from "./projectSharing.server";
 import { getProjectStatus } from "./projectStatus.server";
 import { GUIDING_ROLE } from "./sharingRoles.server";
@@ -127,7 +127,8 @@ export async function houseMemberIds(key: string, place: LetterPlace | null): Pr
   if (address.kind === "project") {
     const project = await getFolderById(address.projectId);
     if (!project || !(await isProjectFolder(project))) return [];
-    return (await houseMembers(project)).filter((m) => m.house === address.side).map((m) => m.human);
+    // No side: everyone on the project.
+    return (await houseMembers(project)).filter((m) => !address.side || m.house === address.side).map((m) => m.human);
   }
   const guides = await organizationGuideIds(address.orgId);
   if (address.kind === "org") return guides;
@@ -190,11 +191,61 @@ export async function orgHouseKeysFor(orgId: string, humanId: string): Promise<S
  * to the project names it that way), and the Organization's houses. */
 export async function projectViewerKeys(project: VaultFolder, humanId: string, side: House | null): Promise<Set<string>> {
   const keys = await orgHouseKeysFor(project.organization_id || NOPAL_ORGANIZATION_ID, humanId);
-  if (side) keys.add(projectHouseKey(project._id, side));
+  if (side) {
+    keys.add(projectHouseKey(project._id, side));
+    // And the whole project, which everyone on it is in.
+    keys.add(projectHouseKey(project._id));
+  }
   return keys;
 }
 
 // ─── Names, and what a writer may address ───────────────────────────────
+
+/** How a team reads wherever a house is named (2026-12-15): its
+ * Organization, an arrow, the team ("Nopal → Leadership"). The whole
+ * Organization reads as its name alone ("Nopal"). */
+export function teamLabel(orgName: string, teamName: string): string {
+  return `${orgName} → ${teamName}`;
+}
+
+/** How a project reads wherever a house is named (2026-12-15), the way a
+ * team does: the project alone for everyone on it, and with an arrow for
+ * a side ("Crouch Casita → Clients", "Crouch Casita → Team"). */
+export function projectLabel(projectName: string, side: House | null): string {
+  if (!side) return projectName;
+  return `${projectName} → ${side === "clients" ? "Clients" : "Team"}`;
+}
+
+/** The three ways to address a project (2026-12-15): the whole project,
+ * then each side, the clients only when it has some. `keyFor` names each
+ * as the caller stores it (a project's own letters keep "clients"/"guides"
+ * for its sides). */
+export function projectChoices(projectName: string, hasClients: boolean, keyFor: (side: House | null) => string): HouseChoice[] {
+  return [
+    { key: keyFor(null), label: projectLabel(projectName, null), group: "project" },
+    ...(hasClients ? [{ key: keyFor("clients"), label: projectLabel(projectName, "clients"), group: "side" as const }] : []),
+    { key: keyFor("guides"), label: projectLabel(projectName, "guides"), group: "side" },
+  ];
+}
+
+/** How a letter's team reads when the team isn't on the record at all
+ * (removed outright before teams were kept when deleted). */
+export const TEAM_GONE = "a team that's gone";
+
+/** Whether the house a letter names is still on the record. A side of
+ * the letter's own project always is; a deleted team still is (it is
+ * kept, `OrganizationTeam.deletedAt`). False for a team removed outright,
+ * an Organization or a project that no longer exists: a letter addressed
+ * there reaches nobody but its sender. */
+export async function houseExists(key: string): Promise<boolean> {
+  const address = parseHouseKey(key);
+  if (!address) return false;
+  if (address.kind === "side") return true;
+  if (address.kind === "project") return !!(await getFolderById(address.projectId));
+  const org = await getOrganization(address.orgId);
+  if (!org) return false;
+  return address.kind === "org" || !!org.teams?.some((t) => t.id === address.teamId);
+}
 
 /** The Organization's projects: direct children of a `projects` root that
  * belong to it, not websites, not trashed. By name. */
@@ -225,11 +276,15 @@ export async function houseNames(keys: Iterable<string | null | undefined>): Pro
     const address = parseHouseKey(key);
     if (!key || !address || address.kind === "side") continue;
     if (address.kind === "org") names[key] = (await orgOf(address.orgId))?.name ?? "the org";
-    else if (address.kind === "team") names[key] = (await orgOf(address.orgId))?.teams?.find((t) => t.id === address.teamId)?.name ?? "a team that's gone";
+    else if (address.kind === "team") {
+      const team = (await orgOf(address.orgId))?.teams?.find((t) => t.id === address.teamId);
+      const org = await orgOf(address.orgId);
+      names[key] = team ? `${teamLabel(org?.name ?? "the org", team.name)}${team.deletedAt ? " (deleted)" : ""}` : TEAM_GONE;
+    }
     else {
       const project = await getFolderById(address.projectId);
       const title = project?.name ?? "a project";
-      names[key] = address.side === "clients" ? `${title}'s clients` : `${title}'s team`;
+      names[key] = projectLabel(title, address.side);
     }
   }
   return names;
@@ -248,12 +303,14 @@ export async function orgAddressBook(orgId: string, humanId: string): Promise<{ 
   if (!guides.includes(humanId)) return { to: [], from: [] };
   const org = await getOrganization(orgId);
   const orgName = org?.name ?? "the org";
-  const teams = org?.teams ?? [];
-  const whole: HouseChoice = { key: orgHouseKey(orgId), label: `The whole org (${orgName})`, group: "org" };
-  const teamChoices: HouseChoice[] = teams.map((t) => ({ key: teamHouseKey(orgId, t.id), label: t.name, group: "team" }));
+  // Only teams that haven't been deleted are offered for a new letter.
+  const teams = liveTeams(org);
+  const whole: HouseChoice = { key: orgHouseKey(orgId), label: orgName, group: "org" };
+  const teamChoices: HouseChoice[] = teams.map((t) => ({ key: teamHouseKey(orgId, t.id), label: teamLabel(orgName, t.name), group: "team" }));
   const projectChoices: HouseChoice[] = (await listOrganizationProjects(orgId)).flatMap((p) => [
-    { key: projectHouseKey(p._id, "clients"), label: `${p.name}: the clients`, group: "project" as const },
-    { key: projectHouseKey(p._id, "guides"), label: `${p.name}: the team`, group: "project" as const },
+    { key: projectHouseKey(p._id), label: projectLabel(p.name, null), group: "project" as const },
+    { key: projectHouseKey(p._id, "clients"), label: projectLabel(p.name, "clients"), group: "project" as const },
+    { key: projectHouseKey(p._id, "guides"), label: projectLabel(p.name, "guides"), group: "project" as const },
   ]);
   return {
     to: [whole, ...teamChoices, ...projectChoices],
@@ -267,6 +324,6 @@ export async function projectOrgChoices(project: VaultFolder): Promise<HouseChoi
   const orgId = project.organization_id || NOPAL_ORGANIZATION_ID;
   const org = await getOrganization(orgId);
   if (!org) return [];
-  return [{ key: orgHouseKey(orgId), label: `${org.name} (the whole org)`, group: "org" }, ...(org.teams ?? []).map((t) => ({ key: teamHouseKey(orgId, t.id), label: `${org.name} ${t.name}`, group: "team" as const }))];
+  return [{ key: orgHouseKey(orgId), label: org.name, group: "org" }, ...liveTeams(org).map((t) => ({ key: teamHouseKey(orgId, t.id), label: teamLabel(org.name, t.name), group: "team" as const }))];
 }
 
