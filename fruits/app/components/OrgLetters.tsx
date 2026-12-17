@@ -29,6 +29,7 @@ import { dayLabel } from "./dayLabel";
 import { orgLetterDeskPath } from "./letterPaths";
 import type { HouseOption } from "./LettersView";
 import { NewLetterFlow, type NewLetterStart } from "./NewLetterFlow";
+import { CardStack } from "./stamps-candidates/CardStack";
 import { Envelope } from "./stamps-candidates/Envelope";
 import { OpenSheet } from "./stamps-candidates/OpenSheet";
 import { localDateString } from "./TodayLog";
@@ -173,7 +174,9 @@ export function OrgLetters({
           {house ? ORG_LETTERS_NONE_FOR_TEAM : ORG_LETTERS_EMPTY}
         </p>
       ) : (
-        <div className={sprinkles({ display: "flex", flexWrap: "wrap", gap: 5 })} aria-label="Letters" role="list" data-org-letters>
+        // One above the other beside Websites, three showing, the rest
+        // scrolled to (2026-12-16).
+        <CardStack aria-label="Letters" data-org-letters>
           {shown.map((line, i) => {
             const under = (
               <Cluster gap={2} align="center">
@@ -207,7 +210,7 @@ export function OrgLetters({
               </Envelope>
             );
           })}
-        </div>
+        </CardStack>
       )}
     </Stack>
   );

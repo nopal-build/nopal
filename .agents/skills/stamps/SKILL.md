@@ -52,6 +52,37 @@ component gets a sibling `name.css.ts` file; shared tokens live in
   **Don't use `surfaceInset`** for the active state — it was tried and
   rejected because it's nearly invisible against similarly-toned
   backgrounds.
+- **`InputButtonFlow.tsx`** + `inputButtonFlow.css.ts` — a button that
+  morphs into the one-field form it asks for (first consumer: New website on
+  the Org page, `fruits/app/components/OrgWebsites.tsx`). It's ONE one-row
+  `<textarea>` the whole way (readOnly + `role="button"` at rest, editable
+  once open; a textarea so it can wrap; Enter submits, newlines are
+  stripped), styled off the form's `data-open`, so opening is a colour
+  transition and focus never jumps. The form (`position: relative`) holds
+  the button's box in the layout, its width measured from a hidden sizer
+  span; the field sits in a `frame` absolutely positioned over it, pinned
+  top right, and the frame is sized imperatively per keystroke from a
+  second sizer holding the typed text (so an optional `fieldLabel`, small
+  green bold text that slides up out of the field on open, can ride the
+  frame's top left edge as it grows): wider leftward over the page until `maxWidth` (default 240px) or 8px
+  from the window's left edge, whichever is nearer, then taller as it
+  wraps. Nothing around it ever moves. The green
+  `CircleButton` + `CheckIcon` is also absolute, tucked behind the button
+  at rest with 4px peeking past its right edge, and slides out (transform
+  only, no scale) to sit just past the box's right edge. It's `--green-light` (`--yellow-light` with a plum
+  `--purple` check in dark mode) at rest and whenever disabled (full strength, not the usual half-fade;
+  `confirmButton` class), green once it can be pressed. Sizes: 6px gap, 28px
+  circle ( `CONFIRM_SIZE` is duplicated in the `.tsx` and `.css.ts`, keep
+  them in step); hanging into page padding is fine (the Org
+  page leaves room for half of it). `onSubmit` returning `false` keeps it
+  open. A plain × (`cancel`, `RemoveIcon`, no circle, red on hover)
+  slides out from behind the check to its right and cancels like Escape;
+  where that would run off the window (`data-cancel="below"`, measured
+  on open/resize) it slides down under the check instead. With text typed
+  and focus gone (`data-idle`), the frame fades to 0.55. The form is its
+  own stacking context (`zIndex: 3`) so what it spreads over never paints
+  under later page content.
+  Renders its own `<form>`, so don't nest it inside another one.
 - **`useStickyPaneMaxHeight.ts`** — shared hook, extracted from a fix
   originally written inline in `DrawerContent.tsx` (which now uses this
   hook instead of its own copy). See "Sticky pane height math" below for

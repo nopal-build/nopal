@@ -86,8 +86,11 @@ import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { ORG_TERM, ORG_TERM_SHORT } from "../data/orgBranding";
 import { orgLetterFilters, orgLettersFor } from "robustness-core/data/orgLetters.server";
+import { listOrganizationWebsites } from "robustness-core/data/website.server";
+import { canCreateFolderType } from "robustness-core/data/vaultFolderTypes";
 import { orgAddressBook } from "robustness-core/data/letterHouses.server";
 import { OrgLetters } from "../components/OrgLetters";
+import { OrgWebsites, type OrgWebsite } from "../components/OrgWebsites";
 import { orgLetterDeskPath } from "../components/letterPaths";
 
 const DEFAULT_TITLE_NAME = ORG_TERM_SHORT;
@@ -143,6 +146,7 @@ const MEETINGS_BOX_MAX_HEIGHT = 460;
 type SchedulerView = { id: string; name: string; members: OrgMember[]; settings: SchedulerSettings };
 /** A team as the Guides card reads it: its Guides, by id, in name order. */
 type TeamView = { id: string; name: string; memberIds: string[] };
+
 
 function asOrgMember(human: Human, role: Group): OrgMember {
   return { id: human._id, name: human.name || human.email, email: human.email, role };
@@ -221,6 +225,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
       // The teams the viewer is on, to narrow the letters by.
       const letterFilters = await orgLetterFilters(organizationId, user._id);
 
+      // The Organization's website projects, each opening in the Vault to edit.
+      const websites: OrgWebsite[] = (await listOrganizationWebsites(organizationId)).map((f) => ({ id: f._id, name: f.name }));
+
       // `null` when they couldn't be read: the page says so, rather than "none".
       const meetings = await upcomingMeetings(user).catch((err) => {
         console.error("[org] upcoming meetings couldn't be read:", err);
@@ -265,6 +272,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
         letterTo: letterBook.to.map(({ key, label }) => ({ key, label })),
         letterFrom: letterBook.from.map(({ key, label }) => ({ key, label })),
         letterFilters,
+        websites,
+        canCreateWebsite: canCreateFolderType("website", user.role),
       };
     },
   );
@@ -298,6 +307,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
   const { user, organizationId } = await requireOrgAccess(request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
+
 
   if (intent === "cancel-meeting") {
     // Who may cancel which meeting is `cancelMeeting`'s to say.
@@ -1273,6 +1283,7 @@ function AddGuideForm({ options, onAdded }: { options: SelectOption[]; onAdded: 
   );
 }
 
+
 function CreateSchedulerForm() {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
@@ -1304,7 +1315,7 @@ function CreateSchedulerForm() {
 }
 
 export default function Org() {
-  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, teams, deletedTeams, addGuideCandidates, schedulers, orgLetters, letterTo, letterFrom, letterFilters } =
+  const { organizationName, isAdmin, meetings, potentialClients, holidays, tab, clients, guides, teams, deletedTeams, addGuideCandidates, schedulers, orgLetters, letterTo, letterFrom, letterFilters, websites, canCreateWebsite } =
     useLoaderData<typeof loader>();
 
   const [addGuideOpen, setAddGuideOpen] = useState(false);
@@ -1327,7 +1338,12 @@ export default function Org() {
             </Stack>
           </Modal>
 
-          <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} filters={letterFilters} />
+          {/* Side by side, each a column of cards that scrolls past three;
+              one under the other once there's no room for two. */}
+          <Grid gap={6} minColumnWidth={260} style={{ alignItems: "start" }}>
+            <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} filters={letterFilters} />
+            <OrgWebsites websites={websites} canCreate={canCreateWebsite} />
+          </Grid>
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Upcoming meetings</h2>
@@ -1373,6 +1389,7 @@ export default function Org() {
               </Stack>
             </CardTabs>
           </Stack>
+
 
           <Stack gap={3}>
             <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>Holidays</h2>
