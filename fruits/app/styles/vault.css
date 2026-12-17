@@ -164,6 +164,26 @@
   }
 }
 
+/* The focused tree's head (`?focus=`): "Focused" and the way back to the
+   whole Vault, on one line where "Vault" usually sits. */
+.vault-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+}
+.vault-focus-exit {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--purple-light);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  @media (prefers-color-scheme: dark) {
+    color: var(--moon);
+  }
+}
+
 /* Root / generic sidebar row button */
 .vault-sidebar-item {
   display: flex;
@@ -838,6 +858,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  /* Right-hand side even with no `headerLeft` (the website editor puts
+     its title above the editor instead, 2026-12-16). */
+  margin-left: auto;
 }
 
 .vault-website-editor-panes {
@@ -918,6 +941,15 @@
 
 .vault-website-editor-textarea:focus {
   outline: none;
+}
+/* No scrollbar of its own (2026-12-16): the page's scroll moves the
+   Markdown along with the Preview (`sourceScrollLink.ts`), so a second
+   bar is only noise. It still scrolls by wheel, touch and keyboard. */
+.vault-website-editor-textarea {
+  scrollbar-width: none;
+}
+.vault-website-editor-textarea::-webkit-scrollbar {
+  display: none;
 }
 
 /* Always visible -- the LAST child of a flex column whose own height is

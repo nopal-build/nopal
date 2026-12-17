@@ -170,7 +170,19 @@ export function LetterBrief({
   extraSheets,
   raise,
   slipsInto,
+  briefPath,
+  noun = "letter",
+  againAsk = BRIEF_AGAIN_ASK,
 }: {
+  /** Where the brief is read and asked for (GET/POST). A letter's,
+   * `/api/letter/:fileId/brief`, by default; a website page's is
+   * `/api/vault/website-pages/:fileId/brief` (2026-12-16). The talk and
+   * the outline are a letter's alone and stay on the letter's routes. */
+  briefPath?: string;
+  /** What the brief is for, in its sentences ("This page has no brief yet"). */
+  noun?: string;
+  /** The confirm before "Write it again". */
+  againAsk?: string;
   /** Put the papers' buttons in this element (the page's toolbar) instead
    * of above the Preview (2026-12-15). */
   slipsInto?: HTMLElement | null;
@@ -234,13 +246,14 @@ export function LetterBrief({
   const outlineRunning = isRunning(state.outlineJob);
   const running = briefRunning || outlineRunning;
 
+  const briefUrl = briefPath ?? `/api/letter/${fileId}/brief`;
   const refresh = useCallback(async () => {
-    const res = await fetch(`/api/letter/${fileId}/brief`);
-    if (!res.ok) throw new Error(await readError(res, "Couldn't read the letter's workings."));
+    const res = await fetch(briefUrl);
+    if (!res.ok) throw new Error(await readError(res, `Couldn't read the ${noun}'s workings.`));
     const data = (await res.json()) as LetterBriefForPage;
     if (alive.current) setState(data);
     return data;
-  }, [fileId]);
+  }, [briefUrl, noun]);
 
   // While a job runs, the page asks every three seconds and the clock
   // ticks every second. Survives a reload: the loader hands the jobs in.
@@ -277,7 +290,7 @@ export function LetterBrief({
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/letter/${fileId}/${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const res = await fetch(path === "brief" ? briefUrl : `/api/letter/${fileId}/${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       if (!res.ok) {
         setMessage(await readError(res, "That didn't go through. Try again."));
         return false;
@@ -316,9 +329,9 @@ export function LetterBrief({
       type="button"
       className={button({ variant: "secondary", size: "compact" })}
       disabled={busy || running || !hasPurpose}
-      title={hasPurpose ? undefined : "Say what this letter is for first"}
+      title={hasPurpose ? undefined : `Say what this ${noun} is for first`}
       onClick={() => {
-        if (state.brief && !window.confirm(BRIEF_AGAIN_ASK)) return;
+        if (state.brief && !window.confirm(againAsk)) return;
         void post("brief").then((ok) => ok && setUp("brief"));
       }}
       data-brief-button
@@ -399,7 +412,7 @@ export function LetterBrief({
       )}
       {!briefRunning && !state.brief && !briefFailed && (
         <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }}>
-          {hasPurpose ? "This letter has no brief yet." : "This letter has no brief yet. Say what it is for first."}
+          {hasPurpose ? `This ${noun} has no brief yet.` : `This ${noun} has no brief yet. Say what it is for first.`}
         </p>
       )}
       {messageLine}

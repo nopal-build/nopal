@@ -30,6 +30,8 @@
     "./disclosure.css": "./src/disclosure.css.ts",
     "./CopyField": "./src/CopyField.tsx",
     "./copyField.css": "./src/copyField.css.ts",
+    "./InputButtonFlow": "./src/InputButtonFlow.tsx",
+    "./inputButtonFlow.css": "./src/inputButtonFlow.css.ts",
     "./sprinkles.css": "./src/sprinkles.css.ts",
     "./typography.css": "./src/typography.css.ts",
     "./print.css": "./src/print.css.ts",

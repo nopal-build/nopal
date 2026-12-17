@@ -1,6 +1,9 @@
 // app/routes/vault.tsx
 // The Vault — GitHub-style file browser with a cached folder tree.
 // URL state: ?folder=<folderId> OR ?file=<fileId>; neither → root view.
+// Plus an optional ?focus=<folderId> (2026-12-16): a focused view, where
+// the tree shows only that folder and what's inside it (e.g. one website,
+// opened from the Org page), kept as you move around, until "Show all".
 // Value imports from `.server` modules are used in the loader only, which
 // React Router strips from the client bundle. Anything the component
 // needs from them (the folder names, the kinds) comes back as loader
@@ -87,26 +90,21 @@ import { resolveProjectManifest, type ResolvedProject } from "robustness-core/da
 import {
   findWebsiteAnchor,
   parseWebsitePageMeta,
-  type WebsiteLinkItem,
   type WebsitePageMeta,
-  type WebsitePublishStatus,
-  type WebsiteSettings,
 } from "robustness-core/data/website.server";
 // Pure, server-free helpers (no `.server` suffix) — safe to import into
 // client-rendered code, unlike everything from `website.server`/
 // `vault.server` above (loader-only, stripped from the client bundle).
-import { Badge } from "stamps/Badge";
-import { Select } from "stamps/Select";
-import { WebsitePageContent } from "stamps/WebsitePageContent";
 import { AppLayout } from "../components/AppLayout";
 import { MoreMenu, type MoreMenuItem } from "stamps/MoreMenu";
 import OxEditor from "../components/OxEditor";
 import OxRenderer from "../components/OxRenderer";
 import { CopyLinkButton } from "../components/CopyLinkButton";
 import { LetterWriting } from "../components/LetterWriting";
+import { SiteSettingsModal, WebsitePageSplitEditor, WebsitePublishToggle } from "../components/WebsiteEditor";
 import { MarkdownSplitEditor } from "../components/MarkdownSplitEditor";
 import { ProjectView } from "../components/ProjectView";
-import { NOPAL_DIRECTIVES, buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
+import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import { useVaultEvents, markOwnMutation } from "../hooks/useVaultEvents";
 import { permissions } from "../hooks/useUser";
 import "../styles/vault.css";
@@ -309,6 +307,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   // The send's three states, read here (`sentCopyOf` is server-only) and
   // handed to the toolbar; a send revalidates to read them back.
   let letterSend: LetterSendState | null = null;
+  // A website page's brief (2026-12-16, `websiteBrief.server.ts`), read the
+  // way a letter's is; the editor shows it to whoever can write the page.
+  let websiteBrief: LetterBriefForPage | null = null;
 
   if (fileParam) {
     const file = await timeRequestPerf("fn", "getFileRefById", { fileId: fileParam }, () =>
@@ -384,6 +385,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
       websiteAnchorForFile && isMarkdownFile(file)
         ? parseWebsitePageMeta(file.content ?? "")
         : null;
+    if (websitePageMetaForFile) {
+      websiteBrief = await timeRequestPerf("fn", "getLetterBriefForPage", { fileId: file._id }, () => getLetterBriefForPage(file._id));
+    }
     current = {
       kind: "file",
       file,
@@ -485,6 +489,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     viewerGuidesProject,
     letterBrief,
     letterSend,
+    websiteBrief,
     // The nav: a Guide's Maker tab stays lit while they're in here.
     ...(await navFor(user._id, memberships)),
   };
@@ -1214,404 +1219,6 @@ function MoveFolderModal({
   );
 }
 
-// ─── Website publish toggle ─────────────────────────────────────────────
-// The `publish` front-matter flag on a page inside a `website` project
-// (see the `vault` skill's "website projects" section) — a small dropdown
-// (Draft/Published/Archived) when `editable`, PUTting to the dedicated
-// `/api/vault/website-pages/:fileId/publish` endpoint (a targeted
-// front-matter rewrite, same idea as Project Status's own dedicated
-// endpoint — see `withWebsitePublish`), or a plain read-only Badge
-// otherwise. A real `<Select>` (`stamps/Select`), not a two-state
-// click-to-flip Badge/button like before 2026-10-25 -- that only ever
-// worked for a straight binary toggle, and stopped making sense the
-// moment a third `"archived"` state existed to pick (see
-// `website.server.ts`'s `WebsitePublishStatus`). `WEBSITE_PUBLISH_OPTIONS`
-// is hand-kept here, NOT imported from `website.server.ts`'s own
-// `WEBSITE_PUBLISH_STATUSES` -- that file's `.server` suffix means ANY
-// value import (not just functions) gets stripped from the client bundle
-// (see this file's own header comment); only `type`-only imports from it
-// are safe in component code, which is exactly what `WebsitePublishStatus`
-// below already is.
-const WEBSITE_PUBLISH_OPTIONS: { value: WebsitePublishStatus; label: string }[] = [
-  { value: "draft", label: "Draft" },
-  { value: "published", label: "Published" },
-  { value: "archived", label: "Archived" },
-];
-
-function publishBadgeVariant(publish: WebsitePublishStatus): "neutral" | "success" | "warning" {
-  if (publish === "published") return "success";
-  if (publish === "archived") return "warning";
-  return "neutral";
-}
-
-function publishLabel(publish: WebsitePublishStatus): string {
-  return publish === "published" ? "Published" : publish === "archived" ? "Archived" : "Draft";
-}
-
-function WebsitePublishToggle({
-  fileId,
-  publish,
-  editable,
-  onToggled,
-}: {
-  fileId: string;
-  publish: WebsitePublishStatus;
-  editable: boolean;
-  onToggled: (next: WebsitePublishStatus) => void;
-}) {
-  const [saving, setSaving] = useState(false);
-
-  if (!editable) {
-    return <Badge variant={publishBadgeVariant(publish)}>{publishLabel(publish)}</Badge>;
-  }
-
-  const handleChange = async (next: WebsitePublishStatus) => {
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/vault/website-pages/${fileId}/publish`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ publish: next }),
-      });
-      if (res.ok) onToggled(next);
-      else {
-        const data = await res.json().catch(() => null);
-        window.alert(data?.error ?? `Request failed (${res.status})`);
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Select
-      label="Publish status"
-      hideLabel
-      size="small"
-      name="publish"
-      value={publish}
-      disabled={saving}
-      options={WEBSITE_PUBLISH_OPTIONS}
-      onChange={(e) => handleChange(e.target.value as WebsitePublishStatus)}
-    />
-  );
-}
-
-// ─── Site settings (nav + footer) modal ────────────────────────────────
-
-function LinkListEditor({
-  label,
-  items,
-  onChange,
-}: {
-  label: string;
-  items: WebsiteLinkItem[];
-  onChange: (next: WebsiteLinkItem[]) => void;
-}) {
-  const update = (index: number, patch: Partial<WebsiteLinkItem>) => {
-    onChange(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
-  };
-  const remove = (index: number) => {
-    onChange(items.filter((_, i) => i !== index));
-  };
-  const add = () => {
-    onChange([...items, { label: "", to: "" }]);
-  };
-
-  return (
-    <div style={{ marginBottom: "12px" }}>
-      <div className="text-xs font-mono" style={{ color: "var(--text-subtle)", marginBottom: "4px" }}>
-        {label}
-      </div>
-      {items.map((item, i) => (
-        <div key={i} style={{ display: "flex", gap: "4px", marginBottom: "4px" }}>
-          <input
-            type="text"
-            value={item.label}
-            onChange={(e) => update(i, { label: e.target.value })}
-            placeholder="Label"
-            className="text-xs font-mono"
-            style={{ flex: 1, minWidth: 0, padding: "4px 6px", background: "var(--bg-secondary)", border: "1px solid var(--border)", borderRadius: "4px", color: "var(--text)" }}
-          />
-          <input
-            type="text"
-            value={item.to}
-            onChange={(e) => update(i, { to: e.target.value })}
-            placeholder="/v2/page or https://..."
-            className="text-xs font-mono"
-            style={{ flex: 2, minWidth: 0, padding: "4px 6px", background: "var(--bg-secondary)", border: "1px solid var(--border)", borderRadius: "4px", color: "var(--text)" }}
-          />
-          <button
-            type="button"
-            onClick={() => remove(i)}
-            className="btn-outline text-xs font-mono px-2 rounded"
-          >
-            ✕
-          </button>
-        </div>
-      ))}
-      <button type="button" onClick={add} className="btn-outline text-xs font-mono px-2 py-1 rounded">
-        + Add link
-      </button>
-    </div>
-  );
-}
-
-/** `WebsiteSettings.featuredButton` — an OPTIONAL single link, not a list
- * (`LinkListEditor`'s own +/✕ row management doesn't apply here). Typing
- * into either field creates the item on the fly (starts as `undefined`);
- * the ✕ button clears it back to `undefined` entirely rather than just
- * blanking the fields, so an author can cleanly opt back out of having a
- * featured button at all. See `WebsiteHeader.tsx` (`webapp`) for how this
- * renders — a standalone `stamps/button.css` `callout` pill alongside
- * (not replacing) the main navigation above. */
-function FeaturedButtonEditor({
-  item,
-  onChange,
-}: {
-  item: WebsiteLinkItem | undefined;
-  onChange: (next: WebsiteLinkItem | undefined) => void;
-}) {
-  return (
-    <div style={{ marginBottom: "12px" }}>
-      <div className="text-xs font-mono" style={{ color: "var(--text-subtle)", marginBottom: "4px" }}>
-        Featured button (optional)
-      </div>
-      <div style={{ display: "flex", gap: "4px", marginBottom: "4px" }}>
-        <input
-          type="text"
-          value={item?.label ?? ""}
-          onChange={(e) => onChange({ label: e.target.value, to: item?.to ?? "" })}
-          placeholder="Label (e.g. Meet the Guides)"
-          className="text-xs font-mono"
-          style={{ flex: 1, minWidth: 0, padding: "4px 6px", background: "var(--bg-secondary)", border: "1px solid var(--border)", borderRadius: "4px", color: "var(--text)" }}
-        />
-        <input
-          type="text"
-          value={item?.to ?? ""}
-          onChange={(e) => onChange({ label: item?.label ?? "", to: e.target.value })}
-          placeholder="/v2/page or https://..."
-          className="text-xs font-mono"
-          style={{ flex: 2, minWidth: 0, padding: "4px 6px", background: "var(--bg-secondary)", border: "1px solid var(--border)", borderRadius: "4px", color: "var(--text)" }}
-        />
-        {item && (
-          <button
-            type="button"
-            onClick={() => onChange(undefined)}
-            className="btn-outline text-xs font-mono px-2 rounded"
-          >
-            ✕
-          </button>
-        )}
-      </div>
-      <p className="text-xs font-mono" style={{ color: "var(--text-subtle)" }}>
-        Shown as its own standout pill in the header, alongside the main navigation above (not instead of it) — a page listed in "Main navigation" can also be the featured button.
-      </p>
-    </div>
-  );
-}
-
-function SiteSettingsModal({
-  folderId,
-  onClose,
-  apiJson,
-}: {
-  folderId: string;
-  onClose: () => void;
-  apiJson: (url: string, options?: RequestInit) => Promise<any>;
-}) {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [settings, setSettings] = useState<WebsiteSettings>({
-    nav: [],
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const data = await apiJson(`/api/vault/website/${folderId}/settings`);
-      if (cancelled || !data) return;
-      setSettings(data.settings);
-      setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [folderId, apiJson]);
-
-  const handleSave = async () => {
-    setSaving(true);
-    // A `featuredButton` left half-filled-in (e.g. a label typed then
-    // deleted, `to` never touched) normalizes to fully absent here rather
-    // than persisting `{ label: "", to: "" }` into the JSON file --
-    // `getWebsiteSettings` would drop it right back out on the next read
-    // anyway (`parseLinkItem` requires both fields), so this just keeps
-    // the saved file itself clean.
-    const featuredButton =
-      settings.featuredButton?.label && settings.featuredButton?.to ? settings.featuredButton : undefined;
-    const data = await apiJson(`/api/vault/website/${folderId}/settings`, {
-      method: "PUT",
-      body: JSON.stringify({ settings: { ...settings, featuredButton } }),
-    });
-    setSaving(false);
-    if (data) onClose();
-  };
-
-  return (
-    <div className="vault-modal-backdrop" onClick={onClose}>
-      <div className="vault-modal" onClick={(e) => e.stopPropagation()}>
-        <h3 className="vault-modal-title">Site settings</h3>
-        <p className="text-xs font-mono" style={{ color: "var(--text-subtle)", marginTop: "-8px", marginBottom: "16px" }}>
-          Configures the main nav for this site's public pages. For a
-          footer, hand-write a shared file (e.g. <code>_footer.md</code>)
-          and end each page's own body with{" "}
-          <code>{'::include-ox{file="./_footer.md"}'}</code>.
-        </p>
-
-        {loading ? (
-          <p className="text-xs font-mono" style={{ padding: "12px" }}>
-            Loading…
-          </p>
-        ) : (
-          <>
-            <LinkListEditor
-              label="Main navigation"
-              items={settings.nav}
-              onChange={(nav) => setSettings((prev) => ({ ...prev, nav }))}
-            />
-            <FeaturedButtonEditor
-              item={settings.featuredButton}
-              onChange={(featuredButton) =>
-                setSettings((prev) => ({ ...prev, featuredButton }))
-              }
-            />
-          </>
-        )}
-
-        <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
-          <button onClick={onClose} className="btn-outline text-xs font-mono px-3 py-1.5 rounded">
-            Cancel
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving || loading}
-            className="btn-purple text-xs font-mono px-3 py-1.5 rounded"
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
-// A page inside a `website` project (see the `vault` skill's "website
-// projects" section) -- thin wrapper around `MarkdownSplitEditor` above,
-// supplying the website-specific publish toggle and a preview pane that
-// renders through the same Nopal directive registry the published page
-// does (`buildNopalDirectiveRegistry`) wrapped in `WebsitePageContent`, so it
-// stays visually and functionally identical to the real published `/v2`
-// page (`WebsitePageView`).
-function WebsitePageSplitEditor({
-  fileId,
-  folderId,
-  initialContent,
-  editable,
-  onSave,
-  publish,
-  onPublishToggled,
-  headerLeft,
-  toolbarRight,
-}: {
-  fileId: string;
-  /** The page's own containing folder -- `current.file.folder_id` at the
-   * one real call site (`VaultV2Page`). Needed to resolve
-   * `::include-ox{file="..."}` relative to THIS file, exactly like the
-   * real public `/v2/*` renderer does (`loadWebsitePage.server.ts`'s own
-   * `resolveWebsiteIncludes` call) -- see `resolveIncludes` below. */
-  folderId: string | null;
-  initialContent: string;
-  editable: boolean;
-  onSave: (fileId: string, content: string) => Promise<unknown>;
-  publish: WebsitePublishStatus;
-  onPublishToggled: () => void;
-  headerLeft?: ReactNode;
-  toolbarRight?: ReactNode;
-}) {
-  // Resolves `::include-ox{file="..."}` against whatever's CURRENTLY
-  // typed in the Markdown pane (not just what's saved to disk) -- the
-  // real public page's own loader (`loadWebsitePage.server.ts`) does the
-  // equivalent resolution server-side against the SAVED body, which this
-  // preview has no access to (it needs real vault/DB access `OxRenderer`
-  // never has on its own, and the body being previewed may not even be
-  // saved yet). Debounced (not re-fetched on every keystroke) -- a fresh
-  // `AbortController` per call so a slow, now-stale request can never
-  // clobber a newer one's result after the fact (a real race, not just a
-  // defensive guess: typing quickly while the first request is still in
-  // flight was confirmed to otherwise sometimes let it resolve LAST and
-  // overwrite the correct result with a stale one).
-  const [includes, setIncludes] = useState<Record<string, string>>({});
-  const resolveAbortRef = useRef<AbortController | null>(null);
-  const resolveIncludes = useMemo(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    return (body: string) => {
-      if (!folderId) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(async () => {
-        resolveAbortRef.current?.abort();
-        const controller = new AbortController();
-        resolveAbortRef.current = controller;
-        try {
-          const res = await fetch(`/api/vault/website/${folderId}/resolve-includes`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ body }),
-            signal: controller.signal,
-          });
-          const data = await res.json().catch(() => null);
-          if (res.ok && data) setIncludes(data.includes ?? {});
-        } catch {
-          // Aborted (a newer call superseded this one) or a network hiccup
-          // -- either way, fail soft and just keep showing whatever
-          // `includes` already resolved, same convention the directive's
-          // own render-time fallback (nothing at all) already uses.
-        }
-      }, 400);
-    };
-  }, [folderId]);
-
-  return (
-    <MarkdownSplitEditor
-      fileId={fileId}
-      initialContent={initialContent}
-      editable={editable}
-      onSave={onSave}
-      showScratchPadLink
-      headerLeft={headerLeft}
-      toolbarRight={toolbarRight}
-      onBodyChange={resolveIncludes}
-      toolbarLeft={
-        <WebsitePublishToggle
-          fileId={fileId}
-          publish={publish}
-          editable={editable}
-          onToggled={onPublishToggled}
-        />
-      }
-      renderPreview={(body, previewScheme) => (
-        <WebsitePageContent>
-          <OxRenderer
-            markdown={body}
-            directives={buildNopalDirectiveRegistry({ includes, forcedScheme: previewScheme })}
-            className="ox-no-dots ox-no-heading-marks website-page-ox"
-          />
-        </WebsitePageContent>
-      )}
-    />
-  );
-}
-
 // A `sync-api` analysis run's own `<run>.md` (title/notes -- see the
 // `vault` skill's "Sync types" section; the run's actual DATA lives in the
 // sibling `<run>.csv`, rendered read-only by `CsvTableView`) -- same
@@ -1827,11 +1434,12 @@ export default function VaultV2Page() {
     viewerGuidesProject,
     letterBrief,
     letterSend,
+    websiteBrief,
   } = useLoaderData<typeof loader>();
 
   const revalidator = useRevalidator();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // ─── Sidebar (mobile drawer) ────────────────────────────────────────────────
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2049,16 +1657,62 @@ export default function VaultV2Page() {
     ),
   );
 
-  // ─── Navigation ─────────────────────────────────────────────────────────────
+  // ─── Focus (`?focus=<folderId>`) ───────────────────────────────────────────────
+  // The tree narrowed to one folder (a project, a website) and what's in
+  // it. Purely a view: every folder the viewer can reach is still loaded
+  // (`allFolders`), and access is the loader's as always. A focus naming a
+  // folder the viewer can't see is ignored, so the full tree shows.
+  const focusParam = searchParams.get("focus");
+  const focusFolder = focusParam
+    ? (allFolders.find((f) => f._id === focusParam) ?? roots.find((r) => r._id === focusParam) ?? null)
+    : null;
+  const focusId = focusFolder?._id ?? null;
+
+  /** A Vault address, keeping the focus unless told otherwise (`null`). */
+  const vaultHref = (to: { folder?: string; file?: string }, focus: string | null = focusId) => {
+    const params = new URLSearchParams();
+    if (to.folder) params.set("folder", to.folder);
+    if (to.file) params.set("file", to.file);
+    if (focus) params.set("focus", focus);
+    const query = params.toString();
+    return query ? `/vault?${query}` : "/vault";
+  };
+
+  /** Go somewhere in the Vault, staying focused. "Nowhere" (the root view)
+   * while focused is the focused folder itself: its root. */
+  const go = (to: { folder?: string; file?: string }) => {
+    const next: Record<string, string> = {};
+    if (to.folder) next.folder = to.folder;
+    if (to.file) next.file = to.file;
+    if (focusId) {
+      if (!to.folder && !to.file) next.folder = focusId;
+      next.focus = focusId;
+    }
+    setSearchParams(next);
+  };
+
+  // Where you are now, without the focus: "Show all".
+  const unfocusedHref = vaultHref(
+    current.kind === "folder" ? { folder: current.folder._id } : current.kind === "file" ? { file: current.file._id } : {},
+    null,
+  );
+
+  // Coming into a focus opens the focused folder in the tree.
+  useEffect(() => {
+    if (!focusId) return;
+    setExpanded((prev) => (prev.has(focusId) ? prev : new Set(prev).add(focusId)));
+  }, [focusId]);
+
+  // ─── Navigation ─────────────────────────────────────────────────────────────────────────
 
   const selectFolder = (folder: VaultFolder) => {
-    setSearchParams({ folder: folder._id });
+    go({ folder: folder._id });
     setExpanded((prev) => new Set(prev).add(folder._id));
     setSidebarOpen(false);
   };
 
   const selectFile = (file: FileRefListing | FileRef) => {
-    setSearchParams({ file: file._id });
+    go({ file: file._id });
     setSidebarOpen(false);
   };
 
@@ -2517,11 +2171,14 @@ export default function VaultV2Page() {
     });
     if (data) {
       markOwnMutation(folder._id);
-      // The folder is gone — land on its parent (or the vault root).
-      if (folder.parent_folder_id) {
-        setSearchParams({ folder: folder.parent_folder_id });
+      // The folder is gone — land on its parent (or the vault root). The
+      // focused folder itself gone: the focus goes with it.
+      if (folder._id === focusId) {
+        setSearchParams(folder.parent_folder_id ? { folder: folder.parent_folder_id } : {});
+      } else if (folder.parent_folder_id) {
+        go({ folder: folder.parent_folder_id });
       } else {
-        setSearchParams({});
+        go({});
       }
       invalidateAndRevalidate([folder.parent_folder_id]);
     }
@@ -2537,8 +2194,8 @@ export default function VaultV2Page() {
     if (data) {
       markOwnMutation(file._id);
       // The file is gone — land on its containing folder (or the vault root).
-      if (file.folder_id) setSearchParams({ folder: file.folder_id });
-      else setSearchParams({});
+      if (file.folder_id) go({ folder: file.folder_id });
+      else go({});
       invalidateAndRevalidate([file.folder_id]);
     }
   };
@@ -3236,20 +2893,24 @@ export default function VaultV2Page() {
       : null;
 
   // Breadcrumb items: every ancestor is a link; the last item is plain text.
-  const crumbs: { id: string; label: string; link: boolean }[] = [];
+  // Focused, the ones from the focused folder down keep the focus; the ones
+  // above it lead back out to the whole Vault (`inFocus`).
+  const crumbs: { id: string; label: string; link: boolean; inFocus: boolean }[] = [];
+  const focusDepth = focusId && current.kind !== "root" ? current.ancestry.findIndex((f) => f._id === focusId) : -1;
   if (current.kind === "folder") {
     current.ancestry.forEach((f, i) => {
       crumbs.push({
         id: f._id,
         label: folderLabel(f),
         link: i < current.ancestry.length - 1,
+        inFocus: focusDepth >= 0 && i >= focusDepth,
       });
     });
   } else if (current.kind === "file") {
-    for (const f of current.ancestry) {
-      crumbs.push({ id: f._id, label: folderLabel(f), link: true });
-    }
-    crumbs.push({ id: current.file._id, label: current.file.name, link: false });
+    current.ancestry.forEach((f, i) => {
+      crumbs.push({ id: f._id, label: folderLabel(f), link: true, inFocus: focusDepth >= 0 && i >= focusDepth });
+    });
+    crumbs.push({ id: current.file._id, label: current.file.name, link: false, inFocus: false });
   }
 
   // ─── Merged markdown-editor header (website pages / sync-api runs) ────
@@ -3358,7 +3019,7 @@ export default function VaultV2Page() {
             <span key={c.id}>
               <span className="vault-v2-crumb-sep">/</span>
               {c.link ? (
-                <Link to={`?folder=${c.id}`} className="vault-v2-crumb">
+                <Link to={vaultHref({ folder: c.id }, c.inFocus ? focusId : null)} className="vault-v2-crumb">
                   {c.label}
                 </Link>
               ) : (
@@ -3389,6 +3050,16 @@ export default function VaultV2Page() {
   // api run's own notes aren't a "page") then Copy-link then Actions.
   const websiteToolbarRight = (
     <>
+      {/* The site's own editor (`websites.$siteId.tsx`, 2026-12-16), outside the Vault. */}
+      {current.kind === "file" && current.websiteAnchor && (
+        <Link
+          to={`/websites/${encodeURIComponent(current.websiteAnchor._id)}?page=${encodeURIComponent(current.file._id)}`}
+          className="vault-toolbar-btn"
+          data-open-website-editor
+        >
+          Website editor →
+        </Link>
+      )}
       {canWriteCurrentFile && (
         <button type="button" className="vault-toolbar-btn" onClick={handleCreateMarkdownFile}>
           + New Page
@@ -3455,17 +3126,29 @@ export default function VaultV2Page() {
             </button>
           </div>
 
-          <Link
-            to="/vault"
-            className="vault-section-btn"
-            style={{ textDecoration: "none" }}
-            onClick={() => setSidebarOpen(false)}
-          >
-            Vault
-          </Link>
+          {focusFolder ? (
+            // Focused: this folder alone, with the way back to everything.
+            <div className="vault-focus-head" data-vault-focus={focusFolder._id}>
+              <span className="vault-sidebar-section-label" style={{ padding: 0 }}>
+                Focused
+              </span>
+              <Link to={unfocusedHref} className="vault-focus-exit" onClick={() => setSidebarOpen(false)} data-vault-unfocus>
+                Show all
+              </Link>
+            </div>
+          ) : (
+            <Link
+              to="/vault"
+              className="vault-section-btn"
+              style={{ textDecoration: "none" }}
+              onClick={() => setSidebarOpen(false)}
+            >
+              Vault
+            </Link>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
-            {roots.map((root) => (
+            {(focusFolder ? [focusFolder] : roots).map((root) => (
               <TreeNode
                 key={root._id}
                 folder={root}
@@ -3497,6 +3180,16 @@ export default function VaultV2Page() {
             {/* Actions */}
             {current.kind === "folder" && (
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {current.folder.parent_folder_id && current.folder._id !== focusId && (
+                  <Link
+                    to={vaultHref({ folder: current.folder._id }, current.folder._id)}
+                    className="vault-toolbar-btn"
+                    title="Show only this folder in the tree"
+                    data-vault-focus-this
+                  >
+                    ◎ Focus
+                  </Link>
+                )}
                 {canWriteCurrent && (
                   <button
                     className="vault-toolbar-btn"
@@ -3700,9 +3393,12 @@ export default function VaultV2Page() {
                 <button
                   className="vault-v2-row"
                   onClick={() =>
-                    parentFolder
-                      ? selectFolder(parentFolder)
-                      : setSearchParams({})
+                    // Up out of the focused folder is out of the focus too.
+                    current.folder._id === focusId
+                      ? setSearchParams(parentFolder ? { folder: parentFolder._id } : {})
+                      : parentFolder
+                        ? selectFolder(parentFolder)
+                        : go({})
                   }
                   aria-label="Go to parent folder"
                 >
@@ -3876,6 +3572,8 @@ export default function VaultV2Page() {
                 key={`${current.file._id}-${current.file.updated_at}`}
                 fileId={current.file._id}
                 folderId={current.file.folder_id}
+                siteFolderId={current.websiteAnchor._id}
+                brief={websiteBrief}
                 initialContent={current.file.content ?? ""}
                 editable={canWriteCurrentFile}
                 onSave={handleSaveWebsitePage}

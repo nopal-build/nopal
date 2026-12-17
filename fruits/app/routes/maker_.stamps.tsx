@@ -45,6 +45,7 @@ import { Chip } from "stamps/Chip";
 import { Input } from "stamps/Input";
 import { Checkbox } from "stamps/Checkbox";
 import { CopyField } from "stamps/CopyField";
+import { InputButtonFlow } from "stamps/InputButtonFlow";
 import { CircleButton, RemoveIcon } from "stamps/CircleButton";
 import { TimeAgo } from "stamps/TimeAgo";
 import { ChipPicker } from "../components/stamps-candidates/ChipPicker";
@@ -1593,6 +1594,42 @@ function FormInputsSection() {
 
         <Stack gap={3}>
           <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
+            InputButtonFlow
+          </div>
+          <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+            <Code>InputButtonFlow</Code> from <Code>stamps/InputButtonFlow</Code>:
+            a button that becomes the field it asks for. At rest it's a
+            compact green button; press it and the same <Code>{"<textarea>"}</Code>{" "}
+            element becomes a text field in exactly the button's box, with
+            a small green check positioned absolutely just off its right
+            edge. As the text outgrows it, the field grows over the page
+            (nothing moves): leftward until it's <Code>maxWidth</Code>{" "}
+            wide (240px by default) or 8px from the window's left edge,
+            whichever comes first, then downward, wrapping. A <Code>fieldLabel</Code>{" "}
+            slides up out of the field as it opens, small, green and bold.
+            A plain × slides out from behind the check to cancel (red on
+            hover), and a half-typed field fades back when you click away.
+            Enter or the check calls <Code>onSubmit(value)</Code>; Escape, or
+            leaving it empty, folds it back. Return <Code>false</Code> from{" "}
+            <Code>onSubmit</Code> to stay open (e.g. the save failed); a
+            promise keeps it busy until it settles. For a quick one-field
+            create, like New website on the Org page, where a modal would be
+            too much.
+          </p>
+          <InputButtonFlowDemo />
+          <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+            <Code>{'variant="secondary"'}</Code>: outlined with no fill, like
+            the <Code>outline</Code> button, for a create action beside a more
+            important one (New website, next to New letter).
+          </p>
+          <Cluster gap={2} align="center">
+            <InputButtonFlow label="New website" variant="secondary" fieldLabel="Name" placeholder="..." confirmLabel="Create website" onSubmit={() => {}} />
+          </Cluster>
+          <SpecimenCaption>{'<InputButtonFlow label="New website" fieldLabel="Name" placeholder="..." onSubmit={(name) => create(name)} />'}</SpecimenCaption>
+        </Stack>
+
+        <Stack gap={3}>
+          <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
             Select
           </div>
           <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
@@ -1658,6 +1695,31 @@ function FormInputsSection() {
         </Stack>
       </Stack>
     </Section>
+  );
+}
+
+function InputButtonFlowDemo() {
+  const [made, setMade] = useState<string[]>([]);
+  return (
+    <Stack gap={2}>
+      <Cluster gap={2} align="center">
+        <InputButtonFlow
+          label="New website"
+          fieldLabel="Name"
+          placeholder="..."
+          confirmLabel="Create website"
+          onSubmit={async (name) => {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            setMade((m) => [...m, name]);
+          }}
+        />
+      </Cluster>
+      {made.length > 0 && (
+        <span className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
+          Made: {made.join(", ")}
+        </span>
+      )}
+    </Stack>
   );
 }
 

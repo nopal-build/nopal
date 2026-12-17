@@ -48,14 +48,15 @@ export type OrgLetterLine = {
 };
 
 /** The houses the section's filter offers: each team of the
- * Organization's that the viewer is on, by its name ("Nopal → Leadership").
- * Empty for someone on no team, who gets no filter. */
+ * Organization's that the viewer is on, by the team's own name
+ * ("Leadership"; 2026-12-16: the Org page is already the Organization's,
+ * so "Nopal → Leadership" said the org twice). Empty for someone on no
+ * team, who gets no filter. */
 export async function orgLetterFilters(orgId: string, humanId: string): Promise<{ key: string; label: string }[]> {
   const keys = [...(await orgHouseKeysFor(orgId, humanId))].filter((k) => k.startsWith("team:"));
-  const names = await houseNames(keys);
   // Only teams that haven't been deleted.
-  const live = new Set<string>(liveTeams(await getOrganization(orgId)).map((t) => teamHouseKey(orgId, t.id)));
-  return keys.filter((k) => live.has(k)).map((key) => ({ key, label: names[key] ?? key }));
+  const live = new Map<string, string>(liveTeams(await getOrganization(orgId)).map((t) => [teamHouseKey(orgId, t.id), t.name]));
+  return keys.filter((k) => live.has(k)).map((key) => ({ key, label: live.get(key)! }));
 }
 
 /** The section's letters for one viewer, drafts first, then newest send. */
