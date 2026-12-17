@@ -2,7 +2,7 @@
 // `website` projects drawn the way the Letters section above it draws its
 // letters, each a small sheet of paper (here a browser window, not an
 // envelope) laid out in a row with a slight lean, opening the site's
-// folder in the Vault to edit. A Super starts a new one from the heading's
+// folder in the Vault to edit, focused on it (only its pages in the tree). A Super starts a new one from the heading's
 // `InputButtonFlow`; the new site opens in the Vault straight away, the
 // way a new letter opens its desk. Who may is the server's to say
 // (`api.org.websites.tsx`); `canCreate` only hides.
@@ -23,8 +23,11 @@ const LEANS = [0.6, -0.7, 0.4, -0.5, 0.8, -0.4];
 
 export type OrgWebsite = { id: string; name: string };
 
+/** A website in the Vault, focused on it: the tree shows the site's own
+ * pages and nothing else (`vault.tsx`'s `?focus=`). */
 export function vaultPathForWebsite(id: string): string {
-  return `/vault?folder=${encodeURIComponent(id)}`;
+  const folder = encodeURIComponent(id);
+  return `/vault?folder=${folder}&focus=${folder}`;
 }
 
 export function OrgWebsites({ websites, canCreate }: { websites: OrgWebsite[]; canCreate: boolean }) {

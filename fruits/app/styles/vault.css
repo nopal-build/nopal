@@ -164,6 +164,26 @@
   }
 }
 
+/* The focused tree's head (`?focus=`): "Focused" and the way back to the
+   whole Vault, on one line where "Vault" usually sits. */
+.vault-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+}
+.vault-focus-exit {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--purple-light);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  @media (prefers-color-scheme: dark) {
+    color: var(--moon);
+  }
+}
+
 /* Root / generic sidebar row button */
 .vault-sidebar-item {
   display: flex;

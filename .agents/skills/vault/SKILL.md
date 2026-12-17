@@ -7,6 +7,7 @@ The vault is where a human (user) goes to find their files. It's a GitHub-style 
 
 URL: /vault (`fruits/app/routes/vault.tsx`)
 URL state: `?folder=<folderId>` or `?file=<fileId>`; neither → root view.
+Optional `?focus=<folderId>` (2026-12-16): a focused view. The tree shows only that folder and what's inside it, under a "Focused · Show all" head in place of "Vault". It's purely a view (all folders still load; access is unchanged), and an unknown or unreachable id is ignored. Every in-Vault move (tree, listing, `..`, breadcrumbs, after delete) keeps the focus via `go()`/`vaultHref()`. Breadcrumbs above the focused folder, `..` out of it, deleting it, or "Show all" drop it. A folder's toolbar has "◎ Focus" (not on top-level roots or the current focus). The Org page's Websites open focused on the site (`vaultPathForWebsite`).
 
 The vault terminology:
 - Card: Markdown file

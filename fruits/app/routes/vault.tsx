@@ -1,6 +1,9 @@
 // app/routes/vault.tsx
 // The Vault — GitHub-style file browser with a cached folder tree.
 // URL state: ?folder=<folderId> OR ?file=<fileId>; neither → root view.
+// Plus an optional ?focus=<folderId> (2026-12-16): a focused view, where
+// the tree shows only that folder and what's inside it (e.g. one website,
+// opened from the Org page), kept as you move around, until "Show all".
 // Value imports from `.server` modules are used in the loader only, which
 // React Router strips from the client bundle. Anything the component
 // needs from them (the folder names, the kinds) comes back as loader
@@ -1831,7 +1834,7 @@ export default function VaultV2Page() {
 
   const revalidator = useRevalidator();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // ─── Sidebar (mobile drawer) ────────────────────────────────────────────────
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2049,16 +2052,62 @@ export default function VaultV2Page() {
     ),
   );
 
-  // ─── Navigation ─────────────────────────────────────────────────────────────
+  // ─── Focus (`?focus=<folderId>`) ───────────────────────────────────────────────
+  // The tree narrowed to one folder (a project, a website) and what's in
+  // it. Purely a view: every folder the viewer can reach is still loaded
+  // (`allFolders`), and access is the loader's as always. A focus naming a
+  // folder the viewer can't see is ignored, so the full tree shows.
+  const focusParam = searchParams.get("focus");
+  const focusFolder = focusParam
+    ? (allFolders.find((f) => f._id === focusParam) ?? roots.find((r) => r._id === focusParam) ?? null)
+    : null;
+  const focusId = focusFolder?._id ?? null;
+
+  /** A Vault address, keeping the focus unless told otherwise (`null`). */
+  const vaultHref = (to: { folder?: string; file?: string }, focus: string | null = focusId) => {
+    const params = new URLSearchParams();
+    if (to.folder) params.set("folder", to.folder);
+    if (to.file) params.set("file", to.file);
+    if (focus) params.set("focus", focus);
+    const query = params.toString();
+    return query ? `/vault?${query}` : "/vault";
+  };
+
+  /** Go somewhere in the Vault, staying focused. "Nowhere" (the root view)
+   * while focused is the focused folder itself: its root. */
+  const go = (to: { folder?: string; file?: string }) => {
+    const next: Record<string, string> = {};
+    if (to.folder) next.folder = to.folder;
+    if (to.file) next.file = to.file;
+    if (focusId) {
+      if (!to.folder && !to.file) next.folder = focusId;
+      next.focus = focusId;
+    }
+    setSearchParams(next);
+  };
+
+  // Where you are now, without the focus: "Show all".
+  const unfocusedHref = vaultHref(
+    current.kind === "folder" ? { folder: current.folder._id } : current.kind === "file" ? { file: current.file._id } : {},
+    null,
+  );
+
+  // Coming into a focus opens the focused folder in the tree.
+  useEffect(() => {
+    if (!focusId) return;
+    setExpanded((prev) => (prev.has(focusId) ? prev : new Set(prev).add(focusId)));
+  }, [focusId]);
+
+  // ─── Navigation ─────────────────────────────────────────────────────────────────────────
 
   const selectFolder = (folder: VaultFolder) => {
-    setSearchParams({ folder: folder._id });
+    go({ folder: folder._id });
     setExpanded((prev) => new Set(prev).add(folder._id));
     setSidebarOpen(false);
   };
 
   const selectFile = (file: FileRefListing | FileRef) => {
-    setSearchParams({ file: file._id });
+    go({ file: file._id });
     setSidebarOpen(false);
   };
 
@@ -2517,11 +2566,14 @@ export default function VaultV2Page() {
     });
     if (data) {
       markOwnMutation(folder._id);
-      // The folder is gone — land on its parent (or the vault root).
-      if (folder.parent_folder_id) {
-        setSearchParams({ folder: folder.parent_folder_id });
+      // The folder is gone — land on its parent (or the vault root). The
+      // focused folder itself gone: the focus goes with it.
+      if (folder._id === focusId) {
+        setSearchParams(folder.parent_folder_id ? { folder: folder.parent_folder_id } : {});
+      } else if (folder.parent_folder_id) {
+        go({ folder: folder.parent_folder_id });
       } else {
-        setSearchParams({});
+        go({});
       }
       invalidateAndRevalidate([folder.parent_folder_id]);
     }
@@ -2537,8 +2589,8 @@ export default function VaultV2Page() {
     if (data) {
       markOwnMutation(file._id);
       // The file is gone — land on its containing folder (or the vault root).
-      if (file.folder_id) setSearchParams({ folder: file.folder_id });
-      else setSearchParams({});
+      if (file.folder_id) go({ folder: file.folder_id });
+      else go({});
       invalidateAndRevalidate([file.folder_id]);
     }
   };
@@ -3236,20 +3288,24 @@ export default function VaultV2Page() {
       : null;
 
   // Breadcrumb items: every ancestor is a link; the last item is plain text.
-  const crumbs: { id: string; label: string; link: boolean }[] = [];
+  // Focused, the ones from the focused folder down keep the focus; the ones
+  // above it lead back out to the whole Vault (`inFocus`).
+  const crumbs: { id: string; label: string; link: boolean; inFocus: boolean }[] = [];
+  const focusDepth = focusId && current.kind !== "root" ? current.ancestry.findIndex((f) => f._id === focusId) : -1;
   if (current.kind === "folder") {
     current.ancestry.forEach((f, i) => {
       crumbs.push({
         id: f._id,
         label: folderLabel(f),
         link: i < current.ancestry.length - 1,
+        inFocus: focusDepth >= 0 && i >= focusDepth,
       });
     });
   } else if (current.kind === "file") {
-    for (const f of current.ancestry) {
-      crumbs.push({ id: f._id, label: folderLabel(f), link: true });
-    }
-    crumbs.push({ id: current.file._id, label: current.file.name, link: false });
+    current.ancestry.forEach((f, i) => {
+      crumbs.push({ id: f._id, label: folderLabel(f), link: true, inFocus: focusDepth >= 0 && i >= focusDepth });
+    });
+    crumbs.push({ id: current.file._id, label: current.file.name, link: false, inFocus: false });
   }
 
   // ─── Merged markdown-editor header (website pages / sync-api runs) ────
@@ -3358,7 +3414,7 @@ export default function VaultV2Page() {
             <span key={c.id}>
               <span className="vault-v2-crumb-sep">/</span>
               {c.link ? (
-                <Link to={`?folder=${c.id}`} className="vault-v2-crumb">
+                <Link to={vaultHref({ folder: c.id }, c.inFocus ? focusId : null)} className="vault-v2-crumb">
                   {c.label}
                 </Link>
               ) : (
@@ -3455,17 +3511,29 @@ export default function VaultV2Page() {
             </button>
           </div>
 
-          <Link
-            to="/vault"
-            className="vault-section-btn"
-            style={{ textDecoration: "none" }}
-            onClick={() => setSidebarOpen(false)}
-          >
-            Vault
-          </Link>
+          {focusFolder ? (
+            // Focused: this folder alone, with the way back to everything.
+            <div className="vault-focus-head" data-vault-focus={focusFolder._id}>
+              <span className="vault-sidebar-section-label" style={{ padding: 0 }}>
+                Focused
+              </span>
+              <Link to={unfocusedHref} className="vault-focus-exit" onClick={() => setSidebarOpen(false)} data-vault-unfocus>
+                Show all
+              </Link>
+            </div>
+          ) : (
+            <Link
+              to="/vault"
+              className="vault-section-btn"
+              style={{ textDecoration: "none" }}
+              onClick={() => setSidebarOpen(false)}
+            >
+              Vault
+            </Link>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1px" }}>
-            {roots.map((root) => (
+            {(focusFolder ? [focusFolder] : roots).map((root) => (
               <TreeNode
                 key={root._id}
                 folder={root}
@@ -3497,6 +3565,16 @@ export default function VaultV2Page() {
             {/* Actions */}
             {current.kind === "folder" && (
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {current.folder.parent_folder_id && current.folder._id !== focusId && (
+                  <Link
+                    to={vaultHref({ folder: current.folder._id }, current.folder._id)}
+                    className="vault-toolbar-btn"
+                    title="Show only this folder in the tree"
+                    data-vault-focus-this
+                  >
+                    ◎ Focus
+                  </Link>
+                )}
                 {canWriteCurrent && (
                   <button
                     className="vault-toolbar-btn"
@@ -3700,9 +3778,12 @@ export default function VaultV2Page() {
                 <button
                   className="vault-v2-row"
                   onClick={() =>
-                    parentFolder
-                      ? selectFolder(parentFolder)
-                      : setSearchParams({})
+                    // Up out of the focused folder is out of the focus too.
+                    current.folder._id === focusId
+                      ? setSearchParams(parentFolder ? { folder: parentFolder._id } : {})
+                      : parentFolder
+                        ? selectFolder(parentFolder)
+                        : go({})
                   }
                   aria-label="Go to parent folder"
                 >
