@@ -37,6 +37,7 @@
     "./data/letters.server": "./src/data/letters.server.ts",
     "./data/brief.server": "./src/data/brief.server.ts",
     "./data/orgBrief.server": "./src/data/orgBrief.server.ts",
+    "./data/websiteBrief.server": "./src/data/websiteBrief.server.ts",
     "./data/orgLetters.server": "./src/data/orgLetters.server.ts",
     "./data/billing.server": "./src/data/billing.server.ts",
     "./data/billingPlans.server": "./src/data/billingPlans.server.ts",

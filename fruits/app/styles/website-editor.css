@@ -1,0 +1,148 @@
+/* The website editor (`routes/websites.$siteId.tsx`, 2026-12-16): the
+   site's pages down the left, the page editor on the right, on the same
+   paper as the letter desk. On semantic variables only; the editor itself
+   brings its own rules (`vault.css`'s `.vault-website-editor*`). */
+.website-editor {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.website-editor-main {
+  min-width: 0;
+}
+/* The left column stays in view as the page scrolls: the site's name and
+   New page on top, then the page list, which alone scrolls when long. */
+.website-editor-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: calc(100vh - 120px);
+  min-height: 0;
+}
+.website-editor-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 8px;
+}
+.website-editor-pages-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* The title row: the breadcrumb on the left, the editor's own buttons on
+   the right (portalled in, `toolbarInto`), wrapping under it when narrow. */
+.website-editor-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.website-editor-toolbar-slot {
+  margin-left: auto;
+  min-width: 0;
+}
+.website-editor-toolbar-slot .vault-website-editor-toolbar {
+  margin-bottom: 0;
+}
+/* `← Org page / nopal-web / Home`, the page's title. */
+.website-editor-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.website-editor-crumb {
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+.website-editor-crumb:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.website-editor-page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.website-editor-folder {
+  display: list-item;
+  cursor: pointer;
+  margin-top: 8px;
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+.website-editor-folder::marker {
+  font-size: 0.6rem;
+}
+.website-editor-folder-count {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.website-editor-page {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+.website-editor-page:hover {
+  background: var(--color-surface-inset);
+}
+.website-editor-page[data-active="true"] {
+  background: var(--color-surface-inset);
+  font-weight: 600;
+}
+.website-editor-page[data-plumbing="true"] {
+  color: var(--color-text-subtle);
+  font-size: 0.78rem;
+}
+.website-editor-page-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.website-editor-page-state {
+  flex: none;
+  font-size: 0.7rem;
+  color: var(--color-text-subtle);
+}
+/* A phone: the pages above the editor, not beside it. */
+@media (max-width: 859px) {
+  .website-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .website-editor-side {
+    position: static;
+    max-height: none;
+  }
+  /* The editor's bottom bar reaches the screen's edges by cancelling the
+     Vault's 20px padding (`vault.css`); this page has `CenterContent`'s
+     16px, so it cancels that instead, or the bar pokes out and the page
+     scrolls sideways. */
+  .website-editor .vault-website-editor-mobile-bar {
+    margin-left: -16px;
+    margin-right: -16px;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

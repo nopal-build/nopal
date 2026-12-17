@@ -6,6 +6,7 @@
 // analysis notes and, as a back room, letters. Its rules stay where they
 // were, in `styles/vault.css`, every one scoped to a `.vault-` class.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { splitFrontmatter, withReadmeBody } from "robustness-core/data/project.types";
 import { textSize } from "stamps/typography.css";
@@ -96,7 +97,19 @@ export function MarkdownSplitEditor({
   toolbarTools,
   previewPapers,
   expandable = true,
+  saveInPreviewFooter = false,
+  toolbarInto,
 }: {
+  /** Draw the toolbar into this element (the page's own title row,
+   * 2026-12-16: the website editor puts it on the line with its
+   * breadcrumb, so the panes start higher) instead of above the panes.
+   * `null` while that element isn't on the page yet; omitted, in place. */
+  toolbarInto?: HTMLElement | null;
+  /** The Save button (without `autosave`) in the bar along the bottom of
+   * the Preview, right of `previewFooter`, instead of under the Markdown
+   * (2026-12-16: a website page's Save sits beside its Status). A narrow
+   * screen keeps it in its bottom bar either way. */
+  saveInPreviewFooter?: boolean;
   /** The button that takes the editor over the whole window. On by
    * default, for an editor that sits in a narrower page with things
    * beside it (the Vault and its file tree). A page that already gives
@@ -425,6 +438,23 @@ export function MarkdownSplitEditor({
   );
 
   const saveButtonLabel = isSaving ? "Saving\u2026" : "Save";
+  const saveButton = (
+    <button
+      type="button"
+      className="vault-website-editor-save-btn"
+      onClick={handleSave}
+      disabled={!editable || !isDirty || isSaving}
+      data-editor-save
+    >
+      {saveButtonLabel}
+    </button>
+  );
+  const footerSave = saveInPreviewFooter && !autosave;
+  // The toolbar drawn into the page's own spot (`toolbarInto`), unless the
+  // editor has the whole window (expanded, or reading), where it stays put.
+  const toolbarElsewhere = toolbarInto !== undefined && !expanded && !reading;
+  const placeToolbar = (toolbar: ReactNode) => (toolbarElsewhere ? (toolbarInto ? createPortal(toolbar, toolbarInto) : null) : toolbar);
+  const hasPreviewFooter = !!previewFooter || footerSave;
   const lengthLabel = useMemo(() => (showLength ? letterLengthLabel(body) : null), [showLength, body]);
 
   return (
@@ -433,7 +463,8 @@ export function MarkdownSplitEditor({
       className={`vault-website-editor${expanded || reading ? " vault-website-editor--expanded" : ""}`}
       style={reading ? { display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}
     >
-      <div className="vault-website-editor-toolbar">
+      {placeToolbar(
+      <div className="vault-website-editor-toolbar" data-toolbar-elsewhere={toolbarElsewhere ? "" : undefined}>
         {!reading && headerLeft}
         <div className="vault-website-editor-toolbar-actions">
           {!reading && toolbarLeft}
@@ -504,7 +535,8 @@ export function MarkdownSplitEditor({
           {toolbarTools?.({ body, updateBody: setBody, previewElement: () => previewBodyRef.current, setReading })}
           {!reading && toolbarRight}
         </div>
-      </div>
+      </div>,
+      )}
 
       <div
         className="vault-website-editor-panes"
@@ -566,16 +598,7 @@ export function MarkdownSplitEditor({
                 {lengthLabel}
               </span>
             )}
-            {!autosave && (
-              <button
-                type="button"
-                className="vault-website-editor-save-btn"
-                onClick={handleSave}
-                disabled={!editable || !isDirty || isSaving}
-              >
-                {saveButtonLabel}
-              </button>
-            )}
+            {!autosave && !saveInPreviewFooter && saveButton}
             {onInsertFiles && editable && (
               <>
                 <input
@@ -614,7 +637,7 @@ export function MarkdownSplitEditor({
           ref={previewColRef}
           className="vault-website-editor-preview"
           // The footer joins the Preview's bottom edge (`vault.css`).
-          data-has-footer={!reading && previewFooter && !isMobile ? "" : undefined}
+          data-has-footer={!reading && hasPreviewFooter && !isMobile ? "" : undefined}
           style={reading ? { display: "flex", flexDirection: "column" } : papersOverMarkdown ? { display: "block", alignSelf: "stretch" } : undefined}
         >
           {!reading && (typeof previewPapers === "function" ? previewPapers({ insert: insertTexts, upload: openFilePicker, asked: picturesAsked, body }) : previewPapers)}
@@ -661,9 +684,12 @@ export function MarkdownSplitEditor({
               )}
             </div>
           </Surface>
-          {!reading && previewFooter && !isMobile && (
+          {!reading && hasPreviewFooter && !isMobile && (
             <div className="vault-website-editor-preview-footer" data-preview-footer>
-              {previewFooter}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
+                {previewFooter}
+                {footerSave && saveButton}
+              </span>
             </div>
           )}
         </div>

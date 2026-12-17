@@ -28,7 +28,7 @@ import { classifyGraphLogError, recordGraphLogUsage } from "./graphLogMetrics.se
 import { enqueueGraphLogJob, GraphLogCancelledError, throwIfGraphLogCancelled } from "./graphLogQueue.server";
 import { getHumansById } from "./humans.server";
 import { houseLabel, housesOf, orgHouseKey, teamHouseKey } from "./letterHouses";
-import { houseNames, letterPlace, listOrganizationProjects, type LetterPlace } from "./letterHouses.server";
+import { findOrgLettersFolder, houseNames, letterPlace, listOrganizationProjects, type LetterPlace } from "./letterHouses.server";
 import { letterTitle, listLettersAddressedTo, listLettersInFolder, sentCopyOf } from "./letters.server";
 import type { ToolDefinition } from "./llmProvider";
 import { getOrganization, getOrganizationMembers, liveTeams } from "./organizations.server";
@@ -83,26 +83,8 @@ function clip(text: string, chars: number): string {
 
 /** Everything the brief is written from, as one block of plain text. */
 export async function orgBriefContext(orgId: string, letter: FileRef): Promise<string> {
-  const org = await getOrganization(orgId);
-  const orgName = org?.name ?? "the Organization";
-  const members = await getOrganizationMembers(orgId);
-  const teams = liveTeams(org);
-  const schedulers = org?.schedulers ?? [];
-  const projects = (await listOrganizationProjects(orgId)).slice(0, ORG_BRIEF_LIMITS.projects);
-  const projectPeople = new Map<string, { human: string; role: string }[]>();
-  for (const p of projects) projectPeople.set(p._id, await getProjectSharing(p));
-
-  // The letters the Organization has: its own, and the ones sent to it or a team in it.
-  const ownFolder = (await letterPlace(letter))?.folder;
-  const own = ownFolder ? (await listLettersInFolder(ownFolder)).filter((r) => !!r.sentDate && r.fileId !== letter._id) : [];
-  const arrived = (await listLettersAddressedTo([orgHouseKey(orgId), ...teams.map((t) => teamHouseKey(orgId, t.id))])).map((a) => a.row);
-  const letterRows = [...new Map([...own, ...arrived].map((r) => [r.fileId, r])).values()].sort((a, b) => (b.sentDate ?? "").localeCompare(a.sentDate ?? "")).slice(0, ORG_BRIEF_LIMITS.letters);
-
-  const ids = new Set<string>([...members.map((m) => m.human_id), ...schedulers.flatMap((s) => s.humanIds), ...[...projectPeople.values()].flat().map((e) => e.human), ...letterRows.flatMap((r) => (r.houses ? [r.houses.fromHumanId] : []))]);
-  const humans = new Map((await getHumansById([...ids])).map((h) => [h._id, h]));
-  const nameOf = (id: string) => humans.get(id)?.name || humans.get(id)?.email || "someone no longer here";
-  const names = await houseNames([letter.from_house, letter.to_house, ...letterRows.map((r) => r.houses?.toHouse ?? r.toHouse)]);
-
+  const orgName = (await getOrganization(orgId))?.name ?? "the Organization";
+  const names = await houseNames([letter.from_house, letter.to_house]);
   const lines: string[] = [];
   lines.push(`Organization: ${orgName}`);
   lines.push(`Today's date: ${new Date().toISOString().slice(0, 10)}`);
@@ -113,6 +95,40 @@ export async function orgBriefContext(orgId: string, letter: FileRef): Promise<s
   lines.push(`To: ${houseLabel(letter.to_house, names) || "(not yet chosen)"}`);
   lines.push(`What it is for, in the writer's words: ${letter.purpose?.trim() || "(not given; write from the title)"}`);
   lines.push("");
+  const ownFolder = (await letterPlace(letter))?.folder ?? null;
+  lines.push(...(await orgHoldingsLines(orgId, { ownLettersFolder: ownFolder, skipLetterId: letter._id })));
+  return lines.join("\n");
+}
+
+/**
+ * What the Organization holds, as the lines a brief is written from: its
+ * Guides and teams, its clients, its meeting schedulers, its projects,
+ * and the letters it has sent and received. Shared by a letter's brief
+ * (above) and a website page's (`websiteBrief.server.ts`, 2026-12-16).
+ * `ownLettersFolder` is the Organization's Letters folder, when known
+ * (found otherwise); `skipLetterId` leaves out the letter being written.
+ */
+export async function orgHoldingsLines(orgId: string, opts: { ownLettersFolder?: VaultFolder | null; skipLetterId?: string } = {}): Promise<string[]> {
+  const org = await getOrganization(orgId);
+  const members = await getOrganizationMembers(orgId);
+  const teams = liveTeams(org);
+  const schedulers = org?.schedulers ?? [];
+  const projects = (await listOrganizationProjects(orgId)).slice(0, ORG_BRIEF_LIMITS.projects);
+  const projectPeople = new Map<string, { human: string; role: string }[]>();
+  for (const p of projects) projectPeople.set(p._id, await getProjectSharing(p));
+
+  // The letters the Organization has: its own, and the ones sent to it or a team in it.
+  const ownFolder = opts.ownLettersFolder === undefined ? await findOrgLettersFolder(orgId) : opts.ownLettersFolder;
+  const own = ownFolder ? (await listLettersInFolder(ownFolder)).filter((r) => !!r.sentDate && r.fileId !== opts.skipLetterId) : [];
+  const arrived = (await listLettersAddressedTo([orgHouseKey(orgId), ...teams.map((t) => teamHouseKey(orgId, t.id))])).map((a) => a.row);
+  const letterRows = [...new Map([...own, ...arrived].map((r) => [r.fileId, r])).values()].sort((a, b) => (b.sentDate ?? "").localeCompare(a.sentDate ?? "")).slice(0, ORG_BRIEF_LIMITS.letters);
+
+  const ids = new Set<string>([...members.map((m) => m.human_id), ...schedulers.flatMap((s) => s.humanIds), ...[...projectPeople.values()].flat().map((e) => e.human), ...letterRows.flatMap((r) => (r.houses ? [r.houses.fromHumanId] : []))]);
+  const humans = new Map((await getHumansById([...ids])).map((h) => [h._id, h]));
+  const nameOf = (id: string) => humans.get(id)?.name || humans.get(id)?.email || "someone no longer here";
+  const names = await houseNames(letterRows.map((r) => r.houses?.toHouse ?? r.toHouse));
+
+  const lines: string[] = [];
   lines.push("## Guides");
   for (const m of members.filter((m) => m.role === "Guide")) {
     const on = teams.filter((t) => t.humanIds.includes(m.human_id)).map((t) => t.name);
@@ -155,7 +171,7 @@ export async function orgBriefContext(orgId: string, letter: FileRef): Promise<s
     if (sent) lines.push(clip(splitFrontmatter(sent.content).body, ORG_BRIEF_LIMITS.letterChars));
     lines.push("");
   }
-  return lines.join("\n");
+  return lines;
 }
 
 /** The letter this brief is for, when it lives in this Organization's

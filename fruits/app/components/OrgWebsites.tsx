@@ -1,8 +1,8 @@
 // The Websites section of the Org page (2026-12-16): the Organization's
 // `website` projects drawn the way the Letters section above it draws its
 // letters, each a small sheet of paper (here a browser window, not an
-// envelope) laid out in a row with a slight lean, opening the site's
-// folder in the Vault to edit, focused on it (only its pages in the tree). A Super starts a new one from the heading's
+// envelope) laid out in a row with a slight lean, opening the site in the
+// website editor (`websites.$siteId.tsx`), outside the Vault. A Super starts a new one from the heading's
 // `InputButtonFlow`; the new site opens in the Vault straight away, the
 // way a new letter opens its desk. Who may is the server's to say
 // (`api.org.websites.tsx`); `canCreate` only hides.
@@ -23,11 +23,10 @@ const LEANS = [0.6, -0.7, 0.4, -0.5, 0.8, -0.4];
 
 export type OrgWebsite = { id: string; name: string };
 
-/** A website in the Vault, focused on it: the tree shows the site's own
- * pages and nothing else (`vault.tsx`'s `?focus=`). */
-export function vaultPathForWebsite(id: string): string {
-  const folder = encodeURIComponent(id);
-  return `/vault?folder=${folder}&focus=${folder}`;
+/** A website in its own editor (`routes/websites.$siteId.tsx`, 2026-12-16),
+ * outside the Vault. */
+export function websitePathFor(id: string): string {
+  return `/websites/${encodeURIComponent(id)}`;
 }
 
 export function OrgWebsites({ websites, canCreate }: { websites: OrgWebsite[]; canCreate: boolean }) {
@@ -45,7 +44,7 @@ export function OrgWebsites({ websites, canCreate }: { websites: OrgWebsite[]; c
         setError(data.error ?? "That didn't save. Try again.");
         return false;
       }
-      navigate(vaultPathForWebsite(data.folderId));
+      navigate(websitePathFor(data.folderId));
       return true;
     } catch {
       setError("That didn't save. Check your connection and try again.");
@@ -78,7 +77,7 @@ export function OrgWebsites({ websites, canCreate }: { websites: OrgWebsite[]; c
       ) : (
         <CardStack aria-label="Websites" data-org-websites>
           {websites.map((site, i) => (
-            <SiteWindow key={site.id} name={site.name} href={vaultPathForWebsite(site.id)} tilt={LEANS[i % LEANS.length]} data-website={site.id} />
+            <SiteWindow key={site.id} name={site.name} href={websitePathFor(site.id)} tilt={LEANS[i % LEANS.length]} data-website={site.id} />
           ))}
         </CardStack>
       )}
@@ -123,7 +122,7 @@ function SiteWindow({ name, href, tilt = 0, ...rest }: { name: string; href: str
             {name}
           </span>
           <span className={textSize.xs} style={{ color: semanticColors.textBrand }}>
-            Edit in the Vault →
+            Edit the website →
           </span>
         </div>
       </Link>

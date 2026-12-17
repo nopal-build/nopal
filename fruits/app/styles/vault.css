@@ -858,6 +858,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  /* Right-hand side even with no `headerLeft` (the website editor puts
+     its title above the editor instead, 2026-12-16). */
+  margin-left: auto;
 }
 
 .vault-website-editor-panes {
@@ -938,6 +941,15 @@
 
 .vault-website-editor-textarea:focus {
   outline: none;
+}
+/* No scrollbar of its own (2026-12-16): the page's scroll moves the
+   Markdown along with the Preview (`sourceScrollLink.ts`), so a second
+   bar is only noise. It still scrolls by wheel, touch and keyboard. */
+.vault-website-editor-textarea {
+  scrollbar-width: none;
+}
+.vault-website-editor-textarea::-webkit-scrollbar {
+  display: none;
 }
 
 /* Always visible -- the LAST child of a flex column whose own height is

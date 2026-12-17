@@ -13,7 +13,7 @@ import { rewriteViewUrls } from "robustness-core/data/publicBody";
 import { LetterRecorder } from "./LetterRecorder";
 import { setLeadingRecording } from "./letterRecording";
 import { MarkdownSplitEditor } from "./MarkdownSplitEditor";
-import { ProjectPhotoPicker, type ProjectPhoto } from "./ProjectPhotoPicker";
+import { ProjectPhotoPicker, type PhotoSourceWords, type ProjectPhoto } from "./ProjectPhotoPicker";
 
 // ─── Letter editor ──────────────────────────────────────────────────
 // A letter is a website page that lives in a project (Austin,
@@ -182,16 +182,18 @@ export function LetterSplitEditor({
   );
 }
 
-/** Fetches the project's photos when the drawer first opens (it is drawn
- * only while open), then hands them to `ProjectPhotoPicker`. A pick
- * stays in the drawer, so several can be added in a row. */
-function PhotoPickerLoader({
+/** Fetches the photos when the drawer first opens (it is drawn only while
+ * open), then hands them to `ProjectPhotoPicker`. A pick stays in the
+ * drawer, so several can be added in a row. The website page editor
+ * (`vault.tsx`, 2026-12-16) uses it too, with its site's pictures. */
+export function PhotoPickerLoader({
   photos,
   error,
   load,
   insert,
   upload,
   body,
+  words,
 }: {
   photos: ProjectPhoto[] | null;
   error: string | null;
@@ -199,9 +201,10 @@ function PhotoPickerLoader({
   insert: (markdown: string[]) => void;
   upload: () => void;
   body: string;
+  words?: PhotoSourceWords;
 }) {
   useEffect(() => {
     if (photos === null && !error) void load();
   }, [photos, error, load]);
-  return <ProjectPhotoPicker photos={photos ?? []} loading={photos === null && !error} error={error} body={body} onPick={(md) => insert([md])} onUpload={upload} />;
+  return <ProjectPhotoPicker photos={photos ?? []} loading={photos === null && !error} error={error} body={body} onPick={(md) => insert([md])} onUpload={upload} words={words} />;
 }
