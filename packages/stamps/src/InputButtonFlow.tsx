@@ -22,6 +22,11 @@ const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLa
 type InputButtonFlowProps = {
   /** The button's words at rest, and the field's accessible name once open. */
   label: string;
+  /** How the button looks at rest: `"primary"` (the default), green, for
+   * the page's main action; `"secondary"`, outlined with no fill (like
+   * `button({ variant: "outline" })`), for one beside a more important
+   * action. Both open into the same field. */
+  variant?: "primary" | "secondary";
   /** Called with the trimmed value when the check is pressed (or Enter).
    * Return `false` (or a promise of it) to stay open, e.g. when the save
    * failed and the caller is showing why; anything else closes the field
@@ -38,6 +43,11 @@ type InputButtonFlowProps = {
   confirmLabel?: string;
   /** The × button's accessible name. Defaults to "Cancel". */
   cancelLabel?: string;
+  /** Where the × slides out to: `"beside"` the check (to its right),
+   * `"below"` it, or `"auto"` (the default): beside unless that would run
+   * off the window. `"below"` for a spot where something sits close on the
+   * right (e.g. the next column). */
+  cancelPlacement?: "auto" | "beside" | "below";
   /** The field's `name`, for a caller reading the form itself. */
   name?: string;
   /** The widest the field grows as text is typed, in px, before it wraps
@@ -86,11 +96,13 @@ type InputButtonFlowProps = {
  */
 export function InputButtonFlow({
   label,
+  variant = "primary",
   onSubmit,
   placeholder,
   fieldLabel,
   confirmLabel = "Done",
   cancelLabel = "Cancel",
+  cancelPlacement = "auto",
   name,
   maxWidth = DEFAULT_MAX_WIDTH,
   maxLength,
@@ -163,7 +175,7 @@ export function InputButtonFlow({
   // Where the × goes: beside the check if the window has room for it,
   // under it if not.
   useBrowserLayoutEffect(() => {
-    if (!open) return;
+    if (!open || cancelPlacement !== "auto") return;
     const place = () => {
       const box = formRef.current?.getBoundingClientRect();
       if (box) setCancelBelow(box.right + CANCEL_REACH > document.documentElement.clientWidth);
@@ -171,7 +183,8 @@ export function InputButtonFlow({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open]);
+  }, [open, cancelPlacement]);
+  const below = cancelPlacement === "auto" ? cancelBelow : cancelPlacement === "below";
 
   const working = busy || pending;
   const value = draft.trim();
@@ -220,9 +233,10 @@ export function InputButtonFlow({
       ref={formRef}
       className={`${form} ${className}`.trim()}
       data-open={open ? "true" : "false"}
+      data-variant={variant}
       // Open with something typed, and focus gone elsewhere: faded back.
       data-idle={open && !focused && value ? "true" : "false"}
-      data-cancel={cancelBelow ? "below" : "beside"}
+      data-cancel={below ? "below" : "beside"}
       onSubmit={handleSubmit}
       onFocus={() => setFocused(true)}
       onBlur={(e) => {

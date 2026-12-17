@@ -1617,6 +1617,14 @@ function FormInputsSection() {
             too much.
           </p>
           <InputButtonFlowDemo />
+          <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+            <Code>{'variant="secondary"'}</Code>: outlined with no fill, like
+            the <Code>outline</Code> button, for a create action beside a more
+            important one (New website, next to New letter).
+          </p>
+          <Cluster gap={2} align="center">
+            <InputButtonFlow label="New website" variant="secondary" fieldLabel="Name" placeholder="..." confirmLabel="Create website" onSubmit={() => {}} />
+          </Cluster>
           <SpecimenCaption>{'<InputButtonFlow label="New website" fieldLabel="Name" placeholder="..." onSubmit={(name) => create(name)} />'}</SpecimenCaption>
         </Stack>
 

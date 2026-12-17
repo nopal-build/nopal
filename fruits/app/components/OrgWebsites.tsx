@@ -59,7 +59,7 @@ export function OrgWebsites({ websites, canCreate }: { websites: OrgWebsite[]; c
             padding. */}
         {canCreate && (
           <div style={{ marginRight: 20 }}>
-            <InputButtonFlow label="New website" fieldLabel="Name" placeholder="..." confirmLabel="Create website" onSubmit={create} />
+            <InputButtonFlow label="New website" variant="secondary" fieldLabel="Name" placeholder="..." confirmLabel="Create website" onSubmit={create} />
           </div>
         )}
       </Cluster>

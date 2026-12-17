@@ -78,7 +78,16 @@ component gets a sibling `name.css.ts` file; shared tokens live in
   open. A plain × (`cancel`, `RemoveIcon`, no circle, red on hover)
   slides out from behind the check to its right and cancels like Escape;
   where that would run off the window (`data-cancel="below"`, measured
-  on open/resize) it slides down under the check instead. With text typed
+  on open/resize) it slides down under the check instead; `cancelPlacement`
+  (`"auto"` | `"beside"` | `"below"`) forces either, e.g. `"below"` on the
+  Org page's New letter, where the Websites heading sits close on the
+  right. The form is `vertical-align: top` so it lines up beside a heading
+  (on the baseline it sat a descender's gap high). Consumers: New website
+  and New letter on the Org page. `variant`: `"primary"` (green, default)
+  or `"secondary"` (at rest drawn like `button({ variant: "outline" })`:
+  midground border, page text colour, filled with `surfacePage` rather
+  than transparent so the tucked-behind check doesn't show through; opens
+  into the same field). New website is secondary so New letter leads. With text typed
   and focus gone (`data-idle`), the frame fades to 0.55. The form is its
   own stacking context (`zIndex: 3`) so what it spreads over never paints
   under later page content.

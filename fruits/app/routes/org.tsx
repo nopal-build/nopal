@@ -1341,7 +1341,7 @@ export default function Org() {
           {/* Side by side, each a column of cards that scrolls past three;
               one under the other once there's no room for two. */}
           <Grid gap={6} minColumnWidth={260} style={{ alignItems: "start" }}>
-            <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} orgName={organizationName} filters={letterFilters} />
+            <OrgLetters lines={orgLetters} to={letterTo} from={letterFrom} filters={letterFilters} />
             <OrgWebsites websites={websites} canCreate={canCreateWebsite} />
           </Grid>
 

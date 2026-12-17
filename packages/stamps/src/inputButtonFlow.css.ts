@@ -40,6 +40,9 @@ export const form = style({
   // (× 0, check 1, field 2).
   zIndex: 3,
   display: "inline-block",
+  // Top, not the baseline: an inline-block on the baseline leaves a
+  // descender's gap under it, which lifts it off centre beside a heading.
+  verticalAlign: "top",
   flexShrink: 0,
   maxWidth: "100%",
   // The compact button's height: one line, its padding, its border.
@@ -114,6 +117,9 @@ export const fieldLabel = style({
   },
 });
 
+// The secondary button's border in dark mode, as `outline`'s.
+const SECONDARY_REST = `${form}[data-variant="secondary"][data-open="false"]`;
+
 export const field = style({
   width: "100%",
   height: "100%",
@@ -146,6 +152,21 @@ export const field = style({
     [`${form}[data-open="false"] &:hover`]: {
       filter: "brightness(1.05)",
     },
+    // At rest, `variant="secondary"`: the quieter button, drawn like
+    // `button({ variant: "outline" })` (the Org page's Drafts): a thin
+    // midground border and the page's own text colour. Filled with the
+    // page's colour rather than nothing, which reads the same but keeps
+    // the check tucked behind it from showing through. Opening turns it
+    // into the same field as the primary.
+    [`${form}[data-variant="secondary"][data-open="false"] &`]: {
+      background: semanticColors.surfacePage,
+      color: semanticColors.textPrimary,
+      borderColor: colors.midground,
+    },
+    [`${form}[data-variant="secondary"][data-open="false"] &:hover`]: {
+      filter: "none",
+      background: semanticColors.surfaceInset,
+    },
     [`${form}[data-open="false"] &:focus-visible`]: {
       outline: `2px solid ${colors.purpleLight}`,
       outlineOffset: 2,
@@ -174,8 +195,16 @@ export const field = style({
       cursor: "not-allowed",
     },
   },
+  "@media": {
+    [darkModeMediaQuery]: {
+      selectors: {
+        [`${SECONDARY_REST} &`]: { borderColor: colors.darkMidground },
+      },
+    },
+  },
 });
 
+// The check: just off
 // The check, centred on the box's first line. At rest it's tucked behind
 // the button with its last 4px showing past the right edge; opening slides
 // it out to sit just off the field's right edge, where it stays while the
