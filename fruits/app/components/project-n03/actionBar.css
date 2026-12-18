@@ -1,0 +1,39 @@
+/* The action bar (`ActionBar.tsx`): a purple pill floating at the bottom
+   of a project-n03 project's page, just to the left of the backpack
+   (`backpack.css`, whose sizes the offsets here are worked out from: it
+   is 16px in from the corner, 248px wide small and 480px opened). */
+.n03-actions {
+  position: fixed; bottom: 16px; right: calc(16px + 248px + 12px); z-index: 40;
+  display: flex; align-items: center; gap: 4px; padding: 4px;
+  border-radius: 999px;
+  background: var(--purple);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  /* It slides to keep its place beside the backpack. */
+  transition: right 180ms ease;
+}
+.n03-actions--beside-open { right: calc(16px + 480px + 12px); }
+@media (prefers-reduced-motion: reduce) {
+  .n03-actions { transition: none; }
+}
+/* On the dark page, which is that same purple, a lighter one. */
+@media (prefers-color-scheme: dark) {
+  .n03-actions { background: var(--purple-light); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+}
+
+.n03-actions__button {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  height: 32px; padding: 0 14px; margin: 0;
+  font: inherit; font-size: 14px; font-weight: 600; line-height: 32px; white-space: nowrap;
+  color: var(--white); background: none; border: 0; border-radius: 999px; cursor: pointer;
+}
+.n03-actions__button:hover { background: rgba(255, 255, 255, 0.14); }
+.n03-actions__button:focus-visible { outline: 2px solid var(--white); outline-offset: -2px; }
+/* The key that does the same, quieter than what it does. */
+.n03-actions__key { font-weight: 400; opacity: 0.65; }
+
+/* A narrow screen has no room beside the backpack, opened or not (this
+   is where a bar this size stops fitting next to the opened one): the
+   bar takes the corner, and the backpack sits over it. */
+@media (max-width: 640px) {
+  .n03-actions, .n03-actions--beside-open { right: 16px; }
+}

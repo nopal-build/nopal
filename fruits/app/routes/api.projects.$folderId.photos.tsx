@@ -3,7 +3,7 @@ import { getUserFromRequest } from "../modules/auth/auth.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
 import { isStaff } from "robustness-core/data/humans.server";
-import { featuresOf } from "robustness-core/data/features";
+import { featuresForProject, featuresOf } from "robustness-core/data/features";
 import { loadProjectFiles } from "robustness-core/data/fileFolders.server";
 import { isReachablePhoto, rowsForReader } from "robustness-core/data/projectView.server";
 
@@ -25,7 +25,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const folder = params.folderId ? await getFolderById(params.folderId) : null;
   if (!folder || !(await isProjectFolder(folder))) return Response.json({ error: "Project not found" }, { status: 404 });
   const role = await getProjectRole(folder, user._id);
-  const features = role?.features ?? (isStaff(user) ? featuresOf("Guide") : []);
+  const features = role?.features ?? (isStaff(user) ? featuresForProject(featuresOf("Guide"), folder.folder_type) : []);
   if (!features.includes("photos")) return Response.json({ error: "Project not found" }, { status: 404 });
 
   const rows = rowsForReader(await loadProjectFiles(folder), features)

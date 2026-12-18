@@ -1,0 +1,108 @@
+/* The backpack (`Backpack.tsx`): a box whose home is the bottom right
+   corner of a project-n03 project's page. It is a stamps `Surface` in one
+   of two sizes, both hung from that corner, which a rivet pins down. On
+   stamps' semantic variables so dark mode follows. */
+.n03-backpack {
+  position: fixed; right: 16px; bottom: 16px; z-index: 40;
+  width: 248px; padding: 0 0 4px; overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  /* Whatever it does, it does from its corner. */
+  transform-origin: bottom right;
+}
+/* The page keeps this much clear under its last sheet, so the small box
+   never sits on top of the end of it. */
+.n03-backpack-room { padding-bottom: 280px; }
+
+/* Opened: larger, out of the same corner. A layer over the page with
+   nothing dimmed behind it, and the page under it can't be reached, so
+   it takes no more of the window than it needs: never over the top bar,
+   and what it holds scrolls inside it. */
+.n03-backpack--open {
+  display: flex; flex-direction: column;
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 100px));
+  padding-bottom: 18px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22);
+  animation: n03-backpack-open 160ms ease-out;
+}
+@keyframes n03-backpack-open {
+  from { transform: scale(0.94); opacity: 0.5; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .n03-backpack--open { animation: none; }
+}
+
+/* The rivet in the corner, and the stitching that runs into it along the
+   bottom and the right edge. Nothing in the box reaches it, and a press
+   on it goes to what is under it. */
+.n03-backpack__rivet { position: absolute; right: 0; bottom: 0; pointer-events: none; }
+/* All of it in the one brass colour, thread and metal alike, and the
+   same in light and dark: the stitches, the rivet's ring (an outline,
+   not filled in) and the dot at its centre. */
+.n03-backpack__stitch {
+  fill: none; stroke: var(--color-surface-border); stroke-width: 1.5;
+  stroke-dasharray: 3 3.5; stroke-linecap: round;
+}
+.n03-backpack__stud { fill: none; stroke: var(--color-surface-border); stroke-width: 2; }
+.n03-backpack__dimple { fill: var(--color-surface-border); }
+
+/* The box's own controls are plain buttons, restyled; a stamps button
+   inside the opened box keeps its own look. */
+.n03-backpack__head, .n03-backpack__row, .n03-backpack__more {
+  font: inherit; color: inherit; background: none; border: 0; margin: 0; cursor: pointer; text-align: left;
+}
+.n03-backpack__head:focus-visible, .n03-backpack__row:focus-visible, .n03-backpack__more:focus-visible {
+  outline: 2px solid var(--color-text-brand); outline-offset: -2px;
+}
+
+.n03-backpack__head {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-surface-border);
+}
+.n03-backpack__title { font-size: 13px; font-weight: 600; }
+.n03-backpack--open .n03-backpack__title { font-size: 16px; font-weight: 700; }
+.n03-backpack__count { display: none; font-size: 12px; color: var(--color-text-subtle); }
+.n03-backpack__expand { margin-left: auto; display: inline-flex; font-size: 13px; color: var(--color-text-subtle); }
+.n03-backpack__head:hover .n03-backpack__expand { color: var(--color-text-brand); }
+
+.n03-backpack__rows { padding: 4px 0 2px; }
+/* A row is a button, or a link (the Kanban Garden's), which needs telling
+   what a button already knows: its padding is inside its width. */
+.n03-backpack__row { display: flex; align-items: flex-start; gap: 10px; width: 100%; box-sizing: border-box; padding: 6px 14px; text-decoration: none; }
+.n03-backpack__row:hover { background: var(--color-surface-inset); }
+.n03-backpack__icon { flex: 0 0 auto; margin-top: 3px; color: var(--color-text-subtle); }
+.n03-backpack__words { display: flex; flex-direction: column; min-width: 0; }
+.n03-backpack__name { font-size: 13px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n03-backpack__detail { font-size: 12px; line-height: 16px; color: var(--color-text-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n03-backpack__more, .n03-backpack__empty { display: block; padding: 4px 14px 2px 38px; margin: 0; font-size: 12px; color: var(--color-text-subtle); }
+.n03-backpack__more { text-decoration: underline; text-underline-offset: 3px; }
+
+/* A narrow screen has no room for a list floating over the page: the
+   small box is its heading, with how many things are in it, and room at
+   its right for the rivet. */
+@media (max-width: 640px) {
+  .n03-backpack:not(.n03-backpack--open) { width: auto; padding-bottom: 0; }
+  .n03-backpack:not(.n03-backpack--open) .n03-backpack__head { border-bottom: 0; padding: 8px 34px 14px 14px; }
+  .n03-backpack:not(.n03-backpack--open) .n03-backpack__expand { display: none; }
+  .n03-backpack__rows { display: none; }
+  .n03-backpack__count { display: inline; }
+  .n03-backpack-room { padding-bottom: 80px; }
+
+  /* With an action bar on the page there is no room for it beside the
+     backpack here, so the bar has the corner (`actionBar.css`: 40px
+     tall) and the backpack, rivet and all, sits just over it. */
+  .n03-backpack--over-actions { bottom: calc(16px + 40px + 8px); }
+  .n03-backpack--over-actions.n03-backpack--open { max-height: min(640px, calc(100dvh - 100px - 48px)); }
+  .n03-backpack-room--actions { padding-bottom: 128px; }
+}
+
+/* What the opened box holds. */
+.n03-backpack__sheet { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 16px 4px; }
+.n03-backpack__quiet { color: var(--color-text-subtle); }
+.n03-backpack__error { color: var(--color-text-danger); }
+.n03-backpack__list { list-style: none; margin: 0; padding: 0; }
+.n03-backpack__item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--color-surface-border); }
+.n03-backpack__item .n03-backpack__icon { margin-top: 5px; }

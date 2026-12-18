@@ -1,0 +1,55 @@
+/* A project-n03 project's map (`ProjectMap.tsx`): the lines and nodes are
+   one SVG; each camp and side-quest is a link laid over it, holding its
+   label and reaching over its node, so the whole of it is the way in.
+   Positions come from `mapLayout.ts` as inline styles; this is how each
+   part looks. On stamps' semantic variables so dark mode follows. */
+.n03-map { overflow-x: auto; padding-bottom: 4px; }
+.n03-map__canvas { position: relative; }
+.n03-map__lines { position: absolute; inset: 0; display: block; overflow: visible; }
+
+.n03-map__path { stroke: var(--color-text-primary); stroke-width: 2; fill: none; }
+/* Not walked yet. */
+.n03-map__path--ahead { stroke: var(--color-text-subtle); stroke-dasharray: 6 6; }
+/* A side-quest that became a camp. */
+.n03-map__path--join { stroke: var(--color-text-brand); }
+
+.n03-map__node { fill: var(--color-text-primary); }
+.n03-map__node--focus { fill: var(--color-text-brand); stroke: var(--color-text-primary); stroke-width: 2; }
+/* Hollow: not travelled to yet. */
+.n03-map__node--upcoming { fill: var(--color-surface-page); stroke: var(--color-text-subtle); stroke-width: 2; }
+.n03-map__ring { fill: none; stroke: var(--color-text-primary); stroke-width: 2; }
+
+.n03-map__place {
+  position: absolute; box-sizing: border-box;
+  display: flex; flex-direction: column;
+  color: var(--color-text-primary); text-decoration: none;
+  border-radius: 6px;
+}
+.n03-map__place:focus-visible { outline: 2px solid var(--color-text-brand); outline-offset: 2px; }
+.n03-map__place:hover .n03-map__title { text-decoration: underline; }
+
+/* A camp's label sits above its node, its last line nearest to it. */
+.n03-map__place--camp { justify-content: flex-end; }
+/* The link reaches down over the node below its label. */
+.n03-map__place--camp::after { content: ""; position: absolute; left: 0; top: 100%; width: 40px; height: 40px; }
+
+.n03-map__number { font-size: 11px; line-height: 14px; color: var(--color-text-subtle); white-space: nowrap; }
+.n03-map__place[data-state="focus"] .n03-map__number { color: var(--color-text-brand); font-weight: 600; }
+.n03-map__title {
+  font-size: 14px; line-height: 18px; font-weight: 600;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.n03-map__place[data-state="upcoming"] .n03-map__title { color: var(--color-text-subtle); }
+
+.n03-map__place--quest .n03-map__title { font-size: 12px; line-height: 16px; font-weight: 400; }
+
+/* The button after the last camp that adds one: a hollow node with a plus
+   in it, labelled where a camp's title would be. */
+.n03-map__add-mark circle { fill: var(--color-surface-page); stroke: var(--color-text-subtle); stroke-width: 2; }
+.n03-map__add-mark line { stroke: var(--color-text-subtle); stroke-width: 1.5; }
+.n03-map__add {
+  background: none; border: 0; margin: 0; padding-top: 0; padding-right: 0; padding-bottom: 0;
+  font: inherit; text-align: left; align-items: flex-start; cursor: pointer;
+}
+.n03-map__add .n03-map__title { color: var(--color-text-subtle); font-weight: 400; }
+.n03-map__place[aria-current="true"] .n03-map__title { font-weight: 700; }
