@@ -30,5 +30,9 @@ DEFINE INDEX IF NOT EXISTS organization_members_human ON organization_members FI
 -- One membership row per (organization, human) pair.
 DEFINE INDEX IF NOT EXISTS organization_members_org_human_unique ON organization_members FIELDS organization_id, human_id UNIQUE;
 
--- The one hard-coded Organization.
-UPSERT organizations:nopal CONTENT { name: "Nopal", created_at: time::now() };
+-- The one hard-coded Organization. `INSERT IGNORE`, never `UPSERT ...
+-- CONTENT`: this file was re-run on every start for weeks (migrate.sh
+-- couldn't read back what it had applied, fixed 2026-12-16), and CONTENT
+-- replaces the whole row, so every deploy wiped Nopal's teams, holidays,
+-- schedulers and board pointer. A seed must never touch a row that's there.
+INSERT IGNORE INTO organizations { id: organizations:nopal, name: "Nopal", created_at: time::now() };

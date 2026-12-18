@@ -103,7 +103,10 @@ printf ' ready\n\n'
 # ── Run migrations ─────────────────────────────────────────────────────────────
 # SURREAL_ENDPOINT overrides the .internal URL that migrate.sh would otherwise
 # build from FLY_APP_NAME — so migrations run against this machine directly.
-SURREAL_ENDPOINT="http://localhost:8080" /bin/sh /migrate.sh
+# Not fatal here: `set -e` would end this script, and with it the database,
+# over a migration that failed. The deploy's release_command runs the same
+# migrations first and is what fails a deploy loudly.
+SURREAL_ENDPOINT="http://localhost:8080" /bin/sh /migrate.sh || printf '\n!  Migrations did not finish; the database is up. See the lines above.\n' >&2
 
 # ── Hand off ──────────────────────────────────────────────────────────────────
 printf '\nDatabase ready.\n'

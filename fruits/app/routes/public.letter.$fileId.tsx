@@ -48,18 +48,21 @@
 // button to itself, and `oxmarkdown.css` sets the type for paper.
 import { useState } from "react";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
-import { useLoaderData, useParams } from "react-router";
-import { resolveLetterPage, resolveLetterForWriter, resolveSentLetter, resolveSentLetterForHouse, resolveSharedLetter, type LetterPage } from "robustness-core/data/letters.server";
-import { readLetter, type LetterReading } from "robustness-core/data/letterReading.server";
-import { HOUSE_LABEL } from "robustness-core/data/letterHouses";
+import { useLoaderData, useParams, useRevalidator } from "react-router";
+import { resolveLetterPage, resolveLetterForWriter, resolveSentLetter, resolveSentLetterForReader, resolveSharedLetter, type FoundLetter, type LetterPage } from "robustness-core/data/letters.server";
+import { readLetter, readOrgLetter, type LetterReading } from "robustness-core/data/letterReading.server";
+import { houseLabel, parseHouseKey, type HouseKey } from "robustness-core/data/letterHouses";
+import { houseNames, organizationGuideIds } from "robustness-core/data/letterHouses.server";
+import { readdressChoices } from "robustness-core/data/letterSend.server";
+import { LetterReaddress } from "../components/LetterReaddress";
 import { requestHasRenderPass } from "robustness-core/data/letterRenderPass.server";
 import type { Human } from "robustness-core/data/humans.server";
-import type { FileRef, VaultFolder } from "robustness-core/data/vault.types";
+import { getFolderById } from "robustness-core/data/vault.server";
 import { getUser, isImpersonating } from "../modules/auth/auth.server";
 import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
 import { LetterReflection, ReflectionTwirl } from "../components/LetterReflection";
-import { deskPath, letterDeskPath } from "../components/letterPaths";
+import { deskPath, letterDeskPath, ORG_DESK_PATH, orgLetterDeskPath } from "../components/letterPaths";
 import { DESK_BACK } from "../components/letterWords";
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import { link } from "stamps/link.css";
@@ -77,17 +80,50 @@ const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null,
  * their own opening of the letter, which lowers their flag for it.
  * `asThemself` is the signed-in reader with nobody looking as them: the
  * only reader handed their talk-through of it. */
-async function opened(found: { file: FileRef; project: VaultFolder }, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean) {
-  // `writeAt` is the writer's own way back to the desk on a preview, and
-  // null on every opened letter, so the page has one shape.
+async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean) {
+  // `writeAt` is the writer's own way to the desk: "Keep writing" on a
+  // preview, "Edit" on a sent letter (2026-12-15: the author revises from
+  // the page they're reading), null for everyone else.
   // `deskAt` is the way back to the desk (Austin, 2026-11-30: "there
   // should always be a clear path back to the desk"), for a reader who
   // has the desk: on the project, with the Letters tab. Nobody arriving
   // by the public link is offered it, and neither is a client whose
   // project is on hold, who keeps the role and has no tabs to go back
   // to. Their place on the project is read once and handed on.
+  if (!found.project) {
+    // A letter that lives with an Organization (2026-12-14): its desk is
+    // the Org page for its Guides; a project's reader it was sent to goes
+    // back to that project's desk.
+    const reading = await readOrgLetter(found.file, viewer, { lowers: person });
+    return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: viewer ? await orgLetterDeskFor(found, reading.toHouse, viewer) : null };
+  }
   const role = viewer ? await getProjectRole(found.project, viewer._id) : null;
-  return { ...page, ...(await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role })), writeAt: null as string | null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
+  const reading = await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role });
+  return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
+}
+
+/** Where its sender (or an admin) may point a letter whose house is gone
+ * (`readdressChoices`); null for anyone else and for any other letter. */
+async function readdressFor(found: FoundLetter, viewer: Human | null): Promise<{ key: string; label: string }[] | null> {
+  return viewer ? readdressChoices(viewer, found.file) : null;
+}
+
+/** Where a house reads in "From Gerald, to …": a side of the project by
+ * its own word, a team or an Organization by its name. */
+async function labelOf(house: HouseKey | null): Promise<string | null> {
+  return house ? houseLabel(house, await houseNames([house])) || null : null;
+}
+
+/** The way back for a reader of an Organization's letter: the Org page
+ * for one of its Guides; the project's desk for a reader on the project
+ * it was sent to; nothing for anyone else. */
+async function orgLetterDeskFor(found: FoundLetter, toHouse: HouseKey | null, viewer: Human): Promise<string | null> {
+  if ((await organizationGuideIds(found.place.orgId)).includes(viewer._id)) return ORG_DESK_PATH;
+  const address = parseHouseKey(toHouse);
+  if (address?.kind !== "project") return null;
+  const project = await getFolderById(address.projectId);
+  const role = project ? await getProjectRole(project, viewer._id) : null;
+  return role?.features.includes("letters") ? deskPath(address.projectId) : null;
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
@@ -112,7 +148,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // in, the pictures served by the letter's own routes with the session.
   // A letter the guides sent the guides is not there for a Client
   // (`resolveSentLetterForHouse`).
-  const sent = user && params.fileId ? await resolveSentLetterForHouse(params.fileId, user._id) : null;
+  const sent = user && params.fileId ? await resolveSentLetterForReader(params.fileId, user._id) : null;
   if (sent) return opened(sent, await resolveLetterPage(sent.file, origin), user, person, asThemself);
   // Not sent: the letter's writer (a guide, or a client on their own)
   // sees the page as its readers will (the tab's title always opens
@@ -123,7 +159,19 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!mine) throw new Response("Not Found", { status: 404 });
   // The way back to where it is being written, for whoever is looking at
   // their own draft: the desk in its project.
-  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, writeAt: letterDeskPath(mine.project._id, mine.file._id) as string | null, deskAt: deskPath(mine.project._id) as string | null };
+  // An Organization's letter is written at the Org page's desk.
+  const writeAt = mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);
+  const deskAt = mine.project ? deskPath(mine.project._id) : ORG_DESK_PATH;
+  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };
+}
+
+/** Where the letter is written, for someone who may write it, signed in
+ * as themself (`resolveLetterForWriter`: its writer; an Organization's
+ * letter, its starter). Null for every other reader. Editing doesn't
+ * change what readers have: they see the sent copy until it's sent again. */
+async function editAtFor(found: FoundLetter, viewer: Human | null): Promise<string | null> {
+  if (!viewer || !(await resolveLetterForWriter(found.file._id, viewer))) return null;
+  return found.project ? letterDeskPath(found.project._id, found.file._id) : orgLetterDeskPath(found.file._id);
 }
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
@@ -141,7 +189,8 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export default function PublicLetterPage() {
-  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
+  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, toLabel, readdress, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
+  const revalidator = useRevalidator();
   const { fileId } = useParams();
   // The reader's own talk-through: one line until they open it, open
   // already when they left words half said. Open, it sits beside the
@@ -197,7 +246,7 @@ export default function PublicLetterPage() {
         {from && (
           <p className={textSize.sm} data-letter-from>
             From {from}
-            {toHouse && `, to ${HOUSE_LABEL[toHouse]}`}
+            {toHouse && `, to ${toLabel ?? houseLabel(toHouse)}`}
           </p>
         )}
         <p className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
@@ -209,6 +258,14 @@ export default function PublicLetterPage() {
               {" · "}
               <a href={writeAt} data-keep-writing>
                 Keep writing
+              </a>
+            </span>
+          )}
+          {!preview && writeAt && (
+            <span className={hideInPrint}>
+              {" · "}
+              <a href={writeAt} data-edit-letter>
+                Edit
               </a>
             </span>
           )}
@@ -227,6 +284,11 @@ export default function PublicLetterPage() {
             </span>
           )}
         </p>
+        {readdress && fileId && (
+          <div className={`${hideInPrint} ${sprinkles({ mt: 3 })}`}>
+            <LetterReaddress fileId={fileId} choices={readdress} onDone={() => revalidator.revalidate()} />
+          </div>
+        )}
         {reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} writesBack={!!writeBackIn} onToggle={() => setReflecting((o) => !o)} />}
       </header>
         <OxRenderer

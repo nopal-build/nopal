@@ -58,6 +58,78 @@ export function isHouse(value: unknown): value is House {
   return typeof value === "string" && (HOUSES as readonly string[]).includes(value);
 }
 
+/**
+ * Any house a letter can go to or come from (2026-12-14: "a house is a
+ * project, an org or a team within an org"), as stored in `from_house`
+ * and `to_house`:
+ * - `guides` / `clients`: a side of the letter's OWN project, as every
+ *   letter before this was addressed, so nothing stored has to change;
+ * - `project:<folderId>`: everyone on a named project, both sides
+ *   (2026-12-15);
+ * - `project:<folderId>:guides|clients`: a side of a named project (a
+ *   letter from an Organization to one of its projects);
+ * - `org:<orgId>`: an Organization's Guides ("the whole org");
+ * - `team:<orgId>:<teamId>`: one team inside it (`OrganizationTeam`).
+ * Who is in one is `letterPlaces.server.ts`'s `isInHouse`.
+ */
+export type HouseKey = House | `project:${string}` | `org:${string}` | `team:${string}`;
+
+export type HouseAddress =
+  | { kind: "side"; side: House }
+  /** `side` null: the whole project, both sides. */
+  | { kind: "project"; projectId: string; side: House | null }
+  | { kind: "org"; orgId: string }
+  | { kind: "team"; orgId: string; teamId: string };
+
+export function orgHouseKey(orgId: string): HouseKey {
+  return `org:${orgId}`;
+}
+export function teamHouseKey(orgId: string, teamId: string): HouseKey {
+  return `team:${orgId}:${teamId}`;
+}
+/** A project's side, or with no side the whole project. */
+export function projectHouseKey(projectId: string, side?: House | null): HouseKey {
+  return side ? `project:${projectId}:${side}` : `project:${projectId}`;
+}
+
+/** A stored house read back, or null for anything that isn't one. */
+export function parseHouseKey(value: unknown): HouseAddress | null {
+  if (typeof value !== "string") return null;
+  if (isHouse(value)) return { kind: "side", side: value };
+  const [kind, a, b, ...rest] = value.split(":");
+  if (rest.length > 0 || !a) return null;
+  if (kind === "org" && b === undefined) return { kind: "org", orgId: a };
+  if (kind === "team" && b) return { kind: "team", orgId: a, teamId: b };
+  if (kind === "project" && b === undefined) return { kind: "project", projectId: a, side: null };
+  if (kind === "project" && isHouse(b)) return { kind: "project", projectId: a, side: b };
+  return null;
+}
+
+export function isHouseKey(value: unknown): value is HouseKey {
+  return parseHouseKey(value) !== null;
+}
+
+/** A team's letter is for the team (2026-12-14: "if we specify a team we
+ * only show it to those people on the team"): the house it came from
+ * isn't shown it, only its sender. */
+export function isTeamHouseKey(key: string | null | undefined): boolean {
+  return parseHouseKey(key)?.kind === "team";
+}
+
+/** A house as a person reads it. The two sides of a project read as they
+ * always have; any other house reads by the name the server looked up
+ * for it (`houseNames`), else a plain word for its kind. */
+export function houseLabel(key: string | null | undefined, names: Readonly<Record<string, string>> = {}): string {
+  const address = parseHouseKey(key);
+  if (!address || !key) return "";
+  if (names[key]) return names[key];
+  if (address.kind === "side") return HOUSE_LABEL[address.side];
+  if (address.kind === "org") return "the org";
+  if (address.kind === "team") return "a team";
+  if (!address.side) return "a project";
+  return address.side === "clients" ? "a project's clients" : "a project's team";
+}
+
 /** The house a stored role name puts someone in, or null for a name
  * nobody knows. Through `groupOf`, so an old "Owner" reads as a Guide. */
 export function houseOf(roleName: string | null | undefined): House | null {
@@ -73,41 +145,54 @@ export type LetterHouseFields = {
   to_house?: string | null;
 };
 
-export type LetterHouses = { fromHumanId: string; fromHouse: House; toHouse: House };
+export type LetterHouses = { fromHumanId: string; fromHouse: HouseKey; toHouse: HouseKey };
 
 /** A letter's houses, or null for one that has none (sent before houses,
  * or not sent). All three or nothing: a record with only some is read as
  * houseless, so a half-written one can never refuse or flag anybody. */
 export function housesOf(file: LetterHouseFields): LetterHouses | null {
-  if (!file.from_human_id || !isHouse(file.from_house) || !isHouse(file.to_house)) return null;
+  if (!file.from_human_id || !isHouseKey(file.from_house) || !isHouseKey(file.to_house)) return null;
   return { fromHumanId: file.from_human_id, fromHouse: file.from_house, toHouse: file.to_house };
 }
 
 /** Where a letter is going: its house once sent, else the house its
  * draft was addressed to when it was started, else null (an upload, a
  * reply, a draft from before letters were addressed). */
-export function addressedTo(file: LetterHouseFields): House | null {
-  return housesOf(file)?.toHouse ?? (isHouse(file.to_house) ? file.to_house : null);
+export function addressedTo(file: LetterHouseFields): HouseKey | null {
+  return housesOf(file)?.toHouse ?? (isHouseKey(file.to_house) ? file.to_house : null);
 }
 
 /** Where a new letter is going, picked on the form that starts it. On a
  * project with clients the guide says which house, and there is no
  * default; with no clients there is nothing to pick and it is the
  * guides'. */
-export function houseAtStart(input: { projectHasClients: boolean; asked?: unknown }): { ok: true; toHouse: House } | ({ ok: false } & HouseRefusal) {
+export function houseAtStart(input: { projectHasClients: boolean; asked?: unknown; others?: readonly string[] }): { ok: true; toHouse: HouseKey } | ({ ok: false } & HouseRefusal) {
+  // A house beyond the project (its Organization, a team in it): only one
+  // the form was offered (`others`, worked out on the server).
+  if (typeof input.asked === "string" && !isHouse(input.asked) && input.others?.includes(input.asked) && isHouseKey(input.asked)) return { ok: true, toHouse: input.asked };
   if (!input.projectHasClients) return { ok: true, toHouse: "guides" };
   if (!isHouse(input.asked)) return { ok: false, status: 400, error: HOUSE_NOT_CHOSEN };
   return { ok: true, toHouse: input.asked };
 }
 
-/** Whether someone in `viewerHouse` is shown this letter at all. A
- * houseless letter shows to everyone, as before. A viewer with no house
- * is shown no housed letter. */
-export function houseMayOpen(file: LetterHouseFields, viewerHouse: House | null): boolean {
+/** The houses a viewer is in, beyond their side of the project they're
+ * on: the same side named absolutely, the Organization and its teams
+ * (`viewerHouseKeys`, server-side). And who they are, since a letter's
+ * sender is always shown it. */
+export type HouseViewer = { humanId?: string | null; keys?: ReadonlySet<string> };
+
+/** Whether someone in `viewerHouse` (and any `viewer.keys`) is shown this
+ * letter at all. A houseless letter shows to everyone, as before. A
+ * housed one shows to its sender, to the house it went to, and to the
+ * house it came from unless it went to a team (`isTeamHouseKey`). */
+export function houseMayOpen(file: LetterHouseFields, viewerHouse: HouseKey | null, viewer: HouseViewer = {}): boolean {
   const houses = housesOf(file);
   if (!houses) return true;
-  if (!viewerHouse) return false;
-  return houses.fromHouse === viewerHouse || houses.toHouse === viewerHouse;
+  if (viewer.humanId && houses.fromHumanId === viewer.humanId) return true;
+  const inHouse = (key: string) => key === viewerHouse || !!viewer.keys?.has(key);
+  if (inHouse(houses.toHouse)) return true;
+  if (isTeamHouseKey(houses.toHouse)) return false;
+  return inHouse(houses.fromHouse);
 }
 
 /** Whether someone may talk a letter through on its page (Austin,
@@ -116,15 +201,15 @@ export function houseMayOpen(file: LetterHouseFields, viewerHouse: House | null)
  * houses of a letter between them, so a writer may reflect on their own
  * side's letter; a letter with no house, anyone on the project. The
  * caller has already found the viewer on the project. */
-export function mayReflect(file: LetterHouseFields, viewerHouse: House | null, sent: boolean): boolean {
-  return sent && !!viewerHouse && houseMayOpen(file, viewerHouse);
+export function mayReflect(file: LetterHouseFields, viewerHouse: House | null, sent: boolean, viewer: HouseViewer = {}): boolean {
+  return sent && !!viewerHouse && houseMayOpen(file, viewerHouse, viewer);
 }
 
 /** Someone looking at a letter, as the write rules see them: who, which
  * house, and whether they guide the project (`ResolvedProjectRole.guiding`,
  * a Guide there). Staff with no role on the project have no house and
  * do not guide: they write nothing here. */
-export type LetterViewer = { humanId: string; house: House | null; guiding: boolean };
+export type LetterViewer = { humanId: string; house: House | null; guiding: boolean; keys?: ReadonlySet<string> };
 
 /** Whether a letter is a client's: it came from the clients' house once
  * sent, or its draft is from someone in that house now. */
@@ -155,7 +240,7 @@ export type DeskRowFields = {
   sentDate: string | null;
   houses: LetterHouses | null;
   fromHumanId: string | null;
-  toHouse: House | null;
+  toHouse: HouseKey | null;
   editedSinceSent: boolean;
   purpose: string | null;
 };
@@ -180,7 +265,7 @@ export function deskRows<R extends DeskRowFields>(rows: readonly R[], viewer: Le
   for (const row of rows) {
     const fields: LetterHouseFields = { from_human_id: row.fromHumanId, from_house: row.houses?.fromHouse ?? null, to_house: row.houses?.toHouse ?? row.toHouse };
     const writes = mayWriteLetter(viewer, fields, members);
-    const shown = row.sentDate ? houseMayOpen(fields, viewer.house) : asClient ? writes : !isClientsLetter(fields, members);
+    const shown = row.sentDate ? houseMayOpen(fields, viewer.house, { humanId: viewer.humanId, keys: viewer.keys }) : asClient ? writes : !isClientsLetter(fields, members);
     if (!shown) continue;
     out.push({ ...row, writes, editedSinceSent: writes && row.editedSinceSent, purpose: asClient ? null : row.purpose });
   }
@@ -190,14 +275,16 @@ export function deskRows<R extends DeskRowFields>(rows: readonly R[], viewer: Le
 /** Whether the letter is in this person's mailbox: sent to their house by
  * someone other than them. A houseless letter is in every mailbox, the
  * way it was on every tile. The caller passes sent letters only. */
-export function inMailbox(file: LetterHouseFields, viewer: { humanId: string; house: House | null }): boolean {
+export function inMailbox(file: LetterHouseFields, viewer: { humanId: string; house: House | null; keys?: ReadonlySet<string> }): boolean {
   return housesInMailbox(housesOf(file), viewer);
 }
 
-/** `inMailbox`, for a caller that has already read the houses. */
-export function housesInMailbox(houses: LetterHouses | null, viewer: { humanId: string; house: House | null }): boolean {
+/** `inMailbox`, for a caller that has already read the houses. `keys` are
+ * the viewer's other houses (the Organization, its teams). */
+export function housesInMailbox(houses: LetterHouses | null, viewer: { humanId: string; house: House | null; keys?: ReadonlySet<string> }): boolean {
   if (!houses) return true;
-  return !!viewer.house && houses.toHouse === viewer.house && houses.fromHumanId !== viewer.humanId;
+  const inTo = (!!viewer.house && houses.toHouse === viewer.house) || !!viewer.keys?.has(houses.toHouse);
+  return inTo && houses.fromHumanId !== viewer.humanId;
 }
 
 /** Everyone on a project with the house they are in, from the project's
@@ -228,7 +315,7 @@ export function projectHasClients(members: readonly { house: House | null }[]): 
  * (a letter is never in its writer's own mailbox). Decided at the send,
  * which is how "only mail that arrives after you join" holds with no
  * join date kept: someone who joins later was never on this list. */
-export function flagRecipients(members: readonly { human: string; house: House | null }[], toHouse: House, except: readonly string[]): string[] {
+export function flagRecipients(members: readonly { human: string; house: HouseKey | null }[], toHouse: HouseKey, except: readonly string[]): string[] {
   return [...new Set(members.filter((m) => m.house === toHouse && !except.includes(m.human)).map((m) => m.human))];
 }
 
@@ -249,7 +336,7 @@ export function houseAtSend(input: {
   senderHouse: House;
   projectHasClients: boolean;
   asked?: unknown;
-}): { ok: true; toHouse: House } | ({ ok: false } & HouseRefusal) {
+}): { ok: true; toHouse: HouseKey } | ({ ok: false } & HouseRefusal) {
   const decided = addressedTo(input.current);
   if (decided) return { ok: true, toHouse: decided };
   if (input.senderHouse === "clients") return { ok: true, toHouse: "guides" };

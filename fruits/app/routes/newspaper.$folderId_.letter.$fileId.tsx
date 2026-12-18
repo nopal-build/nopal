@@ -28,6 +28,7 @@ import { letterTitle } from "robustness-core/data/letters.server";
 import { resolveProjectManifest } from "robustness-core/data/project.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { LetterDesk } from "../components/LetterDesk";
+import { deskPath } from "../components/letterPaths";
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [{ title: data ? `O.No · ${data.letter.title}` : "O.No" }];
 
@@ -65,5 +66,5 @@ export default function LetterDeskRoute() {
   const { project, letter, brief, send, writer } = useLoaderData<typeof loader>();
   const revalidator = useRevalidator();
   const navigate = useNavigate();
-  return <LetterDesk project={project} letter={letter} brief={brief} send={send} writer={writer} onSent={() => revalidator.revalidate()} onDeleted={(desk) => navigate(desk)} />;
+  return <LetterDesk place={{ title: project.title, href: `/newspaper/${project._id}`, deskHref: deskPath(project._id), projectFolderId: project._id }} letter={letter} brief={brief} send={send} writer={writer} onSent={() => revalidator.revalidate()} onDeleted={(desk) => navigate(desk)} />;
 }

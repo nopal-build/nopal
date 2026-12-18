@@ -25,7 +25,7 @@
 
 import { RecordId } from "surrealdb";
 import { defineTable, newRecordId, query } from "./generic.server";
-import { isBasis, type Basis } from "./budgetLines";
+import { TAX_LINE, TAX_RATE_MAX, isBasis, isEntryBasis, isValidTaxRate, type Basis } from "./budgetLines";
 import {
   budgetFromChanges,
   findGroup,
@@ -36,8 +36,9 @@ import {
   refusePayment,
   refuseSplit,
   isCalendarDay,
-  PAID_BY,
-  type PaidBy,
+  isRoute,
+  paymentsTotal,
+  type Route,
   type BudgetChange,
   type BudgetChangeKind,
   type BudgetSheet,
@@ -45,7 +46,7 @@ import {
 } from "./budgetSheet";
 
 const TABLE = "budget_changes";
-const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void"];
+const KINDS: readonly BudgetChangeKind[] = ["start", "entry", "split", "mark", "hide", "unhide", "add-line", "payment", "void", "close", "reopen", "tax-rate", "gc"];
 export const LINE_NAME_LIMIT = 80;
 
 let tableEnsured = false;
@@ -80,7 +81,9 @@ function formatChange(raw: Record<string, unknown>): BudgetChange | null {
     ...(typeof raw.group_id === "string" ? { group_id: raw.group_id } : {}),
     ...(typeof raw.name === "string" ? { name: raw.name } : {}),
     ...(typeof raw.split_id === "string" ? { split_id: raw.split_id } : {}),
-    ...(PAID_BY.includes(raw.paid_by as PaidBy) ? { paid_by: raw.paid_by as PaidBy } : {}),
+    ...(isRoute(raw.route) ? { route: raw.route } : {}),
+    ...(typeof raw.through_gc === "boolean" ? { through_gc: raw.through_gc } : {}),
+    ...(raw.paid_by === "client" ? { paid_by: "client" as const } : {}),
   };
 }
 
@@ -99,8 +102,10 @@ export async function listBudgetChanges(projectFolderId: string): Promise<Budget
   return result[0].flatMap((r) => formatChange(r) ?? []);
 }
 
-export async function loadBudget(projectFolderId: string): Promise<BudgetSheet | null> {
-  return budgetFromChanges(await listBudgetChanges(projectFolderId));
+/** The sheet as it stands, or as of an earlier day (`asOf`). Every
+ * write reads it as it stands. */
+export async function loadBudget(projectFolderId: string, opts: { asOf?: string } = {}): Promise<BudgetSheet | null> {
+  return budgetFromChanges(await listBudgetChanges(projectFolderId), opts);
 }
 
 type NewRow = Omit<BudgetChange, "_id" | "created_at" | "project_folder_id" | "author_human_id">;
@@ -148,14 +153,21 @@ async function sheetFor(projectFolderId: string): Promise<BudgetSheet | { ok: fa
   return (await loadBudget(projectFolderId)) ?? { ok: false, error: "This project has no budget yet.", status: 404 };
 }
 
-/** A number on a line, or on a whole group before its lines carry any.
- * The guide's own: nothing in code sets or changes it. */
+/** A number on a line (a group takes none: `refuseEntryTarget`). The
+ * guide's own: nothing in code sets or changes it. On a line of a group
+ * still carrying one number from before, it is that group's split, of
+ * this one line: the split row and the entry go in together, so there
+ * is never a saved state with both the group's number and a line's. */
 export async function saveEntry(input: Who & { target: string; amount: number; confidence: number; basis: Basis; note?: string; date?: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
   const values = { amount: input.amount, confidence: input.confidence, basis: input.basis, note: input.note, date: input.date ?? input.today };
   const bad = refuseEntryValues(values, input.today) ?? refuseEntryTarget(sheet, input.target);
   if (bad) return { ok: false, error: bad, status: 400 };
+  const parent = sheet.groups.find((g) => g.lines.some((l) => l.id === input.target));
+  if (parent?.carrying) {
+    return splitGroup({ projectFolderId: input.projectFolderId, authorHumanId: input.authorHumanId, today: input.today, groupId: parent.id, lines: [{ lineId: input.target, ...values }] });
+  }
   const note = (input.note ?? "").trim();
   return saved(
     await append(input.projectFolderId, input.authorHumanId, [
@@ -213,27 +225,85 @@ export async function hideLine(input: Who & { lineId: string; hidden: boolean; l
   return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.hidden ? "hide" : "unhide", target: line.id, date: input.today }]));
 }
 
-/** A payment on a line: an amount somebody paid on a day (today, a cost
- * the client paid themselves). Kept under the line's cost; it changes
- * no cost and no total. */
-export async function addPayment(input: Who & { lineId: string; amount: number; date?: string; note?: string; paidBy: string }): Promise<BudgetResult> {
+/** A payment on a line: an amount paid on a day and the route it took.
+ * Kept under the line's cost; it changes no cost and no total of costs,
+ * and counts toward the line's paid to date. */
+export async function addPayment(input: Who & { lineId: string; amount: number; date?: string; note?: string; route: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
   const date = input.date ?? input.today;
-  const bad = refusePayment(sheet, input.lineId, { amount: input.amount, date, note: input.note, paidBy: input.paidBy }, input.today);
+  const bad = refusePayment(sheet, input.lineId, { amount: input.amount, date, note: input.note, route: input.route }, input.today);
   if (bad) return { ok: false, error: bad, status: 400 };
   const note = (input.note ?? "").trim();
-  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "payment", target: input.lineId, amount: input.amount, date, paid_by: input.paidBy as PaidBy, ...(note ? { note } : {}) }]));
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "payment", target: input.lineId, amount: input.amount, date, route: input.route as Route, ...(note ? { note } : {}) }]));
+}
+
+/** A line is closed out (nothing more is expected on it), or open
+ * again. A mark and nothing else: the cost stays the guide's, the
+ * payments stay what was paid, and neither has to match the other.
+ *
+ * Closing can carry one payment (the rest of what was paid, said in
+ * the same breath): the payment and the mark are written together or
+ * not at all, so a refused payment never leaves the line closed. */
+export async function closeOutLine(input: Who & { lineId: string; closedOut: boolean; payment?: { amount: number; date?: string; note?: string; route: string }; under?: boolean }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.hidden) return { ok: false, error: `${line.name} is hidden on this project.`, status: 400 };
+  const pay = input.payment;
+  // Closed under its cost (Austin, 2026-12-15): the cost comes down to
+  // what was paid, at 100%, and the close row keeps the figure it came
+  // down from, so the total holds the saving and the line still says
+  // it came in under. One write, like a close with its payment.
+  if (input.under) {
+    if (!input.closedOut || pay) return { ok: false, error: "Closing a line under its cost is one thing on its own.", status: 400 };
+    if (line.closedOut) return { ok: false, error: `${line.name} is already closed out.`, status: 409 };
+    const cost = line.current;
+    if (cost?.workedOut) return { ok: false, error: "This line is worked out, so there is no cost to bring down. Close it out as it is.", status: 400 };
+    // To the cent: payments are summed as floats.
+    const paid = Math.round(paymentsTotal(line) * 100) / 100;
+    if (!cost) return { ok: false, error: `${line.name} has no cost to come in under.`, status: 400 };
+    if (paid <= 0) return { ok: false, error: `Nothing is down as paid on ${line.name} yet.`, status: 400 };
+    if (Math.round(paid * 100) >= Math.round(cost.amount * 100)) return { ok: false, error: `${line.name} isn't under its cost.`, status: 400 };
+    return saved(
+      await append(input.projectFolderId, input.authorHumanId, [
+        // Dated no earlier than the cost it replaces (another writer's day can be a day ahead),
+        // or it would sort under that cost and change nothing. The cost's basis and note stand; a basis from before 2026-12-07 ("paid") can't be written again.
+        { kind: "entry", target: line.id, amount: paid, confidence: 1, basis: isEntryBasis(cost.basis) ? cost.basis : "invoice", date: cost.date > input.today ? cost.date : input.today, ...(cost.note ? { note: cost.note } : {}) },
+        { kind: "close", target: line.id, date: input.today, amount: cost.amount },
+      ]),
+    );
+  }
+  if (pay) {
+    if (!input.closedOut) return { ok: false, error: "A payment goes with closing a line out, not with opening it again.", status: 400 };
+    // Answering "ok" here would drop the payment without a word.
+    if (line.closedOut) return { ok: false, error: `${line.name} is already closed out. Add the payment on its own.`, status: 409 };
+    const date = pay.date ?? input.today;
+    const bad = refusePayment(sheet, line.id, { amount: pay.amount, date, note: pay.note, route: pay.route }, input.today);
+    if (bad) return { ok: false, error: bad, status: 400 };
+    const note = (pay.note ?? "").trim();
+    return saved(
+      await append(input.projectFolderId, input.authorHumanId, [
+        { kind: "payment", target: line.id, amount: pay.amount, date, route: pay.route as Route, ...(note ? { note } : {}) },
+        { kind: "close", target: line.id, date: input.today },
+      ]),
+    );
+  }
+  if (line.closedOut === input.closedOut) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: input.closedOut ? "close" : "reopen", target: line.id, date: input.today }]));
 }
 
 /** Takes a payment back. The row stays (the table is append-only) and a
- * `void` row naming it is added; the sheet shows neither. */
+ * `void` row naming it is added; the sheet shows neither. The void is
+ * dated the payment's own day, not today: read as of any earlier day,
+ * a payment that was typed wrong and removed is not there either. */
 export async function voidPayment(input: Who & { paymentId: string }): Promise<BudgetResult> {
   const sheet = await sheetFor(input.projectFolderId);
   if ("ok" in sheet) return sheet;
-  const found = sheet.groups.some((g) => g.lines.some((l) => l.payments.some((p) => p.id === input.paymentId)));
+  const found = sheet.groups.flatMap((g) => g.lines.flatMap((l) => l.payments)).find((p) => p.id === input.paymentId);
   if (!found) return { ok: false, error: "That payment isn't on this budget.", status: 404 };
-  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "void", target: input.paymentId, date: input.today }]));
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "void", target: input.paymentId, date: found.date }]));
 }
 
 /** A line this project has and the standard list doesn't. It takes its
@@ -250,4 +320,28 @@ export async function addLine(input: Who & { groupId: string; name: string }): P
   // The dot keeps a line's id apart from every group's.
   const id = `${group.id}.x-${newRecordId().slice(0, 10)}`;
   return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "add-line", target: id, group_id: group.id, name, date: input.today }]));
+}
+
+/** The project's TPT rate, in percent of what goes through the GC
+ * (ADR-036). With one, the taxes line is worked out from the other
+ * lines and takes no typed cost; zero takes the rate away and the line
+ * is typed again, showing whatever was last typed on it. */
+export async function setTaxRate(input: Who & { rate: number }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  if (!isValidTaxRate(input.rate)) return { ok: false, error: `A TPT rate is a percentage from 0 to ${TAX_RATE_MAX}.`, status: 400 };
+  if ((sheet.tax?.rate ?? 0) === input.rate) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "tax-rate", amount: input.rate, date: input.today }]));
+}
+
+/** A line is paid through the general contractor, or isn't: whether
+ * TPT is worked out on its cost. */
+export async function markThroughGc(input: Who & { lineId: string; gc: boolean }): Promise<BudgetResult> {
+  const sheet = await sheetFor(input.projectFolderId);
+  if ("ok" in sheet) return sheet;
+  const line = findLine(sheet, input.lineId);
+  if (!line) return { ok: false, error: "That line isn't on this budget.", status: 404 };
+  if (line.id === TAX_LINE) return { ok: false, error: "The taxes line is the tax itself.", status: 400 };
+  if (line.gc === input.gc) return { ok: true };
+  return saved(await append(input.projectFolderId, input.authorHumanId, [{ kind: "gc", target: line.id, through_gc: input.gc, date: input.today }]));
 }

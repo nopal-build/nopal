@@ -2,6 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { letterForManager } from "../data/letterManager.server";
 import { letterForWriter } from "../data/letterWriter.server";
 import { getLetterBriefForPage, requestBrief } from "robustness-core/data/brief.server";
+import { requestOrgBrief } from "robustness-core/data/orgBrief.server";
 
 /**
  * GET  /api/letter/:fileId/brief   the letter's workings: the brief, the
@@ -25,6 +26,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
 export async function action({ request, params }: ActionFunctionArgs) {
   if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
+  // An Organization's letter (2026-12-14) is briefed by its writer, from
+  // what the Organization holds (`orgBrief.server.ts`).
+  const writer = await letterForWriter(request, params.fileId);
+  if (!(writer instanceof Response) && writer.place.kind === "org") {
+    const asked = await requestOrgBrief(writer.place, writer.file, writer.user._id);
+    if (!asked.ok) return Response.json({ error: asked.error }, { status: asked.status });
+    return Response.json({ jobId: asked.jobId }, { status: 202 });
+  }
   const got = await letterForManager(request, params.fileId);
   if (got instanceof Response) return got;
   const result = await requestBrief(got.project, got.file, got.user._id);

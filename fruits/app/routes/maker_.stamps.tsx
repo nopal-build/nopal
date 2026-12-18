@@ -45,7 +45,10 @@ import { Chip } from "stamps/Chip";
 import { Input } from "stamps/Input";
 import { Checkbox } from "stamps/Checkbox";
 import { CopyField } from "stamps/CopyField";
-import { CircleButton } from "stamps/CircleButton";
+import { InputButtonFlow } from "stamps/InputButtonFlow";
+import { CircleButton, RemoveIcon } from "stamps/CircleButton";
+import { TimeAgo } from "stamps/TimeAgo";
+import { ChipPicker } from "../components/stamps-candidates/ChipPicker";
 import { HamburgerNeqIcon } from "stamps/HamburgerNeqIcon";
 import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
@@ -56,8 +59,8 @@ import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
-import { Ledger, LedgerRow, LedgerShare } from "stamps/Ledger";
-import { ink, margin as marginText, pen } from "stamps/ink.css";
+import { Ledger, LedgerRow, LedgerShare, LedgerReach, LedgerUnder } from "stamps/Ledger";
+import { ink, margin as marginText, pen, paidInk } from "stamps/ink.css";
 import { Switch } from "stamps/Switch";
 import { Select } from "stamps/Select";
 import { Stack } from "stamps/Stack";
@@ -229,6 +232,7 @@ const NAV: NavCategory[] = [
       { id: "typography", label: "Typography" },
       { id: "spacing", label: "Spacing" },
       { id: "icons", label: "Icons" },
+      { id: "dates", label: "Dates & Times" },
     ],
   },
   { label: "Layout", sections: [{ id: "layout", label: "Layouts & Approaches" }] },
@@ -777,6 +781,66 @@ function TypographySection() {
   );
 }
 
+// ─── Dates & Times ─────────────────────────────────────────────────────────
+
+const MINUTE_MS = 60_000;
+const TIME_AGO_DEMO: { label: string; offsetMs: number }[] = [
+  { label: "20 seconds", offsetMs: 20_000 },
+  { label: "5 minutes", offsetMs: 5 * MINUTE_MS },
+  { label: "3 hours", offsetMs: 3 * 60 * MINUTE_MS },
+  { label: "1 day", offsetMs: 26 * 60 * MINUTE_MS },
+  { label: "4 days", offsetMs: 4 * 24 * 60 * MINUTE_MS },
+  { label: "2 weeks", offsetMs: 15 * 24 * 60 * MINUTE_MS },
+  { label: "2 months", offsetMs: 62 * 24 * 60 * MINUTE_MS },
+  { label: "over 3 months: the date", offsetMs: 120 * 24 * 60 * MINUTE_MS },
+];
+
+function DatesSection() {
+  return (
+    <Section id="dates" title="Dates & Times">
+      <Stack gap={8}>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          How Nopal says when something happened. One phrase everywhere, so a
+          reader learns it once.
+        </p>
+
+        <Stack gap={4}>
+          <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
+            Time ago — TimeAgo
+          </div>
+          <Surface className={sprinkles({ p: 4 })}>
+            <Stack gap={3}>
+              <Grid gap={3} minColumnWidth={180}>
+                {TIME_AGO_DEMO.map(({ label, offsetMs }) => (
+                  <Stack key={label} gap={1}>
+                    <span className={textSize.sm} style={{ color: semanticColors.textPrimary }}>
+                      <TimeAgo date={Date.now() - offsetMs} />
+                    </span>
+                    <SpecimenCaption>{label}</SpecimenCaption>
+                  </Stack>
+                ))}
+              </Grid>
+              <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "560px", margin: 0 }}>
+                <Code>TimeAgo</Code> from <Code>stamps/TimeAgo</Code> — Nopal's
+                standard way to say when: time ago in words until it is more
+                than three months old, then the date itself ("Sep 2, 2026").
+                Hover any of them for the exact moment, <Code>YYYY/MM/DD HH:mm:ss</Code>{" "}
+                in the reader's timezone. A <Code>{"<time>"}</Code> element that
+                keeps itself current once a minute. The server and the first
+                render draw the plain date and the phrase takes over in the
+                browser, so there's no hydration mismatch. The pure halves are
+                exported too: <Code>timeAgo(date, now)</Code> for the words and{" "}
+                <Code>formatTimestamp(date)</Code> for the exact form. Used by a
+                letter's send line ("Sent v2 to Nopal → Leadership 3 hours ago").
+              </p>
+            </Stack>
+          </Surface>
+        </Stack>
+      </Stack>
+    </Section>
+  );
+}
+
 // ─── Spacing ───────────────────────────────────────────────────────────────
 
 const SPACE_SCALE: Array<{ token: string; rem: string; px: number }> = [
@@ -955,6 +1019,26 @@ function IconsSection() {
               <LabeledCard label="MoreIcon — stamps/MoreMenu">
                 An oversized "•••" — MoreMenu's default trigger glyph,
                 bigger and bolder than a typed ellipsis character.
+              </LabeledCard>
+            </Stack>
+          </Surface>
+
+          <Surface className={sprinkles({ p: 5 })}>
+            <Stack gap={3}>
+              <Cluster gap={3}>
+                <CircleButton variant="quietRed" size={28} aria-label="Remove (quietRed, decorative)">
+                  <RemoveIcon />
+                </CircleButton>
+                <CircleButton variant="red" size={28} aria-label="Remove (red, decorative)">
+                  <RemoveIcon />
+                </CircleButton>
+              </Cluster>
+              <LabeledCard label="RemoveIcon — stamps/CircleButton">
+                A plain "×" in <Code>currentColor</Code>. Hover each:{" "}
+                <Code>variant="quietRed"</Code> (left) stays subtle until
+                it's reached for, then turns red, for a remove that sits in
+                a list row (the Org page's Guides);{" "}
+                <Code>variant="red"</Code> (right) is red at rest too.
               </LabeledCard>
             </Stack>
           </Surface>
@@ -1510,6 +1594,42 @@ function FormInputsSection() {
 
         <Stack gap={3}>
           <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
+            InputButtonFlow
+          </div>
+          <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+            <Code>InputButtonFlow</Code> from <Code>stamps/InputButtonFlow</Code>:
+            a button that becomes the field it asks for. At rest it's a
+            compact green button; press it and the same <Code>{"<textarea>"}</Code>{" "}
+            element becomes a text field in exactly the button's box, with
+            a small green check positioned absolutely just off its right
+            edge. As the text outgrows it, the field grows over the page
+            (nothing moves): leftward until it's <Code>maxWidth</Code>{" "}
+            wide (240px by default) or 8px from the window's left edge,
+            whichever comes first, then downward, wrapping. A <Code>fieldLabel</Code>{" "}
+            slides up out of the field as it opens, small, green and bold.
+            A plain × slides out from behind the check to cancel (red on
+            hover), and a half-typed field fades back when you click away.
+            Enter or the check calls <Code>onSubmit(value)</Code>; Escape, or
+            leaving it empty, folds it back. Return <Code>false</Code> from{" "}
+            <Code>onSubmit</Code> to stay open (e.g. the save failed); a
+            promise keeps it busy until it settles. For a quick one-field
+            create, like New website on the Org page, where a modal would be
+            too much.
+          </p>
+          <InputButtonFlowDemo />
+          <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+            <Code>{'variant="secondary"'}</Code>: outlined with no fill, like
+            the <Code>outline</Code> button, for a create action beside a more
+            important one (New website, next to New letter).
+          </p>
+          <Cluster gap={2} align="center">
+            <InputButtonFlow label="New website" variant="secondary" fieldLabel="Name" placeholder="..." confirmLabel="Create website" onSubmit={() => {}} />
+          </Cluster>
+          <SpecimenCaption>{'<InputButtonFlow label="New website" fieldLabel="Name" placeholder="..." onSubmit={(name) => create(name)} />'}</SpecimenCaption>
+        </Stack>
+
+        <Stack gap={3}>
+          <div className={groupLabelClass} style={{ color: semanticColors.textBrand }}>
             Select
           </div>
           <p className={textSize.xs} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
@@ -1575,6 +1695,31 @@ function FormInputsSection() {
         </Stack>
       </Stack>
     </Section>
+  );
+}
+
+function InputButtonFlowDemo() {
+  const [made, setMade] = useState<string[]>([]);
+  return (
+    <Stack gap={2}>
+      <Cluster gap={2} align="center">
+        <InputButtonFlow
+          label="New website"
+          fieldLabel="Name"
+          placeholder="..."
+          confirmLabel="Create website"
+          onSubmit={async (name) => {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            setMade((m) => [...m, name]);
+          }}
+        />
+      </Cluster>
+      {made.length > 0 && (
+        <span className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
+          Made: {made.join(", ")}
+        </span>
+      )}
+    </Stack>
   );
 }
 
@@ -2108,7 +2253,7 @@ function SearchCollectionDemo() {
 
 function SwitchDemo() {
   const [on, setOn] = useState(true);
-  return <Switch checked={on} onChange={setOn} label="Full cost of the home" />;
+  return <Switch checked={on} onChange={setOn} label="Show the fine print" />;
 }
 
 function CollectionsSection() {
@@ -2164,7 +2309,9 @@ function CollectionsSection() {
           own handwriting and <Code>margin</Code> a small typed line code
           worked out. Never put a worked-out figure in the pen.{" "}
           <Code>LedgerShare</Code> wraps a row and draws its share of the
-          largest figure behind it, against the right edge; give it the
+          largest figure behind it, against the right edge (and, with{" "}
+          <Code>spent</Code>, a darker layer over it for how much of that
+          is used up, a step darker again with <Code>done</Code>); give it the
           shares of the rows above and below and the ends curve into each
           other.
         </p>
@@ -2202,7 +2349,7 @@ function CollectionsSection() {
         </Surface>
         <SpecimenCaption>{'<Ledger columns={["10ch", "10ch", "5ch", "10ch"]}><LedgerRow name="Taxes" figures={[{ label: "yay!", value: "$24,000" }, …]} /></Ledger>'}</SpecimenCaption>
         <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
-          {(["guess", "estimate", "invoice", "paid"] as const).map((basis) => (
+          {(["guess", "estimate", "invoice"] as const).map((basis) => (
             <span key={basis} className={ink({ basis })}>
               {basis}
             </span>
@@ -2210,12 +2357,63 @@ function CollectionsSection() {
         </Cluster>
         <SpecimenCaption>{'<span className={ink({ basis: "invoice" })}>$41,000</span>'}</SpecimenCaption>
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          Colour marks what still needs work: a guess and an estimate. An
+          invoice is known and takes the page's own ink.{" "}
+          <Code>paidInk</Code> is for money that has moved: Nopal's green
+          two rungs darker by day (cactus 700) and a rung paler at night
+          (cactus 200), so it is the brand's green and not a link. Use{" "}
+          <Code>paidInk</Code>, not the rungs.
+        </p>
+        <Cluster gap={3} className={sprinkles({ fontFamily: "mono" })}>
+          <span className={paidInk}>$35,000 paid</span>
+        </Cluster>
+        <SpecimenCaption>{'<span className={paidInk}>$35,000</span>'}</SpecimenCaption>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "520px" }}>
+          <Ledger columns={["10ch"]} label="Shares, with what is spent">
+            <LedgerShare share={0.9} after={0.6} spent={0.45} spentAfter={0.6}>
+              <LedgerRow name="Half spent" figures={[{ value: "$90,000" }]} />
+            </LedgerShare>
+            <LedgerShare share={0.6} before={0.9} after={0.3} spent={0.6} spentBefore={0.45} spentAfter={0.4} done>
+              <LedgerRow name="Done" figures={[{ value: "$60,000" }]} />
+            </LedgerShare>
+            <LedgerShare share={0.3} before={0.6} spent={0.4} spentBefore={0.6}>
+              <LedgerRow name="Over" figures={[{ value: "$30,000" }]} />
+            </LedgerShare>
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<LedgerShare share={0.6} spent={0.6} done>…</LedgerShare>'}</SpecimenCaption>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "640px" }}>
+          <Ledger columns={["12ch", "18ch", "12ch"]} label="A figure with its reach">
+            <LedgerRow tone="head" name="" figures={[{ align: "center", value: "yay!" }, { align: "center", value: "cost" }, { align: "center", value: "oops" }]} />
+            <LedgerRow
+              name="a figure that could land either side"
+              figures={[
+                { align: "center", label: "yay!", value: "$60,775" },
+                {
+                  align: "center",
+                  value: (
+                    <LedgerReach>
+                      <LedgerUnder note="85%">$71,500</LedgerUnder>
+                    </LedgerReach>
+                  ),
+                },
+                { align: "center", label: "oops", value: "$82,225" },
+              ]}
+            />
+            <LedgerRow
+              name="a figure that is certain: no reach"
+              figures={[{ align: "center", label: "yay!", value: "$9,000" }, { align: "center", value: <LedgerUnder note="100%">$9,000</LedgerUnder> }, { align: "center", label: "oops", value: "$9,000" }]}
+            />
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<LedgerReach><LedgerUnder note="85%">$71,500</LedgerUnder></LedgerReach>, in a figure with align: "center"'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
           taking effect as it is flipped. A <Code>Checkbox</Code> is a choice
           saved with a form; a row of <Code>Chip</Code>s picks one of several.
         </p>
         <SwitchDemo />
-        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Full cost of the home" />'}</SpecimenCaption>
+        <SpecimenCaption>{'<Switch checked={on} onChange={setOn} label="Show the fine print" />'}</SpecimenCaption>
       </Stack>
     </Section>
   );
@@ -2237,6 +2435,22 @@ type DemoSlopeKey = (typeof DEMO_SLOPE)[number]["key"];
 
 const DEMO_TABS = ["efforts", "photos", "files", "costs", "logbook"] as const;
 
+function ChipPickerDemo() {
+  const options = [
+    { key: "org", label: "Nopal" },
+    { key: "lead", label: "Nopal → Leadership" },
+    { key: "ops", label: "Nopal → Ops" },
+    { key: "crouch-clients", label: "Crouch Casita: the clients" },
+    { key: "crouch-team", label: "Crouch Casita: the team" },
+  ];
+  const [value, setValue] = useState("lead");
+  return (
+    <span className={textSize.sm} style={{ display: "inline-flex", alignItems: "center", gap: 5, color: semanticColors.textSubtle }}>
+      Sent v2 to <ChipPicker options={options} value={value} onPick={setValue} label="Who this letter is for" /> <TimeAgo date={Date.now() - 3 * 60 * MINUTE_MS} />
+    </span>
+  );
+}
+
 function CandidatesSection() {
   const [full, setFull] = useState<DemoSlopeKey | null>(null);
   const [compact, setCompact] = useState<DemoSlopeKey | null>("uphill");
@@ -2256,6 +2470,15 @@ function CandidatesSection() {
           its CSS rewritten in vanilla-extract, and one that doesn't is
           deleted.
         </p>
+
+        <Stack gap={3}>
+          <SpecimenCaption>
+            ChipPicker: a choice made inside a sentence. The current choice is a Chip with a caret; clicking it opens a popover holding a
+            SearchCollection of the options, filtered as you type (MoreMenu does the popover, so it flips to fit). The letter page's send line
+            uses it for who a letter goes to.
+          </SpecimenCaption>
+          <ChipPickerDemo />
+        </Stack>
 
         <Stack gap={3}>
           <SpecimenCaption>SlopeGauge: a slope set by tapping a word (the Steep-o-meter wraps it)</SpecimenCaption>
@@ -2285,6 +2508,8 @@ function CandidatesSection() {
               description="A pack whose letter comes and goes"
               height={160}
             />
+            {/* The pennant: something worked out by code wants a look. Not mail. */}
+            <Pack letterWaiting={false} pennantUp onOpen={() => {}} label={<span className={textSize.xs}>Mail</span>} description="Pack. No letter waiting. Something on the budget wants a look." />
           </Cluster>
         </Stack>
 
@@ -2385,6 +2610,7 @@ export default function MakerStamps() {
             <TypographySection />
             <SpacingSection />
             <IconsSection />
+            <DatesSection />
 
             <LayoutSection />
 

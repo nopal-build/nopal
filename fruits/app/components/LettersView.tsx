@@ -46,7 +46,7 @@ import { LETTER_SHRED } from "./letterWords";
  * the link is on) what became of its PDF, and the first name of who a
  * housed letter is from (optional, so a caller without it still draws a
  * row). */
-export type LetterTabRow = LetterRow & { pdf: LetterPdfState | null; from?: string | null; writes: boolean; /** The viewer wrote it themself (`isOwnLetter`). */ own?: boolean };
+export type LetterTabRow = LetterRow & { pdf: LetterPdfState | null; from?: string | null; writes: boolean; /** The viewer wrote it themself (`isOwnLetter`). */ own?: boolean; /** Where it went, as a person reads it, for a house beyond the project's two sides (`houseNames`). */ toLabel?: string | null };
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export const LETTER_TO_TEAM_NOTE = "Your letter goes to the team. Say what's on your mind first, and an outline comes back to write from.";
@@ -71,9 +71,9 @@ export function envelopeFromLine(row: Pick<LetterTabRow, "houses" | "from" | "ow
 }
 /** Where it went (or, for a draft, is going). A letter from before
  * houses went to everyone. */
-export function envelopeToLine(row: Pick<LetterTabRow, "houses" | "toHouse" | "sentDate">): string | null {
+export function envelopeToLine(row: Pick<LetterTabRow, "houses" | "toHouse" | "sentDate" | "toLabel">): string | null {
   const house = row.houses?.toHouse ?? row.toHouse;
-  if (house) return `To ${HOUSE_LABEL[house]}`;
+  if (house) return `To ${row.toLabel || houseLabel(house)}`;
   return row.sentDate ? LETTER_TO_EVERYONE : null;
 }
 /** Under a stack of more than one: how many letters and who wrote them.
@@ -107,6 +107,8 @@ export const LETTER_START = "Start the letter";
 export const LETTER_PURPOSE_HINT_PLAIN = "A sentence or three, in your words: what the letter is about, what it has to settle, and for whom. It goes into the project's record as yours, today.";
 export const LETTER_FOR_ASK = "Who is it for?";
 export const LETTER_FOR_LABEL: Record<House, string> = { clients: "The clients", guides: "The team" };
+/** One house a new letter may be for: a stored key and how it reads. */
+export type HouseOption = { key: string; label: string };
 
 /** The PDF line a manager reads under a shared file. Plain words; the
  * reason is the worker's own. */
@@ -134,8 +136,8 @@ import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { HOUSE_LABEL, HOUSE_NOT_CHOSEN, type House } from "robustness-core/data/letterHouses";
-import { Checkbox } from "stamps/Checkbox";
+import { houseLabel, HOUSE_NOT_CHOSEN, type House } from "robustness-core/data/letterHouses";
+import { Select } from "stamps/Select";
 import { ShareLinkControl } from "./ShareLinkControl";
 import { dayLabel } from "./dayLabel";
 import { BRIEF_RUN_NOTE } from "./LetterBrief";
@@ -162,6 +164,9 @@ export function LettersView({
   writes,
   asClient = false,
   asksHouse = false,
+  sides = ["clients", "guides"],
+  ownHouses,
+  otherHouses = [],
   startFrom = null,
   onChanged,
 }: {
@@ -178,8 +183,17 @@ export function LettersView({
   writes: boolean;
   /** The viewer is a client: the form asks a title and nothing else. */
   asClient?: boolean;
-  /** The project has clients, so a new letter says who it is for. */
+  /** A new letter says who it is for: the project has clients, or
+   * houses beyond it (`otherHouses`) to pick from. */
   asksHouse?: boolean;
+  /** The project's own sides on offer: the clients only when it has some. */
+  sides?: readonly House[];
+  /** The project's own houses, labelled (`ownProjectChoices`: the whole
+   * project, "→ Clients", "→ Team"); when given, used instead of `sides`. */
+  ownHouses?: readonly HouseOption[];
+  /** Houses beyond the project a Guide may write to: its Organization and
+   * the teams in it (`projectOrgChoices`). */
+  otherHouses?: readonly HouseOption[];
   /** Arrived from "Write a letter from this" on a letter's page: the
    * letter the viewer kept a talk-through of (the project page's loader
    * has checked it is theirs to start from). The form opens by itself. */
@@ -240,7 +254,7 @@ export function LettersView({
   const [from, setFrom] = useState<LetterStartFrom | null>(startFrom ?? null);
 
   /** An empty letter with a title and a purpose, opened in the editor. */
-  const create = async (name: string, purpose: string, withBrief: boolean, to: House | null) => {
+  const create = async (name: string, purpose: string, withBrief: boolean, to: string | null) => {
     const form = new FormData();
     form.append("name", name);
     form.append("purpose", purpose);
@@ -304,6 +318,7 @@ export function LettersView({
             setFrom(null);
           }}
           asksHouse={asksHouse && !asClient}
+          houses={[...(ownHouses ?? sides.map((side) => ({ key: side, label: LETTER_FOR_LABEL[side] }))), ...otherHouses]}
           asClient={asClient}
           startFrom={from}
           onStart={(name, purpose, withBrief, to) => void create(name, purpose, withBrief, to)}
@@ -356,8 +371,8 @@ export function LettersView({
  * team (Austin, 2026-11-05: "when you sit down to write a letter, it's:
  * what is it, what's the title, why are you writing it, and who are you
  * writing it to"). All are required: a letter starts with what it is for
- * and where it is going. Nothing is picked for them, and on a project
- * with no clients the question isn't asked. Then the guide picks: write
+ * and where it is going. Who it is for is a dropdown that starts on the
+ * project itself (2026-12-14), with its Organization and teams below. Then the guide picks: write
  * the brief first (a model run), or go straight to the letter and run
  * nothing (Austin, 2026-11-03). */
 export function NewLetterModal({
@@ -365,6 +380,10 @@ export function NewLetterModal({
   busy,
   error,
   asksHouse = false,
+  houses = [
+    { key: "clients", label: LETTER_FOR_LABEL.clients },
+    { key: "guides", label: LETTER_FOR_LABEL.guides },
+  ],
   asClient = false,
   startFrom = null,
   onClose,
@@ -373,8 +392,10 @@ export function NewLetterModal({
   open: boolean;
   busy: boolean;
   error: string | null;
-  /** The project has clients, so the form asks who the letter is for. */
+  /** The form asks who the letter is for. */
   asksHouse?: boolean;
+  /** What it may be for: the project's sides, then any house beyond it. */
+  houses?: readonly HouseOption[];
   /** A client's letter: a title, and it goes to the team. No purpose
    * line (it feeds the brief, which a client doesn't get), no house to
    * pick, no brief to choose (Austin, 2026-11-05). */
@@ -384,16 +405,20 @@ export function NewLetterModal({
    * since the letter they read stands where a brief would. */
   startFrom?: LetterStartFrom | null;
   onClose: () => void;
-  onStart: (name: string, purpose: string, withBrief: boolean, to: House | null) => void;
+  onStart: (name: string, purpose: string, withBrief: boolean, to: string | null) => void;
 }) {
-  const [to, setTo] = useState<House | null>(null);
+  // Starts on the project itself (2026-12-14): its first side, the
+  // clients when it has some, else the team. The Organization and its
+  // teams are further down the list.
+  const defaultTo = houses[0]?.key ?? null;
+  const [to, setTo] = useState<string | null>(defaultTo);
   const [unpicked, setUnpicked] = useState(false);
   // A client's letter has nowhere to pick: it goes to the team.
   const picksHouse = asksHouse && !asClient;
-  // A form opened again starts with nothing picked.
+  // A form opened again starts on the default.
   useEffect(() => {
     if (!open) {
-      setTo(null);
+      setTo(defaultTo);
       setUnpicked(false);
     }
   }, [open]);
@@ -439,22 +464,17 @@ export function NewLetterModal({
               <legend className={`${textSize.base} ${sprinkles({ fontWeight: "semibold" })}`} style={{ padding: 0, marginBottom: 8 }}>
                 {LETTER_FOR_ASK}
               </legend>
-              <Cluster gap={5}>
-                {(["clients", "guides"] as const).map((house) => (
-                  <Checkbox
-                    key={house}
-                    variant="radio"
-                    name="to"
-                    label={LETTER_FOR_LABEL[house]}
-                    checked={to === house}
-                    onChange={() => {
-                      setTo(house);
-                      setUnpicked(false);
-                    }}
-                    disabled={busy}
-                  />
-                ))}
-              </Cluster>
+              <Select
+                label={LETTER_FOR_ASK}
+                hideLabel
+                name="to"
+                value={to ?? ""}
+                onChange={(e) => {
+                  setTo(e.target.value || null);
+                  setUnpicked(false);
+                }}
+                options={houses.map((house) => ({ value: house.key, label: house.label }))}
+              />
               {unpicked && (
                 <p className={textSize.sm} style={{ margin: "8px 0 0", color: semanticColors.textDanger }} role="alert">
                   {HOUSE_NOT_CHOSEN}

@@ -18,8 +18,11 @@ import { saveTalkDraft, sendTalkThrough } from "robustness-core/data/outline.ser
  */
 export async function action({ request, params }: ActionFunctionArgs) {
   if (request.method !== "POST" && request.method !== "PUT") return Response.json({ error: "Method not allowed" }, { status: 405 });
-  const got = await letterForWriter(request, params.fileId);
-  if (got instanceof Response) return got;
+  const found = await letterForWriter(request, params.fileId);
+  if (found instanceof Response) return found;
+  // Its words land on a project's record: an Organization's letter has none.
+  if (!found.project) return Response.json({ error: "Not found" }, { status: 404 });
+  const got = { ...found, project: found.project };
   const body = (await request.json().catch(() => ({}))) as { draft?: unknown; text?: unknown };
 
   if (request.method === "PUT") {

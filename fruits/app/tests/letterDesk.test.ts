@@ -81,7 +81,9 @@ vi.mock("robustness-core/data/projectSharing.server", async (importOriginal) => 
 });
 vi.mock("robustness-core/data/organizations.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/organizations.server")>();
-  return { ...actual, getOrganizationMembers: vi.fn(async () => []) };
+  // The Organization's own row (its name and teams) is read for who a
+  // letter may be addressed to (2026-12-14); no database in a test.
+  return { ...actual, getOrganization: vi.fn(async () => ({ _id: "nopal", name: "Nopal", created_at: "2026-01-01T00:00:00Z", teams: [] })), getOrganizationMembers: vi.fn(async () => []) };
 });
 vi.mock("robustness-core/data/brief.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("robustness-core/data/brief.server")>();
@@ -226,7 +228,8 @@ describe("the workflow leads to the desk and names the Vault nowhere", () => {
     for (const file of ["components/LettersView.tsx", "components/LetterReflection.tsx", "components/LetterDesk.tsx", "components/LetterWriting.tsx", "components/LetterBrief.tsx", "components/ProjectMailbox.tsx", "routes/public.letter.$fileId.tsx", "routes/newspaper.$folderId_.letter.$fileId.tsx"]) {
       expect(app(file), file).not.toMatch(/\/vault\?file=|openInVault/);
     }
-    expect(app("routes/public.letter.$fileId.tsx")).toContain("writeAt: letterDeskPath(mine.project._id, mine.file._id)");
+    // A project's letter is written at its project's desk; an Organization's at the Org page's (2026-12-14).
+    expect(app("routes/public.letter.$fileId.tsx")).toContain("const writeAt = mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);");
   });
 
   it("the Vault is the back room: it still mounts the same writing component, and both places give the editor a key made of the letter and its last save", () => {

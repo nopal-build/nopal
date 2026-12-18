@@ -26,15 +26,22 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   createFileRef,
+  createVaultFolder,
+  ensureVaultRootFolders,
   getFileRefById,
   getFolderAncestry,
   getFolderById,
   listFolderChildren,
   resolveDailyLogsFolder,
   updateFileRef,
+  validateFolderTypeForParent,
   type FileRef,
   type VaultFolder,
 } from "./vault.server";
+import { query, formatRecord } from "./generic.server";
+import { NOPAL_ORGANIZATION_ID } from "./organizations.server";
+import { getProjectStatus } from "./projectStatus.server";
+import type { Human } from "./humans.server";
 import { splitFrontmatter } from "./project.types";
 import { canActAsProjectOwner } from "./projectSharing.server";
 import { getDailyLogCardsForDates } from "./dailyLog.server";
@@ -811,6 +818,53 @@ export async function getPrimaryWebsiteFolder(): Promise<VaultFolder | null> {
   const folder = await getFolderById(folderId);
   if (!folder || folder.folder_type !== "website" || !folder.is_folder_type_root) return null;
   return folder;
+}
+
+/** An Organization's `website` projects (the anchors only), not trashed,
+ * by name — what the Org page's Websites section lists. A website made
+ * before folders carried an `organization_id` reads as Nopal's, the same
+ * fallback `letterPlace` uses for a project. */
+export async function listOrganizationWebsites(orgId: string): Promise<VaultFolder[]> {
+  const result = await query<[VaultFolder[]]>(
+    `SELECT * FROM vault_folders WHERE folder_type = "website" AND is_folder_type_root = true AND (organization_id = $orgId OR ($unsetIsOurs AND (organization_id = NONE OR organization_id = NULL))) ORDER BY name ASC`,
+    { orgId, unsetIsOurs: orgId === NOPAL_ORGANIZATION_ID },
+  );
+  return (result?.[0] ?? []).map(formatRecord).filter((f) => getProjectStatus(f) !== "trashed");
+}
+
+export type CreateOrganizationWebsiteResult =
+  | { ok: true; folder: VaultFolder }
+  | { ok: false; error: string };
+
+/** Starts a new `website` project in the creator's own `projects` root,
+ * belonging to `orgId`. Same gates as Vault's "New folder → Website"
+ * (`validateFolderTypeForParent`: a Super, directly inside Projects);
+ * `createVaultFolder` seeds its README.md and `_site-settings.json`. */
+export async function createOrganizationWebsite(
+  creator: Pick<Human, "_id" | "role">,
+  orgId: string,
+  rawName: string,
+): Promise<CreateOrganizationWebsiteResult> {
+  const name = rawName.trim();
+  if (!name) return { ok: false, error: "Give the website a name." };
+  const roots = await ensureVaultRootFolders(creator._id);
+  const projectsRoot = roots.find((f) => f.vault_root_key === "projects" && !f.parent_folder_id);
+  if (!projectsRoot) return { ok: false, error: "Your Projects folder couldn't be found." };
+  const refusal = await validateFolderTypeForParent(projectsRoot, "website", creator.role);
+  if (refusal) return { ok: false, error: refusal };
+  const { folders: siblings } = await listFolderChildren(projectsRoot.human_id, projectsRoot._id);
+  if (siblings.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+    return { ok: false, error: `You already have a project named "${name}".` };
+  }
+  const folder = await createVaultFolder({
+    human_id: projectsRoot.human_id,
+    name,
+    parent_folder_id: projectsRoot._id,
+    folder_type: "website",
+    organization_id: orgId,
+  });
+  if (!folder) return { ok: false, error: "The website couldn't be created. Please try again." };
+  return { ok: true, folder };
 }
 
 /**

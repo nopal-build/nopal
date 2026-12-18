@@ -19,6 +19,13 @@ export function letterDeskPath(projectFolderId: string, fileId: string): string 
   return `/newspaper/${projectFolderId}/letter/${fileId}`;
 }
 
+// An Organization's desk: the Letters section at the top of the Org page
+// (2026-12-14), and where one of its letters is written.
+export const ORG_DESK_PATH = "/org";
+export function orgLetterDeskPath(fileId: string): string {
+  return `/org/letter/${fileId}`;
+}
+
 // The desk with the New letter form open, started from what the viewer
 // said about the letter `fileId` ("Write a letter from this").
 export function writeBackPath(projectFolderId: string, fileId: string): string {

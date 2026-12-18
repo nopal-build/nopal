@@ -21,8 +21,8 @@ import {
   type UploadedPicture,
 } from "robustness-core/data/letters.server";
 import { merge } from "robustness-core/data/generic.server";
-import { houseAtStart, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
-import { houseMembers } from "robustness-core/data/letterHouses.server";
+import { houseAtStart, mayStartLetter, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
+import { houseMembers, projectOrgChoices } from "robustness-core/data/letterHouses.server";
 import type { FileRef } from "robustness-core/data/vault.types";
 
 // Same cap as /api/vault/upload: markdown is stored as the record's own
@@ -126,9 +126,16 @@ export async function action({ request, params }: ActionFunctionArgs) {
     // with no clients (`houseAtStart`). Kept on the draft, and Send
     // delivers it there. A client's goes to the team, always, and the
     // form has nothing to pick.
+    // A Guide may also address the project's Organization or a team in it
+    // (2026-12-14), and only one the form was offered (`projectOrgChoices`).
     const address = asClient
       ? ({ ok: true, toHouse: "guides" } as const)
-      : houseAtStart({ projectHasClients: projectHasClients(await houseMembers(project)), asked: form.get("to") });
+      : houseAtStart({
+          projectHasClients: projectHasClients(await houseMembers(project)),
+          asked: form.get("to"),
+          // The whole project too (2026-12-15), named absolutely.
+          others: viewer.guiding ? [projectHouseKey(project._id), ...(await projectOrgChoices(project)).map((c) => c.key)] : [],
+        });
     if (!address.ok) return Response.json({ error: address.error }, { status: address.status });
     // Started from what this guide said about a letter they read (`from`,
     // that letter's id; Austin, 2026-11-06: "spending the time to sit

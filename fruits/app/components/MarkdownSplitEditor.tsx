@@ -6,11 +6,13 @@
 // analysis notes and, as a back room, letters. Its rules stay where they
 // were, in `styles/vault.css`, every one scoped to a `.vault-` class.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { splitFrontmatter, withReadmeBody } from "robustness-core/data/project.types";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { Surface } from "stamps/Surface";
+import { button } from "stamps/button.css";
 import { ActionBar, ActionBarButton, ActionBarGroup } from "stamps/ActionBar";
 import { button as actionBarButtonClass } from "stamps/actionBar.css";
 import { ExpandIcon } from "stamps/ExpandIcon";
@@ -20,6 +22,8 @@ import { insertAtSelection } from "../oxmarkdown/insertAtSelection";
 import { letterLengthLabel } from "./letterLength";
 import { useSourceScrollLink } from "./sourceScrollLink";
 import "../styles/vault.css";
+// "Add photos" wears a paper slip when it opens the photo drawer.
+import "./stamps-candidates/paperPile.css";
 
 // ─── Markdown split editor (Markdown + Preview) ─────────────────────────
 // Generic raw-Markdown/live-Preview split editor -- raw markdown source on
@@ -81,6 +85,8 @@ export function MarkdownSplitEditor({
   headerLeft,
   toolbarLeft,
   toolbarRight,
+  previewFooter,
+  photoDrawer,
   renderPreview,
   showScratchPadLink = false,
   onBodyChange,
@@ -91,7 +97,19 @@ export function MarkdownSplitEditor({
   toolbarTools,
   previewPapers,
   expandable = true,
+  saveInPreviewFooter = false,
+  toolbarInto,
 }: {
+  /** Draw the toolbar into this element (the page's own title row,
+   * 2026-12-16: the website editor puts it on the line with its
+   * breadcrumb, so the panes start higher) instead of above the panes.
+   * `null` while that element isn't on the page yet; omitted, in place. */
+  toolbarInto?: HTMLElement | null;
+  /** The Save button (without `autosave`) in the bar along the bottom of
+   * the Preview, right of `previewFooter`, instead of under the Markdown
+   * (2026-12-16: a website page's Save sits beside its Status). A narrow
+   * screen keeps it in its bottom bar either way. */
+  saveInPreviewFooter?: boolean;
   /** The button that takes the editor over the whole window. On by
    * default, for an editor that sits in a narrower page with things
    * beside it (the Vault and its file tree). A page that already gives
@@ -160,6 +178,16 @@ export function MarkdownSplitEditor({
    * actions block the old, now-unused `.vault-panel-header` file branch
    * used to render for these two file kinds. */
   toolbarRight?: ReactNode;
+  /** The page's main action, in a bar pinned to the bottom of the Preview
+   * column, right-aligned (2026-12-15: a letter's To and Send). On a
+   * narrow screen it sits in the bottom bar instead. Not drawn while reading. */
+  previewFooter?: ReactNode;
+  /** A drawer along the bottom of the screen that "Add photos" opens and
+   * closes (2026-12-15: the letter's photo picker). Handed the editor's
+   * insert, the file picker, the live body and a way to close itself.
+   * Without it, "Add photos" opens the picture papers (`previewPapers`)
+   * or the file picker, as before. */
+  photoDrawer?: (ctx: { insert: (markdown: string[]) => void; upload: () => void; body: string; close: () => void }) => ReactNode;
   /** Renders the live-preview pane's own body from the current raw
    * Markdown `body` -- the website editor wraps it in `WebsitePageContent`
    * with the full website directive registry so it matches the real
@@ -243,10 +271,37 @@ export function MarkdownSplitEditor({
     },
     [onInsertFiles, editable, insertTexts],
   );
+  // The photo drawer, when the caller gives one: "Add photos" toggles it.
+  const [photosOpen, setPhotosOpen] = useState(false);
+  const hasPhotoDrawer = !!photoDrawer;
   const openAddPicture = useCallback(() => {
-    if (papersPickPictures) setPicturesAsked((n) => n + 1);
+    if (hasPhotoDrawer) setPhotosOpen((o) => !o);
+    else if (papersPickPictures) setPicturesAsked((n) => n + 1);
     else pictureInputRef.current?.click();
-  }, [papersPickPictures]);
+  }, [hasPhotoDrawer, papersPickPictures]);
+  useEffect(() => {
+    if (!photosOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPhotosOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [photosOpen]);
+  // The drawer sits on the Preview column, as wide as it (2026-12-15: a
+  // card laid on the right column): measured from the column while open.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const previewColRef = useRef<HTMLDivElement>(null);
+  const [drawerSpan, setDrawerSpan] = useState<{ left: number; width: number } | null>(null);
+  useEffect(() => {
+    if (!photosOpen) return;
+    const measure = () => {
+      const r = previewColRef.current?.getBoundingClientRect();
+      if (r) setDrawerSpan({ left: r.left, width: r.width });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [photosOpen]);
   const openFilePicker = useCallback(() => pictureInputRef.current?.click(), []);
 
   useEffect(() => {
@@ -383,14 +438,33 @@ export function MarkdownSplitEditor({
   );
 
   const saveButtonLabel = isSaving ? "Saving\u2026" : "Save";
+  const saveButton = (
+    <button
+      type="button"
+      className="vault-website-editor-save-btn"
+      onClick={handleSave}
+      disabled={!editable || !isDirty || isSaving}
+      data-editor-save
+    >
+      {saveButtonLabel}
+    </button>
+  );
+  const footerSave = saveInPreviewFooter && !autosave;
+  // The toolbar drawn into the page's own spot (`toolbarInto`), unless the
+  // editor has the whole window (expanded, or reading), where it stays put.
+  const toolbarElsewhere = toolbarInto !== undefined && !expanded && !reading;
+  const placeToolbar = (toolbar: ReactNode) => (toolbarElsewhere ? (toolbarInto ? createPortal(toolbar, toolbarInto) : null) : toolbar);
+  const hasPreviewFooter = !!previewFooter || footerSave;
   const lengthLabel = useMemo(() => (showLength ? letterLengthLabel(body) : null), [showLength, body]);
 
   return (
     <div
+      ref={rootRef}
       className={`vault-website-editor${expanded || reading ? " vault-website-editor--expanded" : ""}`}
       style={reading ? { display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}
     >
-      <div className="vault-website-editor-toolbar">
+      {placeToolbar(
+      <div className="vault-website-editor-toolbar" data-toolbar-elsewhere={toolbarElsewhere ? "" : undefined}>
         {!reading && headerLeft}
         <div className="vault-website-editor-toolbar-actions">
           {!reading && toolbarLeft}
@@ -461,7 +535,8 @@ export function MarkdownSplitEditor({
           {toolbarTools?.({ body, updateBody: setBody, previewElement: () => previewBodyRef.current, setReading })}
           {!reading && toolbarRight}
         </div>
-      </div>
+      </div>,
+      )}
 
       <div
         className="vault-website-editor-panes"
@@ -523,16 +598,7 @@ export function MarkdownSplitEditor({
                 {lengthLabel}
               </span>
             )}
-            {!autosave && (
-              <button
-                type="button"
-                className="vault-website-editor-save-btn"
-                onClick={handleSave}
-                disabled={!editable || !isDirty || isSaving}
-              >
-                {saveButtonLabel}
-              </button>
-            )}
+            {!autosave && !saveInPreviewFooter && saveButton}
             {onInsertFiles && editable && (
               <>
                 <input
@@ -547,7 +613,14 @@ export function MarkdownSplitEditor({
                     void insertFiles(files);
                   }}
                 />
-                <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false}>
+                <button
+                  type="button"
+                  className={hasPhotoDrawer ? "paper-pile__slip" : "vault-toolbar-btn"}
+                  aria-pressed={hasPhotoDrawer ? photosOpen : undefined}
+                  onClick={openAddPicture}
+                  disabled={insertStatus?.startsWith("Adding") ?? false}
+                  data-add-photos
+                >
                   Add photos
                 </button>
                 {insertStatus && (
@@ -561,7 +634,10 @@ export function MarkdownSplitEditor({
         </div>
 
         <div
+          ref={previewColRef}
           className="vault-website-editor-preview"
+          // The footer joins the Preview's bottom edge (`vault.css`).
+          data-has-footer={!reading && hasPreviewFooter && !isMobile ? "" : undefined}
           style={reading ? { display: "flex", flexDirection: "column" } : papersOverMarkdown ? { display: "block", alignSelf: "stretch" } : undefined}
         >
           {!reading && (typeof previewPapers === "function" ? previewPapers({ insert: insertTexts, upload: openFilePicker, asked: picturesAsked, body }) : previewPapers)}
@@ -608,10 +684,25 @@ export function MarkdownSplitEditor({
               )}
             </div>
           </Surface>
+          {!reading && hasPreviewFooter && !isMobile && (
+            <div className="vault-website-editor-preview-footer" data-preview-footer>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
+                {previewFooter}
+                {footerSave && saveButton}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="vault-website-editor-mobile-bar" style={reading ? { display: "none" } : undefined}>
+        {/* The main action on a narrow screen: its own row of the bottom
+            bar, right-aligned, above the Preview/Markdown switch. */}
+        {!reading && previewFooter && isMobile && (
+          <div className="vault-website-editor-mobile-footer" data-preview-footer>
+            {previewFooter}
+          </div>
+        )}
         <ActionBarGroup>
           <ActionBarButton
             active={mobileView === "preview"}
@@ -636,7 +727,13 @@ export function MarkdownSplitEditor({
           </span>
         )}
         {onInsertFiles && editable && (
-          <button type="button" className="vault-toolbar-btn" onClick={openAddPicture} disabled={insertStatus?.startsWith("Adding") ?? false}>
+          <button
+            type="button"
+            className={hasPhotoDrawer ? "paper-pile__slip" : "vault-toolbar-btn"}
+            aria-pressed={hasPhotoDrawer ? photosOpen : undefined}
+            onClick={openAddPicture}
+            disabled={insertStatus?.startsWith("Adding") ?? false}
+          >
             Add photos
           </button>
         )}
@@ -651,6 +748,30 @@ export function MarkdownSplitEditor({
           </button>
         )}
       </div>
+
+      {/* The photo drawer: a card laid on the Preview column at the bottom
+          of the screen, as wide as the column, over its footer while open.
+          Its own ✕, "Add photos" again, or Escape put it away. */}
+      {photoDrawer && photosOpen && !reading && (
+        <section
+          className="vault-website-editor-photo-drawer"
+          style={drawerSpan && !isMobile ? { left: drawerSpan.left, right: "auto", width: drawerSpan.width } : undefined}
+          aria-label="Photos"
+          data-photo-drawer
+        >
+          <div className="vault-website-editor-photo-drawer-sheet">
+            <div className="vault-website-editor-photo-drawer-head">
+              <span className={`${textSize.sm} vault-website-editor-photo-drawer-title`}>Photos</span>
+              <button type="button" className={button({ variant: "outline", size: "compact" })} onClick={() => setPhotosOpen(false)} data-photo-drawer-close>
+                Back to Preview ✕
+              </button>
+            </div>
+            <div className="vault-website-editor-photo-drawer-body">
+              {photoDrawer({ insert: insertTexts, upload: openFilePicker, body, close: () => setPhotosOpen(false) })}
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

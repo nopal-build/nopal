@@ -78,7 +78,7 @@ function PlanCard({ plan, levels }: { plan: ProfilePlan; levels: { value: string
               Ask
             </button>
             <button type="button" className={`${link} ${textSize.xs}`} onClick={() => setChanging(false)}>
-              Never mind
+              Cancel
             </button>
           </Cluster>
         )}
@@ -126,7 +126,7 @@ function PlanCard({ plan, levels }: { plan: ProfilePlan; levels: { value: string
             )}
             {v.canCancel && (
               <button type="button" className={`${link} ${textSize.sm}`} disabled={busy} onClick={() => setConfirmCancel(true)}>
-                Cancel
+                End the plan
               </button>
             )}
           </Cluster>

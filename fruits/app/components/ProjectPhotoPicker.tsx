@@ -37,6 +37,22 @@ export function isPhotoInLetter(body: string, photoId: string): boolean {
   return body.includes(`/api/vault/view/${photoId})`);
 }
 
+/** What the picker says about where its photos come from. A project's
+ * by default; a website's pictures (2026-12-16) say so instead. */
+export type PhotoSourceWords = { from: string; looking: string; none: string; inText: string };
+export const PROJECT_PHOTO_WORDS: PhotoSourceWords = {
+  from: "From the project's photos",
+  looking: "Looking through the project's photos…",
+  none: "No photos on this project yet. Upload one from your computer.",
+  inText: PHOTO_IN_LETTER,
+};
+export const WEBSITE_PHOTO_WORDS: PhotoSourceWords = {
+  from: "From this website's pictures",
+  looking: "Looking through this website's pictures…",
+  none: "No pictures in this website yet. Upload one from your computer.",
+  inText: "On the page",
+};
+
 export function ProjectPhotoPicker({
   photos,
   loading,
@@ -44,7 +60,9 @@ export function ProjectPhotoPicker({
   body = "",
   onPick,
   onUpload,
+  words = PROJECT_PHOTO_WORDS,
 }: {
+  words?: PhotoSourceWords;
   photos: ProjectPhoto[];
   loading: boolean;
   error: string | null;
@@ -58,7 +76,7 @@ export function ProjectPhotoPicker({
   return (
     <Stack gap={3} aria-label="Add photos" data-photo-picker>
       <Cluster gap={3} align="center">
-        <span className={textSize.sm}>From the project's photos</span>
+        <span className={textSize.sm}>{words.from}</span>
         <button type="button" className="vault-toolbar-btn" onClick={onUpload}>
           Upload from your computer
         </button>
@@ -69,11 +87,11 @@ export function ProjectPhotoPicker({
         </p>
       ) : loading ? (
         <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }}>
-          Looking through the project's photos…
+          {words.looking}
         </p>
       ) : photos.length === 0 ? (
         <p className={textSize.sm} style={{ margin: 0, color: semanticColors.textSubtle }}>
-          No photos on this project yet. Upload one from your computer.
+          {words.none}
         </p>
       ) : (
         // `auto-fill`, not the Grid's own `auto-fit`: a project with two
@@ -95,7 +113,7 @@ export function ProjectPhotoPicker({
                 data-in-letter={used ? "true" : undefined}
               >
                 <img src={photo.thumb} alt={label} loading="lazy" style={{ width: "100%", aspectRatio: "1 / 1", objectFit: "cover", borderRadius: 4, opacity: used ? 0.55 : 1 }} />
-                <span className="vault-gallery-item-name">{used ? `${PHOTO_IN_LETTER} · ${label}` : label}</span>
+                <span className="vault-gallery-item-name">{used ? `${words.inText} · ${label}` : label}</span>
               </button>
             );
           })}

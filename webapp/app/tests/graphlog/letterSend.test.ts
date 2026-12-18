@@ -51,7 +51,8 @@ describe("the letters projection", () => {
 
   it("lives under Syncs, beside Marks, and is rebuilt by the send and by the daily sync", () => {
     expect(LETTERS_SYNC_FOLDER_NAME).toBe("Letters");
-    expect(read("letterSend.server.ts")).toContain('await follow("projection", () => syncLettersProjection(home.project));');
+    // A project's letter: an Organization's letter has no project graph (2026-12-14).
+    expect(read("letterSend.server.ts")).toContain('await follow("projection", () => syncLettersProjection(place.project));');
     const sync = read("dailyLogSync.server.ts");
     expect(sync.indexOf("await syncMarksProjection(projectFolder)")).toBeLessThan(sync.indexOf("await syncLettersProjection(projectFolder)"));
   });

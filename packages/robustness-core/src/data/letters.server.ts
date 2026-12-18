@@ -59,12 +59,12 @@
 
 import crypto from "node:crypto";
 import { isStaff, type Human } from "./humans.server";
-import { addressedTo, houseMayOpen, houseOf, housesInMailbox, housesOf, mayWriteLetter, type House, type LetterHouses, type LetterViewer } from "./letterHouses";
-import { houseMembers } from "./letterHouses.server";
+import { addressedTo, houseOf, housesInMailbox, housesOf, mayWriteLetter, type House, type HouseKey, type LetterHouses, type LetterViewer } from "./letterHouses";
+import { houseMembers, letterPlace, mayOpenSentLetter, mayWriteOrgLetter, placeIsClosed, type LetterPlace } from "./letterHouses.server";
 import { canReadFile } from "./featureAccess.server";
 import { findOwningProjectFolder, getProjectRole, type ResolvedProjectRole } from "./projectSharing.server";
 import { getProjectStatus } from "./projectStatus.server";
-import { merge } from "./generic.server";
+import { formatRecord, merge, query } from "./generic.server";
 import { splitFrontmatter } from "./project.types";
 import { rewriteViewUrls, videoFileIds, viewFileIds } from "./publicBody";
 import { resolveLoadCellGraphsInBody } from "./loadCellSensorData.server";
@@ -153,7 +153,7 @@ export type LetterRow = {
   fromHumanId: string | null;
   /** Where it is going: its house once sent, else where its draft was
    * addressed when it was started (`addressedTo`); null when neither. */
-  toHouse: House | null;
+  toHouse: HouseKey | null;
 };
 
 /** The client's copy of a letter: what was sent, when, and how many
@@ -231,33 +231,61 @@ export function contentFingerprint(file: Pick<FileRef, "content" | "content_hash
   return file.content_hash ?? crypto.createHash("sha256").update(file.content ?? "", "utf8").digest("hex");
 }
 
-/** The markdown files in the folder, newest change first. */
-export async function listLetters(project: VaultFolder): Promise<LetterRow[]> {
-  const folder = await findLettersFolder(project);
-  if (!folder) return [];
+/** One letter as a row. */
+export function letterRowOf(f: FileRef): LetterRow {
+  const sent = sentCopyOf(f);
+  return {
+    fileId: f._id,
+    name: f.name,
+    title: letterTitle(f),
+    updatedAt: f.updated_at,
+    size: f.size,
+    sharedAt: f.shared_at ?? null,
+    contentHash: contentFingerprint(f),
+    purpose: f.purpose ?? null,
+    sentDate: sent?.date ?? null,
+    firstSentAt: sent ? (f.first_sent_at ?? sent.at) : null,
+    sentCount: sent?.count ?? 0,
+    sentHash: sent?.hash ?? null,
+    editedSinceSent: letterEditedSinceSent(f),
+    houses: housesOf(f),
+    fromHumanId: f.from_human_id ?? null,
+    toHouse: addressedTo(f),
+  };
+}
+
+/** The markdown letters in a Letters folder, newest change first. */
+export async function listLettersInFolder(folder: Pick<VaultFolder, "_id">): Promise<LetterRow[]> {
   const files = await getFileRefsByFolderIds([folder._id]);
   for (const f of files) await ensureSentCopy(f);
   return files
     .filter((f) => isMarkdownFileName(f.name) && !f.archived_at)
-    .map((f) => ({
-      fileId: f._id,
-      name: f.name,
-      title: letterTitle(f),
-      updatedAt: f.updated_at,
-      size: f.size,
-      sharedAt: f.shared_at ?? null,
-      contentHash: contentFingerprint(f),
-      purpose: f.purpose ?? null,
-      sentDate: sentCopyOf(f)?.date ?? null,
-      firstSentAt: sentCopyOf(f) ? (f.first_sent_at ?? sentCopyOf(f)!.at) : null,
-      sentCount: sentCopyOf(f)?.count ?? 0,
-      sentHash: sentCopyOf(f)?.hash ?? null,
-      editedSinceSent: letterEditedSinceSent(f),
-      houses: housesOf(f),
-      fromHumanId: f.from_human_id ?? null,
-      toHouse: addressedTo(f),
-    }))
+    .map(letterRowOf)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** The markdown files in the project's Letters folder, newest change first. */
+export async function listLetters(project: VaultFolder): Promise<LetterRow[]> {
+  const folder = await findLettersFolder(project);
+  return folder ? listLettersInFolder(folder) : [];
+}
+
+/** Sent letters addressed to any of these houses, wherever they live:
+ * what reaches a project from its Organization, and what reaches an
+ * Organization or a team from anywhere (2026-12-14). Only a letter sent
+ * at least once has a `to_house` a reader is shown; a draft addressed
+ * there stays on its writer's desk. Each with where it lives. */
+export async function listLettersAddressedTo(keys: readonly string[]): Promise<{ row: LetterRow; file: FileRef; place: LetterPlace }[]> {
+  if (keys.length === 0) return [];
+  const result = await query<[FileRef[]]>(`SELECT * FROM file_refs WHERE to_house IN $keys AND sent_at != NONE AND sent_at != NULL`, { keys: [...keys] });
+  const out: { row: LetterRow; file: FileRef; place: LetterPlace }[] = [];
+  for (const f of (result?.[0] ?? []).map((r) => formatRecord(r))) {
+    if (f.archived_at || !isMarkdownFileName(f.name)) continue;
+    const place = await letterPlace(f);
+    if (!place || placeIsClosed(place)) continue;
+    out.push({ row: letterRowOf(f), file: f, place });
+  }
+  return out.sort((a, b) => b.row.updatedAt.localeCompare(a.row.updatedAt));
 }
 
 /** Who uploads, replaces and switches: a Guide on the project, or staff. */
@@ -327,15 +355,23 @@ export async function setLetterShared(
   return { ok: true, sharedAt };
 }
 
-/** The letter behind a public link, with its project, or null: not
+/** A letter found for a reader: the file, where it lives, and its
+ * project when it lives in one (null for an Organization's letter). */
+export type FoundLetter = { file: FileRef; place: LetterPlace; project: VaultFolder | null };
+
+function found(file: FileRef, place: LetterPlace): FoundLetter {
+  return { file, place, project: place.kind === "project" ? place.project : null };
+}
+
+/** The letter behind a public link, with where it lives, or null: not
  * a letter, link off, or project trashed. Checked on every public
  * request, never remembered from a render. */
-export async function resolveSharedLetter(fileId: string): Promise<{ file: FileRef; project: VaultFolder } | null> {
+export async function resolveSharedLetter(fileId: string): Promise<FoundLetter | null> {
   const file = await getFileRefById(fileId);
   if (!file || !isLetterShared(file) || file.archived_at || !isMarkdownFileName(file.name)) return null;
-  const home = await letterHome(file);
-  if (!home || getProjectStatus(home.project) === "trashed") return null;
-  return { file: await ensureSentCopy(file), project: home.project };
+  const place = await letterPlace(file);
+  if (!place || placeIsClosed(place)) return null;
+  return found(await ensureSentCopy(file), place);
 }
 
 /**
@@ -374,26 +410,32 @@ export async function ensureSentCopy(file: FileRef): Promise<FileRef> {
  * anyone's house is looked at, and reads as it always did.
  */
 export async function resolveSentLetterForHouse(fileId: string, humanId: string): Promise<{ file: FileRef; project: VaultFolder } | null> {
+  const sent = await resolveSentLetterForReader(fileId, humanId);
+  return sent?.project ? { file: sent.file, project: sent.project } : null;
+}
+
+/** A sent letter for someone it is shown to, wherever it lives
+ * (`mayOpenSentLetter`, 2026-12-14): its sender, the house it went to,
+ * and the house it came from unless it went to a team. A project's
+ * letter between its own two sides reads exactly as before. */
+export async function resolveSentLetterForReader(fileId: string, humanId: string): Promise<FoundLetter | null> {
   const sent = await resolveSentLetter(fileId);
   if (!sent) return null;
-  const role = await getProjectRole(sent.project, humanId);
-  if (!role) return null;
-  if (!houseMayOpen(sent.file, houseOf(role.role))) return null;
-  return sent;
+  return (await mayOpenSentLetter(sent.file, sent.place, humanId)) ? sent : null;
 }
 
 /** A sent letter whatever its link, for whoever the caller has already
- * let in: someone on the project (`resolveSentLetterForHouse`), or the
+ * let in: someone it is shown to (`resolveSentLetterForReader`), or the
  * worker printing it under a render pass (`letterRenderPass.server.ts`).
  * Null for a draft, a non-letter, or a trashed project. */
-export async function resolveSentLetter(fileId: string): Promise<{ file: FileRef; project: VaultFolder } | null> {
+export async function resolveSentLetter(fileId: string): Promise<FoundLetter | null> {
   const file = await getFileRefById(fileId);
   if (!file || file.archived_at || !isMarkdownFileName(file.name)) return null;
-  const home = await letterHome(file);
-  if (!home || getProjectStatus(home.project) === "trashed") return null;
+  const place = await letterPlace(file);
+  if (!place || placeIsClosed(place)) return null;
   const withCopy = await ensureSentCopy(file);
   if (!isLetterSent(withCopy)) return null;
-  return { file: withCopy, project: home.project };
+  return found(withCopy, place);
 }
 
 /** Who may read a letter's sent copy, and its files, in one place: the
@@ -403,11 +445,11 @@ export async function resolveSentLetter(fileId: string): Promise<{ file: FileRef
 export async function resolveReadableLetter(
   fileId: string,
   reader: { viewerHumanId?: string | null; rendering?: boolean },
-): Promise<{ file: FileRef; project: VaultFolder } | null> {
+): Promise<FoundLetter | null> {
   const shared = await resolveSharedLetter(fileId);
   if (shared) return shared;
   if (reader.rendering) return resolveSentLetter(fileId);
-  return reader.viewerHumanId ? resolveSentLetterForHouse(fileId, reader.viewerHumanId) : null;
+  return reader.viewerHumanId ? resolveSentLetterForReader(fileId, reader.viewerHumanId) : null;
 }
 
 /** Where the public page loads one of the letter's files from. */
@@ -433,7 +475,7 @@ export type MailLine = { fileId: string; title: string; path: string; sentDate: 
  * left behind by a letter that is gone raises nothing. Pure. */
 export function mailboxLines(
   rows: readonly Pick<LetterRow, "fileId" | "title" | "sentDate" | "sentCount" | "houses">[],
-  viewer: { humanId: string; house: House | null },
+  viewer: { humanId: string; house: House | null; keys?: ReadonlySet<string> },
   flagged: ReadonlySet<string> = new Set(),
 ): MailLine[] {
   return rows
@@ -658,14 +700,16 @@ export function letterViewerOf(humanId: string, role: Pick<ResolvedProjectRole, 
 export async function resolveLetterForWriter(
   fileId: string,
   actor: Pick<Human, "_id" | "role">,
-): Promise<{ file: FileRef; project: VaultFolder; writer: LetterWriterKind } | null> {
+): Promise<{ file: FileRef; place: LetterPlace; project: VaultFolder | null; writer: LetterWriterKind } | null> {
   const file = await getFileRefById(fileId);
   if (!file || file.archived_at || !isMarkdownFileName(file.name)) return null;
-  const home = await letterHome(file);
-  if (!home || getProjectStatus(home.project) === "trashed") return null;
-  const viewer = letterViewerOf(actor._id, await getProjectRole(home.project, actor._id));
-  if (!mayWriteLetter(viewer, file, await houseMembers(home.project))) return null;
-  return { file, project: home.project, writer: viewer.house === "clients" ? "client" : "guide" };
+  const place = await letterPlace(file);
+  if (!place || placeIsClosed(place)) return null;
+  // An Organization's letter is its starter's alone (`mayWriteOrgLetter`).
+  if (place.kind === "org") return (await mayWriteOrgLetter(file, place.orgId, actor._id)) ? { file, place, project: null, writer: "guide" } : null;
+  const viewer = letterViewerOf(actor._id, await getProjectRole(place.project, actor._id));
+  if (!mayWriteLetter(viewer, file, await houseMembers(place.project))) return null;
+  return { file, place, project: place.project, writer: viewer.house === "clients" ? "client" : "guide" };
 }
 
 /** The Vault's back room asks this before it changes a letter's file
@@ -676,7 +720,7 @@ export async function resolveLetterForWriter(
  * alone). Null for a file that is not a letter, which the Vault's own
  * rules decide. */
 export async function letterChangeRefusal(file: FileRef, actor: Pick<Human, "_id" | "role">): Promise<{ status: 403; error: string } | null> {
-  if (!isMarkdownFileName(file.name) || !(await letterHome(file))) return null;
+  if (!isMarkdownFileName(file.name) || !(await letterPlace(file))) return null;
   return (await resolveLetterForWriter(file._id, actor)) ? null : { status: 403, error: LETTER_NOT_YOURS };
 }
 
