@@ -98,6 +98,19 @@ export const GROUP_FEATURES: Record<Group, readonly Feature[]> = {
   Client: ["efforts", "letters", "photos", "files", "marks", "steepTap", "dailyLog", "feeds", "budgetSheet", "print"],
 };
 
+/** What a `project-n03` project has so far: its content to write and its
+ * people to run. It has the same four groups, but none of the tabs and
+ * tools above exist on it yet, so a group's features there are cut down
+ * to this list (`featuresForProject`) and every check that reads a
+ * feature refuses the rest. Bringing a feature over is adding it here. */
+export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people"];
+
+/** A group's features on a project of this folder type: all of them,
+ * except on a `project-n03`, which keeps only what it has so far. */
+export function featuresForProject(features: readonly Feature[], folderType: string | null | undefined): Feature[] {
+  return folderType === "project-n03" ? features.filter((f) => PROJECT_N03_FEATURES.includes(f)) : [...features];
+}
+
 /** The groups someone may give: every group for an admin; a Guide who
  * isn't one gives Client, Crafter or Observer (only an admin makes a
  * Guide, ADR-024). The server refuses the rest either way

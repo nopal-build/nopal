@@ -1,0 +1,104 @@
+/* A `kanban-garden` board (`KanbanBoard.tsx`), wherever one is shown.
+   These were the "All Projects" page's own (`gp-kanban`,
+   `guide-projects/guideProjects.css`) until a project's Kanban Garden
+   needed the same board. */
+
+/* One column per phase, horizontally scrollable so it never breaks the
+   page layout — the real mobile tradeoff a Kanban view always carries. */
+.kanban {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.kanban__column {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kanban__column-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px 8px;
+  border-bottom: 2px solid var(--color-surface-border);
+}
+.kanban__column-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 40px;
+}
+.kanban__card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kanban__card-name { font-size: 0.85rem; font-weight: 600; }
+.kanban__card-meta { font-size: 0.75rem; color: var(--color-text-subtle); }
+/* An archived card says so under its name. */
+.kanban__card-archived { align-self: flex-start; }
+.kanban__card-move {
+  margin-top: 4px;
+  align-self: flex-start;
+}
+
+/* The heading of a page that shows a board (`KanbanTitle.tsx`): its
+   title, and at the right of the page, level with it, a Guide's way to
+   the board's setup. Not in the board's box, which holds the board. */
+.kanban-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.kanban__error { color: var(--color-text-danger); }
+
+/* The board's setup (`KanbanSetup.tsx`), a page of its own: its columns
+   as a list, first to last, each a row with its tools at the right; a
+   name field in place of the row being renamed, and one under the list
+   for a new column. */
+.kanban-setup__list { list-style: none; margin: 0; padding: 0; }
+.kanban-setup__column {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-surface-border);
+}
+.kanban-setup__column:last-child { border-bottom: 1px solid var(--color-surface-border); }
+.kanban-setup__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex: 1 1 auto;
+}
+.kanban-setup__field { flex: 0 1 280px; }
+.kanban-setup__done { max-width: 280px; }
+/* The presets stand further off than the sections above them are from
+   each other: using one remakes the board's columns, a bigger thing to
+   do than anything else on the page. */
+.kanban-setup__presets { margin-top: 24px; }
+/* A preset: its name and its columns on a line, the button at the right. */
+.kanban-setup__preset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--color-surface-border);
+}
+
+@media (max-width: 700px) {
+  .kanban__column { flex-basis: 180px; }
+}

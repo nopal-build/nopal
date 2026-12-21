@@ -1,0 +1,62 @@
+/* Let the toolbar follow the backpack's actual width, including the empty square. */
+.n03-project-tools:not([hidden]) {
+  position: fixed; right: 16px; bottom: 16px; z-index: 40;
+  display: flex; align-items: flex-end; gap: 12px;
+  pointer-events: none;
+}
+.n03-project-tools > * { pointer-events: auto; }
+.n03-backpack-room { padding-bottom: 120px; }
+.n03-backpack {
+  position: relative; overflow: hidden; width: 224px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  transform-origin: bottom right;
+}
+.n03-backpack[data-n03-backpack="empty"] { width: 44px; height: 44px; box-sizing: border-box; }
+.n03-backpack[data-n03-backpack="empty"] .n03-backpack__head {
+  height: 100%; padding: 0; justify-content: center; border: 0;
+}
+.n03-backpack[data-n03-backpack="open"] {
+  display: flex; flex-direction: column;
+  width: min(336px, calc(100vw - 32px));
+  max-height: calc(100dvh - 100px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .n03-backpack[data-n03-backpack="open"] { animation: n03-backpack-open 160ms ease-out; }
+}
+@keyframes n03-backpack-open {
+  from { transform: scale(0.94); opacity: 0.5; }
+  to { transform: none; opacity: 1; }
+}
+.n03-backpack__rivet { position: absolute; right: 0; bottom: 0; pointer-events: none; }
+.n03-backpack__stitch {
+  fill: none; stroke: var(--color-surface-border); stroke-width: 1.5;
+  stroke-dasharray: 3 3.5; stroke-linecap: round;
+}
+.n03-backpack__stud { fill: none; stroke: var(--color-surface-border); stroke-width: 2; }
+.n03-backpack__dimple { fill: var(--color-surface-border); }
+.n03-backpack__head, .n03-backpack__row {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  width: 100%; box-sizing: border-box; color: inherit; cursor: pointer; text-decoration: none;
+}
+.n03-backpack__head { flex: none; border-bottom: 1px solid var(--color-surface-border); }
+.n03-backpack__head span { margin-left: auto; display: inline-flex; color: var(--color-text-subtle); }
+.n03-backpack__row { padding: 12px 24px 16px 16px; }
+.n03-backpack__head:hover, .n03-backpack__row:hover { background: var(--color-surface-inset); }
+.n03-backpack__head:focus-visible, .n03-backpack__row:focus-visible {
+  outline: 2px solid var(--color-text-brand); outline-offset: -2px;
+}
+.n03-backpack__sheet { overflow-y: auto; padding: 16px 20px 24px 16px; }
+.n03-backpack__quiet { color: var(--color-text-subtle); }
+.n03-backpack__error { color: var(--color-text-danger); }
+@media (max-width: 640px) {
+  .n03-project-tools:not([hidden]):has(.n03-backpack:not([data-n03-backpack="empty"])) {
+    flex-direction: column-reverse; gap: 8px;
+  }
+  .n03-backpack[data-n03-backpack="open"] { max-height: calc(100dvh - 148px); }
+  .n03-backpack[data-n03-backpack="small"] { width: auto; }
+  .n03-backpack[data-n03-backpack="small"] .n03-backpack__head { border: 0; padding-right: 32px; }
+  .n03-backpack__row { display: none; }
+  .n03-backpack-room { padding-bottom: 80px; }
+  .n03-backpack-room--actions { padding-bottom: 128px; }
+}

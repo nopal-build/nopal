@@ -4,6 +4,7 @@ import { getFolderById } from "robustness-core/data/vault.server";
 import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSharing.server";
 import { enqueueGraphLogJob } from "robustness-core/data/graphLogQueue.server";
 import { currentSeedRound, endSeedRound, listPacketFiles, openSeedRound } from "robustness-core/data/seedPackets.server";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 
 /**
  * POST /api/seed-round — { projectFolderId, act: "open" | "end" }
@@ -33,6 +34,9 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!folder || !(await isProjectFolder(folder)) || !(await getProjectRole(folder, user._id))?.guiding) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
+  // A `project-n03` has no seeding round yet (`startProject` opens none),
+  // and with no round open it takes no seed packets either.
+  if (isProjectN03Folder(folder)) return Response.json({ error: "Not found" }, { status: 404 });
 
   if (body.act === "open") {
     const round = await openSeedRound(folder._id, user._id);

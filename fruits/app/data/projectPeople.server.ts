@@ -24,7 +24,7 @@ import {
 import { getFolderById } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
 import { GROUPS, groupOf, type Group } from "robustness-core/data/features";
-import { isWebsiteFolder } from "robustness-core/data/vaultFolderTypes";
+import { projectPath } from "../components/projectPaths";
 import { inviteToProject } from "./projectInvites.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { getOrganizationRolesForHumans, organizationOf } from "robustness-core/data/organizations.server";
@@ -78,7 +78,7 @@ export async function peopleOnMany(
   return projects.map(({ folder, sharing }) => ({
     id: folder._id,
     name: folder.name,
-    href: isWebsiteFolder(folder) ? `/vault?folder=${folder._id}` : `/newspaper/${folder._id}`,
+    href: projectPath(folder),
     members: sharing
       .flatMap((e) => {
         const h = byId.get(e.human);

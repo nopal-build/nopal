@@ -1,0 +1,21 @@
+.n03-actions {
+  display: flex; align-items: center; gap: 4px; padding: 4px;
+  border-radius: 999px;
+  background: var(--purple);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+/* On the dark page, which is that same purple, a lighter one. */
+@media (prefers-color-scheme: dark) {
+  .n03-actions { background: var(--purple-light); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+}
+
+.n03-actions__button {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  height: 32px; padding: 0 14px; margin: 0;
+  font: inherit; font-size: 14px; font-weight: 600; line-height: 32px; white-space: nowrap;
+  color: var(--white); background: none; border: 0; border-radius: 999px; cursor: pointer;
+}
+.n03-actions__button:hover { background: rgba(255, 255, 255, 0.14); }
+.n03-actions__button:focus-visible { outline: 2px solid var(--white); outline-offset: -2px; }
+/* The key that does the same, quieter than what it does. */
+.n03-actions__key { font-weight: 400; opacity: 0.65; }
