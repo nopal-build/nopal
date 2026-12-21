@@ -13,3 +13,25 @@
 .n03-sheet > p, .n03-sheet__actions { padding: 0 var(--ox-grid, 41px); }
 .n03-sheet__quiet { color: var(--color-text-subtle); }
 .n03-sheet__error { color: var(--color-text-danger); }
+
+/* The head of the place being looked at (`PlaceHeader`): its state's mark
+   and name on the left, what can be done to it on the right. */
+.n03-place-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.n03-place-head__name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* A camp's state, drawn as the map draws its node (`CampStateIcon`). */
+.n03-state { display: inline-flex; flex: none; line-height: 0; }
+.n03-state-icon circle, .n03-state-icon path { stroke-width: 2; }
+.n03-state-icon--reached circle { fill: var(--color-text-primary); }
+.n03-state-icon--reached path { fill: none; stroke: var(--color-surface-page); stroke-linecap: round; stroke-linejoin: round; }
+.n03-state-icon--focus circle { fill: var(--color-text-brand); }
+.n03-state-icon--focus .n03-state-icon__ring { fill: none; stroke: var(--color-text-primary); }
+.n03-state-icon--upcoming circle { fill: var(--color-surface-page); stroke: var(--color-text-subtle); stroke-dasharray: 3 2.5; }
+.n03-state-icon--quest circle { fill: var(--color-text-primary); }
+/* The camp next in line, for a Guide: pressing it moves focus there. */
+.n03-state--button {
+  background: none; border: 0; padding: 2px; margin: -2px; border-radius: 999px; cursor: pointer;
+}
+.n03-state--button:hover .n03-state-icon--upcoming circle,
+.n03-state--button:focus-visible .n03-state-icon--upcoming circle { stroke: var(--color-text-brand); stroke-dasharray: none; fill: var(--color-surface-page); }
+.n03-state--button:hover, .n03-state--button:focus-visible { box-shadow: 0 0 0 2px var(--color-text-brand); outline: none; }

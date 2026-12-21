@@ -62,7 +62,9 @@ export function PlaceContent({
   cards,
   canEdit,
   newCardAsk = 0,
+  onWriting,
 }: {
+  onWriting?: (writing: boolean) => void;
   placeId: string;
   /** What the place's `camp.md` or `quest.md` says; empty when it says
    * nothing, or isn't there. */
@@ -74,6 +76,11 @@ export function PlaceContent({
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [adding, setAdding] = useState(false);
+  // Planning replaces this pane; don't discard a sheet still being written.
+  useEffect(() => {
+    onWriting?.(adding || editing !== null);
+    return () => onWriting?.(false);
+  }, [adding, editing, onWriting]);
   // Which of the two the last write came from: it is the one to close
   // once the write is done, and the one an error is about.
   const [wrote, setWrote] = useState<"sheet" | "new">("sheet");

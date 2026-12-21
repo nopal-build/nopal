@@ -1,6 +1,6 @@
 /**
  * Reading a `project-n03` project (`readProjectN03`, `projectN03.ts`) and
- * drawing its map (`mapLayout.ts`, `ProjectMap.tsx`). The project read
+ * showing its route (`ProjectMap.tsx`). The project read
  * here is O.No-OS's own test project (`test_project/`, `src/project.rs`),
  * camp for camp, with two differences: which camp is in focus is said by
  * each camp's `start` and `end`, not by a `current` in `project.md`; and
@@ -23,7 +23,6 @@ import {
   type TreeFile,
   type TreeFolder,
 } from "robustness-core/data/projectN03";
-import { COLUMN, PATH_Y, layoutMap } from "../components/project-n03/mapLayout";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
 
 const ROOT = "project";
@@ -274,63 +273,7 @@ describe("where a project opens, and finding a place in it", () => {
   });
 });
 
-describe("the map's layout", () => {
-  const layout = layoutMap(read(TEST_PROJECT));
-
-  it("camps are a column apart along one line, the one in focus a little larger", () => {
-    expect(layout.camps.map((c) => c.x - layout.camps[0].x)).toEqual([0, COLUMN, 2 * COLUMN, 3 * COLUMN, 4 * COLUMN, 5 * COLUMN]);
-    const radii = layout.camps.map((c) => c.radius);
-    expect(radii[3]).toBeGreaterThan(radii[0]);
-    expect(new Set([radii[0], radii[1], radii[2], radii[4], radii[5]]).size).toBe(1);
-  });
-
-  it("the path is walked as far as the camp in focus and not beyond", () => {
-    expect(layout.segments.map((s) => s.travelled)).toEqual([true, true, true, false, false]);
-    expect(layout.segments[0]).toMatchObject({ x1: layout.camps[0].x, x2: layout.camps[1].x });
-  });
-
-  it("side-quests hang below their camp, one under another, right of its node", () => {
-    const rails = layout.camps[2];
-    expect(rails.sideQuests.map((q) => q.sideQuest.title)).toEqual(["File layout", "Font fallback"]);
-    expect(rails.sideQuests[0].x).toBeGreaterThan(rails.x);
-    expect(rails.sideQuests[0].x).toBe(rails.sideQuests[1].x);
-    expect(rails.sideQuests[0].y).toBeGreaterThan(PATH_Y);
-    expect(rails.sideQuests[1].y).toBeGreaterThan(rails.sideQuests[0].y);
-    // Each branch starts on the path at its camp and ends at its node.
-    for (const quest of rails.sideQuests) {
-      expect(quest.branch.startsWith(`M${rails.x},${PATH_Y} `)).toBe(true);
-      expect(quest.branch.endsWith(`L${quest.x},${quest.y}`)).toBe(true);
-    }
-  });
-
-  it("a side-quest that led to a camp is joined to it; the others are not", () => {
-    const [fileLayout, fontFallback] = layout.camps[2].sideQuests;
-    expect(fileLayout.join?.startsWith(`M${fileLayout.x},${fileLayout.y} `)).toBe(true);
-    expect(fileLayout.join?.endsWith(`L${layout.camps[3].x},${PATH_Y}`)).toBe(true);
-    expect(fontFallback.join).toBeNull();
-    expect(layout.camps[1].sideQuests[0].join).toBeNull();
-  });
-
-  it("a fork back to a camp that is not further along draws no join", () => {
-    // Camp 0 says it came out of camp 1's side-quest.
-    const back = layoutMap(read({ "0-a/camp.md": camp("A", "", "from: 1/side-1\n"), "1-b/camp.md": camp("B"), "1-b/side-1-wander/quest.md": "" }));
-    expect(back.camps[1].sideQuests[0].sideQuest.ledTo).toBe("0-a");
-    expect(back.camps[1].sideQuests[0].join).toBeNull();
-  });
-
-  it("is as wide as its camps and as tall as its longest run of side-quests", () => {
-    expect(layout.width).toBe(layout.camps[5].x + COLUMN);
-    const bare = layoutMap(read({ "0-a/camp.md": camp("A", IN_FOCUS), "1-b/camp.md": camp("B") }));
-    expect(bare.width).toBe(bare.camps[1].x + COLUMN);
-    expect(bare.height).toBeGreaterThan(PATH_Y);
-    expect(layout.height).toBeGreaterThan(layout.camps[2].sideQuests[1].y);
-    expect(layout.height).toBeGreaterThan(bare.height);
-    // No camps at all: still a size, nothing on it.
-    expect(layoutMap({ camps: [] })).toMatchObject({ camps: [], segments: [] });
-  });
-});
-
-describe("the map as drawn", () => {
+describe("the live route", () => {
   function render(selectedId: string | null) {
     const element = (
       <ProjectMap project={read(TEST_PROJECT)} selectedId={selectedId} campTo={(c) => `/p?camp=${c.id}`} sideQuestTo={(id) => `/p?quest=${id}`} />
@@ -349,31 +292,30 @@ describe("the map as drawn", () => {
     expect(html).toContain('aria-label="Camp 3: Project map, in focus"');
     expect(html).toContain('aria-label="Camp 4: Sync, upcoming"');
     expect(html).toContain('aria-label="Camp 0: Base camp, reached"');
-    expect(html).toContain('aria-label="Side-quest of camp 2: File layout"');
-    expect(html).toContain("3 · in focus");
-    expect(html).toContain("4 · upcoming");
+    expect(html).toContain('aria-label="Side-quest of camp 2: File layout, led to Project map"');
+    expect(html).toContain('aria-label="Project route"');
+    expect(html).toContain("<strong>Here</strong>");
   });
 
   it("the place being looked at is marked, and only it", () => {
     const onCamp = render("3-project-map");
     expect(onCamp.match(/aria-current="true"/g)).toHaveLength(1);
     expect(onCamp).toMatch(/aria-current="true"[^>]*data-camp="3-project-map"/);
-    expect(onCamp.match(/n03-map__ring/g)).toHaveLength(1);
 
     const onQuest = render("2-rails/side-1-file-layout");
     expect(onQuest.match(/aria-current="true"/g)).toHaveLength(1);
     expect(onQuest).toMatch(/aria-current="true"[^>]*data-side-quest="2-rails\/side-1-file-layout"/);
 
+    expect(onQuest).toMatch(/data-camp="3-project-map"[^>]*>.*?<strong>Here<\/strong>/);
     expect(render(null)).not.toContain("aria-current");
   });
 
-  it("the path ahead is dashed, the camp in focus and the camps ahead drawn apart, and the fork joined", () => {
-    const html = render("3-project-map");
-    expect(html.match(/n03-map__path--ahead/g)).toHaveLength(2);
-    expect(html.match(/n03-map__node--focus/g)).toHaveLength(1);
-    expect(html.match(/n03-map__node--upcoming/g)).toHaveLength(2);
-    expect(html.match(/n03-map__node--reached/g)).toHaveLength(3);
-    expect(html.match(/data-join=/g)).toHaveLength(1);
-    expect(html).toContain('data-join="2-rails/side-1-file-layout"');
+  it("keeps branches under their camp and names the destination of a fork", () => {
+    const html = render(null);
+    expect(html).toMatch(/The rail system.*File layout.*→ Project map.*Font fallback.*data-camp="3-project-map"/);
+    expect(html.match(/n03-rail__fork/g)).toHaveLength(1);
+    expect(html.match(/data-state="focus"/g)).toHaveLength(1);
+    expect(html.match(/data-state="upcoming"/g)).toHaveLength(2);
+    expect(html.match(/data-state="reached"/g)).toHaveLength(3);
   });
 });

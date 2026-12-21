@@ -59,7 +59,7 @@ const { addKanbanGarden, findKanbanGarden, loadProjectN03 } = await import("robu
 const { listBoardColumns, listBoardPhases, listPhaseCards } = await import("robustness-core/data/guideProjectsBoard.server");
 const { KANBAN_GARDEN_FOLDER } = await import("robustness-core/data/projectN03");
 const { Backpack, BackpackGardenEntry } = await import("../components/project-n03/Backpack");
-const { BACKPACK_BOX_COUNT } = await import("../components/project-n03/backpackMock");
+
 
 function folder(_id: string, name: string, parent_folder_id: string | null, over: Partial<VaultFolder> = {}): VaultFolder {
   return {
@@ -253,14 +253,13 @@ describe("the Kanban Garden in the backpack", () => {
   const link = { href: "/project-n03/proj/garden" };
   const add = { onAdd: () => {}, busy: false, error: null };
 
-  it("its link comes first in the small box, ahead of the rows, for a Guide and for anyone else it is given to", () => {
+  it("the small box links directly to the board for everyone", () => {
     for (const canConfigure of [true, false]) {
       const html = render({ canConfigure, garden: link });
       expect(html).toMatch(/<a[^>]*data-n03-backpack-garden="link"[^>]*href="\/project-n03\/proj\/garden"/);
       expect(html).toContain("Kanban Garden");
-      expect(html.indexOf('data-n03-backpack-garden="link"')).toBeLessThan(html.indexOf("data-n03-backpack-row="));
-      // The stand-ins are as they were.
-      expect(count(html, /data-n03-backpack-row=/g)).toBe(BACKPACK_BOX_COUNT);
+      expect(html).toContain('data-n03-backpack="small"');
+      expect(count(html, /<a /g)).toBe(1);
     }
   });
 
@@ -269,7 +268,7 @@ describe("the Kanban Garden in the backpack", () => {
       const html = render({ canConfigure, defaultOpen: true, garden: link });
       expect(count(html, /data-n03-backpack-garden="link"/g)).toBe(1);
       expect(html).toContain('href="/project-n03/proj/garden"');
-      expect(html.indexOf("data-n03-backpack-garden")).toBeLessThan(html.indexOf("data-n03-backpack-item="));
+      expect(html).not.toContain("Nothing packed yet.");
       expect(html).not.toContain("Add a Kanban Garden");
     }
   });

@@ -1,7 +1,7 @@
 /**
  * Changing a `project-n03` project's map: what is allowed
  * (`projectN03.ts`), the writes that do it (`projectN03.server.ts`), and
- * what the page offers (`PlaceTools.tsx`, the map's add-camp button).
+ * what the page offers (`PlaceTools.tsx`'s place header, the route rail).
  * The database is a small one kept here, as in `projectN03Cards.test.tsx`:
  * the vault's reads and writes are stubbed over it; the rules are what is
  * under test.
@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { parse as parseYaml } from "yaml";
+import type { ReactElement } from "react";
 
 type Folder = { _id: string; name: string; parent_folder_id: string | null };
 type File = { _id: string; name: string; folder_id: string; content: string; updated_at: string; md_versions: unknown[] };
@@ -70,11 +71,13 @@ vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
   };
 });
 
-const { addCamp, addSideQuest, deletePlace, editCamp, editSideQuest, loadProjectN03, moveCamp, moveFocus } = await import(
-  "robustness-core/data/projectN03.server"
-);
+const { addCamp, addSideQuest, deletePlace, editCamp, editSideQuest, loadProjectN03, moveCamp, moveFocus, reorderCamps, setPhaseStart } =
+  await import("robustness-core/data/projectN03.server");
 const {
   campMoves,
+  canReorder,
+  nextCamp,
+  phaseRuns,
   deleteRefusal,
   findPlace,
   forkChoices,
@@ -89,9 +92,8 @@ const {
   withFields,
 } = await import("robustness-core/data/projectN03");
 const { splitFrontmatter } = await import("robustness-core/data/project.types");
-const { layoutMap } = await import("../components/project-n03/mapLayout");
-const { ProjectMap } = await import("../components/project-n03/ProjectMap");
-const { PlaceTools } = await import("../components/project-n03/PlaceTools");
+const { ProjectMap, RouteRail } = await import("../components/project-n03/ProjectMap");
+const { PlaceHeader } = await import("../components/project-n03/PlaceTools");
 
 const PROJECT = { _id: "proj", human_id: "guide1", name: "Hillside House" } as never;
 const folder = (_id: string, name: string, parent_folder_id: string): Folder => ({ _id, name, parent_folder_id });
@@ -412,56 +414,140 @@ describe("deletePlace", () => {
   });
 });
 
-describe("what the page offers", () => {
-  async function tools(placeId: string, canFocus: boolean) {
+describe("reordering, the camp next in line, and phases", () => {
+  it("camps still ahead may stand in any order among themselves; a camp that has had focus keeps its place", async () => {
     const project = await load();
-    const element = <PlaceTools project={project} place={findPlace(project, placeId)!} canFocus={canFocus} />;
-    const router = createMemoryRouter([{ path: "/", element }]);
-    return renderToStaticMarkup(<RouterProvider router={router} />);
+    expect(canReorder(project, ["orient", "design", "movein", "permits", "build"])).toBe(true);
+    expect(canReorder(project, ["orient", "movein", "design", "permits", "build"])).toBe(false);
+    expect(canReorder(project, ["orient", "design", "movein", "permits"])).toBe(false);
+    expect(canReorder(project, ["orient", "design", "movein", "movein", "build"])).toBe(false);
+  });
+
+  it("reorderCamps moves a camp any distance, renaming folders and keeping forks right", async () => {
+    expect(await reorderCamps(PROJECT, ["orient", "design", "movein", "permits", "build"])).toEqual({ ok: true });
+    expect(await path()).toEqual(["0-orient reached", "1-design focus", "2-move-in upcoming", "3-permits upcoming", "4-build upcoming"]);
+    expect((await load()).camps[1].sideQuests[1].ledTo).toBe("build");
+    expect(await reorderCamps(PROJECT, ["design", "orient", "movein", "permits", "build"])).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("the camp next in line is the one right after the last that has had focus, if it is still ahead", async () => {
+    expect(nextCamp(await load())?.id).toBe("permits");
+    stored("design-camp").content = campMd("Design", "start: 2026-09-20T09:00:00.000Z\nend: 2026-10-30T09:00:00.000Z\n");
+    expect(nextCamp(await load())?.id).toBe("permits");
+    expect(nextCamp({ camps: [] })).toBeNull();
+  });
+
+  it("a phase runs from the camp that starts it to the next one, so phases never interlace", async () => {
+    expect(await setPhaseStart(PROJECT, "design", " Design ")).toEqual({ ok: true });
+    expect(meta("design-camp")["phase-start"]).toBe("Design");
+    expect(await setPhaseStart(PROJECT, "build", "Build out")).toEqual({ ok: true });
+    expect((await addCamp(PROJECT, "Landscaping")).ok).toBe(true);
+    const project = await load();
+    expect(project.camps.map((c) => c.phase)).toEqual([null, "Design", "Design", "Build out", "Build out", "Build out"]);
+    expect(phaseRuns(project).map((run) => [run.phase, run.camps.map((c) => c.title)])).toEqual([
+      [null, ["Orient"]],
+      ["Design", ["Design", "Permits"]],
+      ["Build out", ["Build", "Move in", "Landscaping"]],
+    ]);
+  });
+
+  it("a phase that starts where it moves to goes with its camp; two of one name are still two", async () => {
+    await setPhaseStart(PROJECT, "permits", "Paperwork");
+    await setPhaseStart(PROJECT, "movein", "Paperwork");
+    expect(phaseRuns(await load()).map((run) => run.phase)).toEqual([null, "Paperwork", "Paperwork"]);
+    await reorderCamps(PROJECT, ["orient", "design", "build", "permits", "movein"]);
+    expect(phaseRuns(await load()).map((run) => [run.phase, run.camps.map((c) => c.title)])).toEqual([
+      [null, ["Orient", "Design", "Build"]],
+      ["Paperwork", ["Permits"]],
+      ["Paperwork", ["Move in"]],
+    ]);
+  });
+
+  it("a phase is renamed at its first camp, or removed there, its camps joining the phase before", async () => {
+    await setPhaseStart(PROJECT, "design", "Design");
+    await setPhaseStart(PROJECT, "build", "Build out");
+    expect(await setPhaseStart(PROJECT, "build", "Construction")).toEqual({ ok: true });
+    expect((await load()).camps.at(-1)!.phase).toBe("Construction");
+    expect(await setPhaseStart(PROJECT, "build", "  ")).toEqual({ ok: true });
+    expect(meta("build-camp")["phase-start"]).toBeUndefined();
+    expect((await load()).camps.map((c) => c.phase)).toEqual([null, "Design", "Design", "Design", "Design"]);
+    expect(await setPhaseStart(PROJECT, "roof", "Nope")).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe("what the page offers", () => {
+  const inRouter = (element: ReactElement) => renderToStaticMarkup(<RouterProvider router={createMemoryRouter([{ path: "/", element }])} />);
+  async function head(placeId: string, { canFocus = true } = {}) {
+    const project = await load();
+    return inRouter(<PlaceHeader project={project} place={findPlace(project, placeId)!} overline="" canFocus={canFocus} />);
   }
   const offered = (html: string) => [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
-  const disabled = (html: string) => [...html.matchAll(/<button[^>]*disabled=""[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
 
-  it("a camp still ahead: everything, with the moves it can't make greyed, and focus for a Guide", async () => {
-    const html = await tools("permits", true);
-    expect(offered(html)).toEqual(["Edit", "Add side-quest", "Move earlier", "Move later", "Delete", "Move focus here"]);
-    expect(disabled(html)).toEqual(["Move earlier"]);
-    expect(disabled(await tools("movein", true))).toEqual(["Move later"]);
+  it("only the next camp offers the move focus button and clickable mark", async () => {
+    const next = await head("permits");
+    expect(offered(next)).toEqual(["Move focus here"]);
+    expect(next).toContain("data-n03-focus-icon");
+    const further = await head("build");
+    expect(offered(further)).toEqual([]);
+    expect(further).not.toContain("data-n03-focus-icon");
   });
 
-  it("moving focus is not put forward to someone who isn't a Guide", async () => {
-    expect(offered(await tools("permits", false))).toEqual(["Edit", "Add side-quest", "Move earlier", "Move later", "Delete"]);
+  it("moving focus is not put forward to someone who isn't a Guide, nor on a camp that has had focus", async () => {
+    const html = await head("permits", { canFocus: false });
+    expect(offered(html)).toEqual([]);
+    expect(html).not.toContain("data-n03-focus-icon");
+    expect(offered(await head("design"))).toEqual([]);
+    expect(offered(await head("orient"))).toEqual([]);
   });
 
-  it("a camp that has had focus is renamed and branched from, and stays where it is", async () => {
-    expect(offered(await tools("design", true))).toEqual(["Edit", "Add side-quest"]);
-    expect(offered(await tools("orient", true))).toEqual(["Edit", "Add side-quest"]);
+  it("a side-quest's head has nothing to do; someone who only reads sees no tools", async () => {
+    expect(offered(await head("roof"))).toEqual([]);
+    expect(await head("permits", { canFocus: false })).not.toContain("data-n03-tools");
   });
 
-  it("a side-quest is edited or deleted", async () => {
-    expect(offered(await tools("roof", true))).toEqual(["Edit", "Delete"]);
+  it("only places headings at phase starts and leaves adding camps to the planner", async () => {
+    async function route() {
+      return inRouter(<ProjectMap project={await load()} selectedId={null} campTo={(c) => `/p?camp=${c.id}`} sideQuestTo={(id) => `/p?quest=${id}`} />);
+    }
+    expect(await route()).not.toContain("data-n03-phase");
+    await setPhaseStart(PROJECT, "permits", "Paperwork");
+    await setPhaseStart(PROJECT, "movein", "Moving");
+    const html = await route();
+    expect(html).not.toContain("Add camp");
+    expect(html.match(/data-n03-phase=/g)).toHaveLength(2);
+    expect(html).toMatch(/data-camp="design".*<h2[^>]*>Paperwork<\/h2>.*data-camp="permits".*data-camp="build".*<h2[^>]*>Moving<\/h2>.*data-camp="movein"/);
+  });
+});
+
+describe("the planner route", () => {
+  const camps = [
+    { id: "a", title: "First", phaseStart: null, sideQuests: [] },
+    { id: "b", title: "Second", phaseStart: "Build", sideQuests: [{ id: "q", title: "Branch" }] },
+  ];
+  function render(previewIds?: Set<string>) {
+    return renderToStaticMarkup(
+      <RouteRail camps={camps} stateOf={(id) => id === "a" ? "focus" : "upcoming"} selectedId="q" onSelect={vi.fn()} previewIds={previewIds}>
+        <button type="button">Sketch</button>
+      </RouteRail>,
+    );
+  }
+
+  it("uses buttons, keeps focus separate from the selected quest and puts actions last", () => {
+    const html = render();
+    expect(html).not.toContain("disabled");
+    expect(html).not.toContain("href=");
+    expect(html).toMatch(/data-camp="a".*>Here<.*aria-current="true"[^>]*data-side-quest="q".*>Sketch<\/button><\/nav>/);
+    expect(html.match(/aria-current=/g)).toHaveLength(1);
   });
 
-  it("the map ends in a button that adds a camp only for someone who writes the project", async () => {
-    const project = await load();
-    const render = (onAddCamp?: () => void) => {
-      const element = <ProjectMap project={project} selectedId={null} campTo={(c) => `/p?camp=${c.id}`} sideQuestTo={(id) => `/p?quest=${id}`} onAddCamp={onAddCamp} />;
-      return renderToStaticMarkup(<RouterProvider router={createMemoryRouter([{ path: "/", element }])} />);
-    };
-    expect(render(() => {})).toContain("data-n03-add-camp-button");
-    expect(render(() => {})).toContain("Add camp");
-    expect(render()).not.toContain("data-n03-add-camp-button");
-
-    const plain = layoutMap(project);
-    const withAdd = layoutMap(project, { addCamp: true });
-    expect(plain.addCampX).toBeNull();
-    expect(withAdd.addCampX).toBeGreaterThan(withAdd.camps.at(-1)!.x);
-    expect(withAdd.width).toBeGreaterThan(plain.width);
-    // The path runs on to the button, not yet walked.
-    expect(withAdd.segments).toHaveLength(plain.segments.length + 1);
-    expect(withAdd.segments.at(-1)).toMatchObject({ x2: withAdd.addCampX, travelled: false });
-    // With no camps at all there is still a button, and no path to it.
-    expect(layoutMap({ camps: [] }, { addCamp: true })).toMatchObject({ segments: [] });
-    expect(layoutMap({ camps: [] }, { addCamp: true }).addCampX).not.toBeNull();
+  it("disables every place even for an empty preview, marking only new camps and their branches", () => {
+    const empty = render(new Set());
+    expect(empty.match(/disabled=""/g)).toHaveLength(3);
+    expect(empty).not.toContain("aria-current");
+    expect(empty).not.toContain("data-preview");
+    const html = render(new Set(["b"]));
+    expect(html.match(/disabled=""/g)).toHaveLength(3);
+    expect(html.match(/data-preview="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/>Here<.*data-preview="true".*>Build<.*>Second<.*>New<.*data-side-quest="q".*>Branch</);
   });
 });

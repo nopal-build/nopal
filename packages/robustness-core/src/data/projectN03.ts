@@ -25,6 +25,12 @@
  * `start` alone is the camp in focus, both is a camp that had focus,
  * neither is a camp still ahead.
  *
+ * A camp may start a phase (`phase-start: Design`). The phase runs from
+ * that camp until the next camp that starts one, or the end of the path,
+ * so phases follow one another and never interlace (Gerald, 2026-12-20):
+ * phase 1 is camps 0-9, phase 2 is camps 10-19. Camps before the first
+ * phase starts are in none (`phaseRuns`).
+ *
  * `readProjectN03` reads all of that from the folders and files a project
  * holds. It reads what is there and refuses nothing: a folder or file
  * whose name doesn't fit is passed over, since the Vault lets anyone who
@@ -86,6 +92,9 @@ export type CampMeta = {
   /** When focus moved on from it. */
   end?: string | null;
 };
+
+/** The front matter field of a camp that starts a phase: its name. */
+export const PHASE_START_FIELD = "phase-start";
 
 /** A `camp.md`: its front matter, then `body`, the camp's summary. A time
  * the camp doesn't have is left out, not written empty. */
@@ -150,10 +159,26 @@ export type Camp = {
   state: CampState;
   /** The side-quest this camp came out of, if it was a fork. */
   from: SideQuestRef | null;
+  /** The name of the phase that starts at this camp, if one does. */
+  phaseStart: string | null;
+  /** The phase it is in: the one started by the nearest camp at or
+   * before it that starts one; null before the first. */
+  phase: string | null;
   /** In number order: the order they were made in. */
   cards: Card[];
   /** In number order. */
   sideQuests: SideQuest[];
+};
+
+/** Editable route fields only. New places have local `new:` ids until save.
+ * Forks use quest ids, not numbers that change as camps move. */
+export type RouteCamp = {
+  id: string;
+  title: string;
+  summary: string;
+  phaseStart: string;
+  from: string;
+  sideQuests: { id: string; title: string }[];
 };
 
 export type ProjectN03 = {
@@ -313,11 +338,20 @@ export function readProjectN03(projectFolderId: string, folders: TreeFolder[], f
       end,
       state: campState(start, end),
       from: from ? parseSideQuestRef(from) : null,
+      phaseStart: said(document?.meta[PHASE_START_FIELD]),
+      phase: null,
       cards: readCards(inside),
       sideQuests,
     });
   }
   camps.sort((a, b) => a.number - b.number);
+
+  // Each phase runs on from the camp that starts it to the next one.
+  let phase: string | null = null;
+  for (const camp of camps) {
+    phase = camp.phaseStart ?? phase;
+    camp.phase = phase;
+  }
 
   // A fork: the camp says which side-quest it came out of; the side-quest
   // is told which camp that was. A reference to nothing joins nothing.
@@ -446,6 +480,26 @@ export function canTakeFocus(camp: Camp): boolean {
   return camp.state === "upcoming";
 }
 
+/** The camp next in line for focus: the one right after the last camp
+ * that has had focus, if it is still ahead (the first camp, when none
+ * has had it). Moving focus there changes nothing about the order. */
+export function nextCamp(project: ProjectN03): Camp | null {
+  const lastWithFocus = project.camps.reduce((last, c, index) => (c.state === "upcoming" ? last : index), -1);
+  const next = project.camps[lastWithFocus + 1];
+  return next && next.state === "upcoming" ? next : null;
+}
+
+/**
+ * Whether the camps may stand in `order` (camp ids, every camp once):
+ * each camp that has had focus keeps its place, so only camps still
+ * ahead move, among the places camps still ahead hold. The same rule
+ * `campMoves` keeps one step at a time, for a camp dragged any distance.
+ */
+export function canReorder(project: ProjectN03, order: string[]): boolean {
+  if (order.length !== project.camps.length || new Set(order).size !== order.length) return false;
+  return project.camps.every((camp, index) => (camp.state === "upcoming" ? order.includes(camp.id) : order[index] === camp.id));
+}
+
 /**
  * The path, as camp ids, once focus has moved on to `campId`: that camp
  * comes to stand right after the last camp that has had focus, so the
@@ -519,6 +573,26 @@ export function forkChoices(project: ProjectN03, campId: string): { camp: Camp; 
  * that is there. */
 export function forkOf(project: ProjectN03, campId: string): SideQuest | null {
   return project.camps.flatMap((camp) => camp.sideQuests).find((sideQuest) => sideQuest.ledTo === campId) ?? null;
+}
+
+// ─── Phases ──────────────────────────────────────────────────────────────────
+
+/** A stretch of the path: a phase, from the camp that starts it to the
+ * camp before the next one that does; or the camps before the first
+ * phase (`phase: null`). */
+export type PhaseRun = { phase: string | null; camps: Camp[] };
+
+/** The path cut into its phases, in order. A phase is found by the camp
+ * that starts it, not by its name: two phases may share a name and are
+ * still two. */
+export function phaseRuns(project: ProjectN03): PhaseRun[] {
+  const runs: PhaseRun[] = [];
+  for (const camp of project.camps) {
+    const last = runs.at(-1);
+    if (last && !camp.phaseStart) last.camps.push(camp);
+    else runs.push({ phase: camp.phaseStart, camps: [camp] });
+  }
+  return runs;
 }
 
 /** Why a place can't be deleted from the page, or null if it can: a

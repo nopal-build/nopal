@@ -35,11 +35,14 @@ import {
   CAMP_FILE,
   FIRST_CAMP_TITLE,
   KANBAN_GARDEN_FOLDER,
+  PHASE_START_FIELD,
   QUEST_FILE,
   campFile,
   campFolderName,
+  canReorder,
   cardFileName,
   deleteRefusal,
+  documentBody,
   findCard,
   findPlace,
   nextCampNumber,
@@ -55,6 +58,7 @@ import {
   withFields,
   type CampMove,
   type ProjectN03,
+  type RouteCamp,
 } from "./projectN03";
 import { isProjectN03Folder } from "./vaultFolderTypes";
 
@@ -205,15 +209,18 @@ async function writeFields(
   place: { id: string; about: string | null; title: string },
   fileName: string,
   changes: Record<string, string | null>,
+  body?: string,
 ): Promise<boolean> {
   if (place.about) {
     const file = await getFileRefById(place.about);
-    return !!file && writeContent(file, withFields(file.content ?? "", changes));
+    if (!file) return false;
+    const markdown = withFields(file.content ?? "", changes);
+    return writeContent(file, body === undefined ? markdown : withReadmeBody(markdown, body));
   }
   const created = await createFileRef({
     human_id: projectFolder.human_id,
     name: fileName,
-    content: withFields("", { title: place.title, ...changes }),
+    content: withFields("", { title: place.title, ...changes }) + (body ?? ""),
     content_type: "text/markdown",
     folder_id: place.id,
   });
@@ -297,6 +304,149 @@ export async function saveSummary(projectFolder: VaultFolder, placeId: string, b
 
 const SAVE_FAILED: ProjectN03Write<never> = { ok: false, status: 500, error: "That didn't save. Try again." };
 
+/** The reader orders the places and their cards; query order in the content map doesn't matter. */
+export function planRevision(project: ProjectN03, content: Map<string, string>): string {
+  const hash = createHash("sha256").update(JSON.stringify(project));
+  for (const camp of project.camps) {
+    for (const place of [camp, ...camp.sideQuests]) {
+      if (place.about) hash.update(JSON.stringify(content.get(place.about) ?? ""));
+      for (const card of place.cards) hash.update(JSON.stringify(content.get(card.id) ?? ""));
+    }
+  }
+  return hash.digest("hex");
+}
+
+function parseRoutePlan(json: string): RouteCamp[] | null {
+  let route;
+  try {
+    route = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(route)) return null;
+  const ids = new Set<string>();
+  function named(place: { id: string; title: string }, keys: number): boolean {
+    if (!place || Object.keys(place).length !== keys || typeof place.id !== "string" || !place.id.trim() || ids.has(place.id)) return false;
+    if (typeof place.title !== "string" || !place.title.trim()) return false;
+    ids.add(place.id);
+    place.title = place.title.trim();
+    return true;
+  }
+  for (const camp of route) {
+    if (!named(camp, 6) || typeof camp.summary !== "string" || typeof camp.phaseStart !== "string" || typeof camp.from !== "string") return null;
+    if (!Array.isArray(camp.sideQuests) || !camp.sideQuests.every((quest: RouteCamp["sideQuests"][number]) => named(quest, 2))) return null;
+    camp.phaseStart = camp.phaseStart.trim();
+  }
+  return route;
+}
+
+const PLAN_FAILED: ProjectN03Write<never> = {
+  ok: false, status: 500, error: "The route didn't finish saving. Reload to see what was saved before trying again.",
+};
+
+export async function saveRoutePlan(folder: VaultFolder, revision: string, json: string): Promise<ProjectN03Write> {
+  const route = parseRoutePlan(json);
+  if (!route) return { ok: false, status: 400, error: "Check the route and give every camp and side-quest a name." };
+  try {
+    const { project, content } = await loadProjectN03(folder);
+    if (revision !== planRevision(project, content)) {
+      return { ok: false, status: 409, error: "The route has changed. Reload before editing it again." };
+    }
+    return await applyRoutePlan(folder, project, content, route);
+  } catch {
+    return PLAN_FAILED;
+  }
+}
+
+async function applyRoutePlan(folder: VaultFolder, project: ProjectN03, content: Map<string, string>, route: RouteCamp[]): Promise<ProjectN03Write> {
+  const camps = new Map(project.camps.map((camp) => [camp.id, camp]));
+  const quests = new Map(project.camps.flatMap((camp) => camp.sideQuests.map((quest) => [quest.id, { camp, quest }] as const)));
+  const kept = new Set<string>();
+  const refs = new Map<string, { camp: number; sideQuest: number }>();
+  for (const [index, camp] of route.entries()) {
+    const old = camps.get(camp.id);
+    if (!old && !camp.id.startsWith("new:")) return GONE;
+    kept.add(camp.id);
+    // Like editSideQuest, append arrivals after the highest number, even across gaps.
+    let next = old ? nextSideQuestNumber(old) : 1;
+    for (const quest of camp.sideQuests) {
+      const source = quests.get(quest.id);
+      if (!source && !quest.id.startsWith("new:")) return GONE;
+      kept.add(quest.id);
+      refs.set(quest.id, { camp: index, sideQuest: source && source.camp.id === camp.id ? source.quest.number : next++ });
+    }
+  }
+  const used = new Set<string>();
+  for (const [index, camp] of route.entries()) {
+    if (!camp.from) continue;
+    const ref = refs.get(camp.from);
+    if (!ref || ref.camp === index || used.has(camp.from)) {
+      return { ok: false, status: 400, error: "Choose a side-quest from another camp that hasn't led to a camp already." };
+    }
+    used.add(camp.from);
+  }
+  const remove: string[] = [];
+  for (const [index, camp] of project.camps.entries()) {
+    if (camp.state !== "upcoming" && route[index]?.id !== camp.id) {
+      return { ok: false, status: 409, error: "A camp that has had focus must stay in place." };
+    }
+    for (const sideQuest of [null, ...camp.sideQuests]) {
+      const id = sideQuest?.id ?? camp.id;
+      if (kept.has(id)) continue;
+      const refusal = deleteRefusal({ camp, sideQuest });
+      if (refusal) return { ok: false, status: 409, error: refusal };
+      remove.push(id);
+    }
+  }
+
+  // Write each document once, before renames propagate Vault links into its text.
+  // Only real folder ids cross the Vault boundary; draft ids are local to this plan.
+  const renames = new Map<string, string>();
+  const moves = new Map<string, string>();
+  for (const [index, camp] of route.entries()) {
+    const old = camps.get(camp.id);
+    const name = old && old.title === camp.title
+      ? old.folderName.replace(/^\d+/, String(index))
+      : campFolderName(index, camp.title);
+    const id = old?.id ?? (await createVaultFolder({ human_id: folder.human_id, name, parent_folder_id: folder._id }))?._id;
+    if (!id) return PLAN_FAILED;
+    if (old && name !== old.folderName) renames.set(id, name);
+    const changes: Record<string, string | null> = {};
+    const summary = old?.about ? documentBody(content.get(old.about) ?? "") : "";
+    // A hand-made camp may take its title from a heading in the old summary.
+    if (camp.title !== old?.title || camp.summary !== summary) changes.title = camp.title;
+    if (camp.phaseStart !== (old?.phaseStart ?? "")) changes[PHASE_START_FIELD] = camp.phaseStart || null;
+    const from = camp.from ? sideQuestRef(refs.get(camp.from)!) : null;
+    if (from !== (old?.from ? sideQuestRef(old.from) : null)) changes.from = from;
+    if (Object.keys(changes).length) {
+      const place = old ?? { id, about: null, title: camp.title };
+      if (!(await writeFields(folder, place, CAMP_FILE, changes, camp.summary !== summary ? camp.summary : undefined))) return PLAN_FAILED;
+    }
+    for (const quest of camp.sideQuests) {
+      const source = quests.get(quest.id);
+      const number = refs.get(quest.id)!.sideQuest;
+      const questName = sideQuestFolderName(number, quest.title);
+      const moving = source && source.camp.id !== camp.id;
+      if (moving) moves.set(quest.id, id);
+      if (source && (moving || source.quest.title !== quest.title) && source.quest.folderName !== questName) renames.set(quest.id, questName);
+      if (source?.quest.title === quest.title) continue;
+      const questId = source?.quest.id ?? (await createVaultFolder({ human_id: folder.human_id, name: questName, parent_folder_id: id }))?._id;
+      if (!questId) return PLAN_FAILED;
+      const place = source?.quest ?? { id: questId, about: null, title: quest.title };
+      if (!(await writeFields(folder, place, QUEST_FILE, { title: quest.title }))) return PLAN_FAILED;
+    }
+  }
+  for (const [id, parentId] of moves) {
+    const [quest, parent] = await Promise.all([getFolderById(id), getFolderById(parentId)]);
+    if (!quest || !parent || !(await moveVaultFolder(quest, parent))) return PLAN_FAILED;
+  }
+  for (const [id, name] of renames) {
+    if (!(await updateVaultFolder(id, { name }))) return PLAN_FAILED;
+  }
+  for (const id of remove) await deleteVaultFolderCascade(id);
+  return { ok: true };
+}
+
 /** Puts the camps in `order` (`planRenumbering`): renames the folders
  * whose number changed, and rewrites the forks that named them. */
 async function applyOrder(projectFolder: VaultFolder, project: ProjectN03, order: string[]): Promise<void> {
@@ -308,7 +458,8 @@ async function applyOrder(projectFolder: VaultFolder, project: ProjectN03, order
   }
 }
 
-/** Adds a camp called `title` at the end of the path, still ahead. */
+/** Adds a camp called `title` at the end of the path, still ahead (and
+ * so in the path's last phase, if it has one). */
 export async function addCamp(projectFolder: VaultFolder, rawTitle: string): Promise<ProjectN03Write<{ placeId: string }>> {
   const title = rawTitle.trim();
   if (!title) return { ok: false, status: 400, error: "Give the camp a name." };
@@ -356,6 +507,29 @@ export async function editCamp(
   const name = campFolderName(camp.number, title);
   if (name !== camp.folderName) await updateVaultFolder(camp.id, { name });
   return { ok: true };
+}
+
+/** Puts the camps in `order` (camp ids, every camp once), when they may
+ * stand so (`canReorder`): only camps still ahead move. */
+export async function reorderCamps(projectFolder: VaultFolder, order: string[]): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  if (!canReorder(project, order)) return { ok: false, status: 409, error: "The camps can't stand in that order." };
+  await applyOrder(projectFolder, project, order);
+  return { ok: true };
+}
+
+/**
+ * Starts a phase called `name` at the camp `campId`, or renames the one
+ * that starts there; it runs until the next camp that starts one. An
+ * empty `name` ends it there: its camps join the phase before (or none).
+ */
+export async function setPhaseStart(projectFolder: VaultFolder, campId: string, rawName: string): Promise<ProjectN03Write> {
+  const { project } = await loadProjectN03(projectFolder);
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp) return GONE;
+  const name = rawName.trim() || null;
+  if (name === camp.phaseStart) return { ok: true };
+  return (await writeFields(projectFolder, camp, CAMP_FILE, { [PHASE_START_FIELD]: name })) ? { ok: true } : SAVE_FAILED;
 }
 
 /** Moves the camp `campId` one place along the path (`campMoves`). */

@@ -28,15 +28,11 @@ function isTyping(target: EventTarget | null): boolean {
  *
  * - New (n): a new card, with the keyboard in it.
  *
- * When the backpack is opened (`besideOpenBackpack`) the bar moves over
- * to stay at its left. On a narrow screen there is no room beside the
- * backpack, opened or not, and the bar sits under it instead
- * (`actionBar.css`, `backpack.css`).
- *
+
  * Its keys work from anywhere on the page except where letters are text
  * (a field, an editor) and while a dialog is in front of the page.
  */
-export function ActionBar({ onNew, besideOpenBackpack }: { onNew: () => void; besideOpenBackpack: boolean }) {
+export function ActionBar({ onNew }: { onNew: () => void }) {
   const latest = useRef(onNew);
   latest.current = onNew;
   useEffect(() => {
@@ -52,7 +48,7 @@ export function ActionBar({ onNew, besideOpenBackpack }: { onNew: () => void; be
 
   return (
     <div
-      className={besideOpenBackpack ? "n03-actions n03-actions--beside-open" : "n03-actions"}
+      className="n03-actions"
       role="toolbar"
       aria-label="Actions"
       data-n03-actions
