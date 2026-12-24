@@ -33,11 +33,13 @@ type Props = {
   initialId?: string;
   summaries: Record<string, string>;
   revision: string;
+  /** Which of each camp's checks are clear, for the rail's marks. */
+  clear?: Record<string, boolean[]>;
   onClose: () => void;
 };
 type Sketch = { prefix: string; afterId: string; text: string };
 
-export function EditCamps({ project, name, initialId, summaries, revision, onClose }: Props) {
+export function EditCamps({ project, name, initialId, summaries, revision, clear, onClose }: Props) {
   // A loader revalidation must not silently rebase an older draft onto newer files.
   const [base] = useState(() => ({ project, revision, route: routeDraft(project, summaries) }));
   const [route, setRoute] = useState(base.route);
@@ -150,6 +152,7 @@ export function EditCamps({ project, name, initialId, summaries, revision, onClo
         <RouteRail
           camps={rail}
           selectedId={selected}
+          clear={clear}
           stateOf={stateOf}
           previewIds={active ? new Set(draft.map((c) => c.id)) : undefined}
           onSelect={(id, q) => {

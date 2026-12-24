@@ -47,17 +47,31 @@ import {
   moveCamp,
   moveFocus,
   planRevision,
+  pointCheck,
   saveRoutePlan,
   reorderCamps,
   saveCard,
   saveSummary,
+  setCheck,
   setPhaseStart,
 } from "robustness-core/data/projectN03.server";
-import { documentBody, findPlace, openingCamp, type Place } from "robustness-core/data/projectN03";
+import {
+  campChecks,
+  cardAuthor,
+  clearChecks,
+  documentBody,
+  findPlace,
+  firstLine,
+  isCheckKey,
+  isCheckPosition,
+  openingCamp,
+  type Place,
+} from "robustness-core/data/projectN03";
 import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
+import { CampChecks, type CheckCard, type CheckOnPage } from "../components/project-n03/CampChecks";
 import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { EditCamps } from "../components/project-n03/EditCamps";
@@ -91,7 +105,29 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     id: card.id,
     number: card.number,
     body: documentBody(content.get(card.id) ?? null),
+    author: cardAuthor(content.get(card.id) ?? null),
   }));
+
+  // The camp's checks, for everyone who opens the project: a side-quest
+  // has none. What a check points at is a card of the camp or of one of
+  // its side-quests; one that has gone is not shown.
+  let checks: { list: CheckOnPage[]; cards: CheckCard[] } | null = null;
+  if (place && !place.sideQuest) {
+    const camp = place.camp;
+    const pointable: CheckCard[] = [
+      ...camp.cards.map((card) => ({ card, where: null as string | null })),
+      ...camp.sideQuests.flatMap((quest) => quest.cards.map((card) => ({ card, where: quest.title }))),
+    ].map(({ card, where }) => ({ id: card.id, number: card.number, line: firstLine(documentBody(content.get(card.id) ?? null)), where }));
+    const there = new Set(pointable.map((card) => card.id));
+    checks = {
+      list: campChecks(camp.about ? (content.get(camp.about) ?? null) : null).map(({ key, position, cards }) => ({
+        key,
+        position,
+        cards: cards.filter((id) => there.has(id)),
+      })),
+      cards: pointable,
+    };
+  }
 
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
@@ -100,6 +136,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     selected: place ? { campId: place.camp.id, sideQuestId: place.sideQuest?.id ?? null } : null,
     summary: at?.about ? documentBody(content.get(at.about) ?? null) : "",
     cards,
+    checks,
+    // Which of each camp's checks are clear: what its dot draws.
+    clear: Object.fromEntries(map.camps.map((c) => [c.id, clearChecks(c.about ? (content.get(c.about) ?? null) : null)])),
+    // Setting a check is a Guide's. The action decides again.
+    canCheck: role.isOwner && role.guiding,
     plan: role.isOwner
       ? {
           revision: planRevision(map, content),
@@ -133,6 +174,9 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
   // reads the project again. A place looked at that is gone falls back to
   // where the project opens, in the loader.
   const stay = field("stay") === "1";
+  // Who is doing this, as a card or a check writes them down: by the
+  // name they go by, or the front of their email if they have given none.
+  const person = { id: user._id, name: user.name?.trim() || user.email.split("@")[0] };
 
   switch (field("intent")) {
     case "save-route": {
@@ -141,7 +185,7 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
     }
     // ── The place being looked at: its summary and its cards.
     case "add-card": {
-      const written = await addCard(folder, field("place"), field("body"));
+      const written = await addCard(folder, field("place"), field("body"), person);
       return written.ok ? { ok: true, cardId: written.cardId } : refused(written);
     }
     case "save-card": {
@@ -154,6 +198,24 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
     }
     case "save-summary": {
       const written = await saveSummary(folder, field("place"), field("body"));
+      return written.ok ? { ok: true } : refused(written);
+    }
+
+    // ── A camp's checks: a Guide's to set and to point, whoever else
+    // writes here. Held here and not in the store: the Vault takes the
+    // same change to a `camp.md` from anyone who writes the project.
+    case "set-check": {
+      const [check, position] = [field("check"), field("position")];
+      if (!role.guiding) throw data("Forbidden", { status: 403 });
+      if (!isCheckKey(check) || !isCheckPosition(position)) throw data("Bad request", { status: 400 });
+      const written = await setCheck(folder, field("camp"), check, position, person);
+      return written.ok ? { ok: true } : refused(written);
+    }
+    case "point-check": {
+      const check = field("check");
+      if (!role.guiding) throw data("Forbidden", { status: 403 });
+      if (!isCheckKey(check)) throw data("Bad request", { status: 400 });
+      const written = await pointCheck(folder, field("camp"), check, field("cards").split(",").filter(Boolean));
       return written.ok ? { ok: true } : refused(written);
     }
 
@@ -234,7 +296,7 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+  const { project, map, plan, selected, summary, cards, checks, clear, canCheck, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
@@ -264,7 +326,7 @@ export default function ProjectN03() {
     <AppLayout>
       <CenterContent maxWidth={1160}>
         {planning ? (
-          <EditCamps project={map} name={project.name} initialId={camp?.id} {...plan} onClose={() => setPlanningId(null)} />
+          <EditCamps project={map} name={project.name} initialId={camp?.id} {...plan} clear={clear} onClose={() => setPlanningId(null)} />
         ) : (
           <Stack gap={6} className={`${sprinkles({ mb: 8 })} n03-backpack-room${hasActions ? " n03-backpack-room--actions" : ""}`}>
             <div
@@ -294,6 +356,7 @@ export default function ProjectN03() {
                 <ProjectMap
                   project={map}
                   selectedId={selected ? (selected.sideQuestId ?? selected.campId) : null}
+                  clear={clear}
                   campTo={(c) => `${base}?camp=${c.id}`}
                   sideQuestTo={(id) => `${base}?quest=${id}`}
                 />
@@ -308,6 +371,7 @@ export default function ProjectN03() {
                     project={map}
                     place={place}
                     overline={overline(place, ledTo)}
+                    clear={camp ? clear[camp.id] : undefined}
                     canFocus={canFocus}
                   />
                   <PlaceContent
@@ -318,7 +382,11 @@ export default function ProjectN03() {
                     canEdit={canEdit}
                     newCardAsk={newCardAsk}
                     onWriting={setWriting}
-                  />
+                  >
+                    {checks && camp && !sideQuest && (
+                      <CampChecks key={`checks-${camp.id}`} campId={camp.id} checks={checks.list} cards={checks.cards} canSet={canCheck} />
+                    )}
+                  </PlaceContent>
                   {next && (
                     <Link className={`${link} ${textSize.sm}`} style={{ alignSelf: "flex-start" }} to={`${base}?camp=${next.id}`}>
                       Next: {next.title} →

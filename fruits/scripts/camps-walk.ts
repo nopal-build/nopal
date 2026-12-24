@@ -6,8 +6,19 @@
 // It makes "Camps walk": a kitchen and hall bath remodel with ten
 // camps: Orient, then two phases. Six camps are behind the focus, Rough-in has it, three
 // are ahead. One side-quest (Crawlspace moisture) led to a camp of its
-// own (Crawlspace repair), so a fork is on the route. The cards are
-// plain cards, as No.3 has them today: nothing here is new to No.3.
+// own (Crawlspace repair), so a fork is on the route.
+//
+// The checks row (2026-12-24) adds two things, to a walk already there
+// too, each only where it is missing, so nothing set by hand is undone:
+//   - Checks, set as a Guide sets them (`setCheck`, `pointCheck`), each
+//     only where nobody has set or pointed that check. Rough-in, in focus, has four clear
+//     and Client decisions open, pointed at a card. Of the camps ahead,
+//     Insulation and drywall has nothing looked at; Tile and cabinets has
+//     two clear that aren't neighbours, one open and two not looked at;
+//     Closeout has all five clear. Demo, reached, has one left open, to
+//     show its tick doesn't change.
+//   - Who added each card: Austin, or the Crafter for the ones a trade
+//     would write. A card of this file's that has no author is given one.
 //
 // Everything is made by the steps a person goes through, with the
 // server's own functions: the project is started (`startProject`), its
@@ -20,6 +31,9 @@
 //   - The day Orient took focus. A new project's first camp starts the
 //     moment the project does, so its `start` is moved back to the day
 //     the job began; otherwise it would end before it started.
+// And one more on a walk made before the checks row, because the app
+// only writes an author when a card is added:
+//   - The author of a card already there, written onto its file.
 //
 // austin@seed.local (local admin_1) is the Guide. The Crafter stands in
 // for the GC (there is no GC group; a GC is a Crafter). The Client reads
@@ -44,8 +58,21 @@
 //   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/camps-walk.ts [--remove]
 import { createHash } from "node:crypto";
 import { createHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
-import { withFields, type ProjectN03, type RouteCamp } from "robustness-core/data/projectN03";
-import { addCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan } from "robustness-core/data/projectN03.server";
+import {
+  CARD_AUTHOR_FIELD,
+  CARD_AUTHOR_ID_FIELD,
+  CHECKS,
+  campChecks,
+  cardAuthor,
+  documentBody,
+  withFields,
+  type CheckKey,
+  type CheckPosition,
+  type Person,
+  type ProjectN03,
+  type RouteCamp,
+} from "robustness-core/data/projectN03";
+import { addCard, loadProjectN03, moveFocus, planRevision, pointCheck, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
 import { writeProjectSharing } from "robustness-core/data/projectSharing.server";
 import { deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
@@ -69,7 +96,28 @@ type SampleCamp = {
   sideQuest?: { title: string; cards: string[] };
   /** The title of the side-quest this camp came out of (a fork). */
   from?: string;
+  /** Where its checks stand; one left out is not looked at. `card` is how
+   * a card of this camp starts: the one the check points at. */
+  checks?: Partial<Record<CheckKey, { is: CheckPosition; card?: string }>>;
 };
+
+const CLEAR = { is: "clear" } as const;
+const ALL_CLEAR = Object.fromEntries(CHECKS.map((check) => [check.key, CLEAR])) as NonNullable<SampleCamp["checks"]>;
+
+// How the cards the Crafter added start. Every other card is Austin's.
+const CRAFTERS = [
+  "Panel is 100 amp",
+  "Kitchen is out.",
+  "Temporary wall is up",
+  "Hall bath is down to studs",
+  "Sistered the two joists",
+  "New vapor barrier",
+  "Beam is in",
+  "Plumber has the bath",
+  "The new panel is in",
+  "The range hood duct",
+  "The drywall crew wants",
+];
 
 // In route order. The camps that have had focus come first, each later
 // than the one before; the last of them is the one in focus
@@ -131,6 +179,7 @@ const ROUTE: SampleCamp[] = [
     phase: "Construction",
     daysAgo: 37,
     summary: "Take out the kitchen, the hall bath and the wall between the kitchen and dining room.",
+    checks: { ...ALL_CLEAR, "existing-conditions": { is: "open", card: "Kitchen is out." } },
     cards: [
       "Kitchen is out. Found a second layer of flooring under the vinyl. It tested clean.",
       "Temporary wall is up and the kitchen wall is out. The beam goes in during framing.",
@@ -154,6 +203,7 @@ const ROUTE: SampleCamp[] = [
     title: "Rough-in",
     daysAgo: 16,
     summary: "Framing for the beam, then plumbing, electrical and mechanical before the walls close.",
+    checks: { ...ALL_CLEAR, "client-decisions": { is: "open", card: "Plumber has the bath" } },
     cards: [
       "Beam is in and the temporary wall is down. The engineer has seen photos.",
       "Plumber has the bath roughed in. He needs the kitchen faucet model before he sets the kitchen.",
@@ -174,11 +224,13 @@ const ROUTE: SampleCamp[] = [
   {
     title: "Tile and cabinets",
     summary: "Bath tile, kitchen cabinets and counters.",
+    checks: { information: CLEAR, "client-decisions": CLEAR, materials: { is: "open", card: "Cabinets are due" } },
     cards: ["Cabinets are due in about four weeks."],
   },
   {
     title: "Closeout",
     summary: "",
+    checks: ALL_CLEAR,
     cards: [],
   },
 ];
@@ -210,7 +262,7 @@ function checkRoute(): void {
 
 /** Makes the route, its cards and its history on a project just started,
  * which holds Orient and nothing else. */
-async function seedRoute(folder: VaultFolder): Promise<void> {
+async function seedRoute(folder: VaultFolder, people: People): Promise<void> {
   checkRoute();
   // The route, saved in one go as Plan route saves it. New places go by
   // ids of the plan's own (`new:`) until the save gives them folders.
@@ -240,7 +292,7 @@ async function seedRoute(folder: VaultFolder): Promise<void> {
     }
     for (const place of places) {
       for (const body of place.cards) {
-        const added = await addCard(folder, place.id, body);
+        const added = await addCard(folder, place.id, body, authorOf(body, people));
         if (!added.ok) throw new Error(`A card didn't save in ${sample.title}: ${added.error}`);
       }
     }
@@ -259,6 +311,62 @@ async function seedRoute(folder: VaultFolder): Promise<void> {
     const moved = await moveFocus(folder, campCalled(project, sample.title).id, day(sample.daysAgo));
     if (!moved.ok) throw new Error(`Focus didn't move to ${sample.title}: ${moved.error}`);
   }
+}
+
+type People = { guide: Person; crafter: Person };
+
+/** Who added the sample card that says `body`. */
+function authorOf(body: string, people: People): Person {
+  return CRAFTERS.some((start) => body.startsWith(start)) ? people.crafter : people.guide;
+}
+
+/** Every card this file made, by what it says. */
+const SAMPLE_CARDS = new Set(ROUTE.flatMap((camp) => [...camp.cards, ...(camp.sideQuest?.cards ?? [])]));
+
+/** Writes who added it onto each of this file's cards that doesn't say:
+ * a walk made before the checks row. A card added by hand, or reworded,
+ * is left as it is. Comes back with how many it wrote. */
+async function seedAuthors(folder: VaultFolder, people: People): Promise<number> {
+  const { project, content } = await loadProjectN03(folder);
+  let written = 0;
+  for (const card of project.camps.flatMap((camp) => [...camp.cards, ...camp.sideQuests.flatMap((quest) => quest.cards)])) {
+    const was = content.get(card.id) ?? "";
+    const body = documentBody(was).trim();
+    if (cardAuthor(was) || !SAMPLE_CARDS.has(body)) continue;
+    const by = authorOf(body, people);
+    const now = withFields(was, { [CARD_AUTHOR_FIELD]: by.name, [CARD_AUTHOR_ID_FIELD]: by.id });
+    await updateFileRef(card.id, { content: now, content_hash: createHash("sha256").update(now, "utf8").digest("hex") });
+    written++;
+  }
+  return written;
+}
+
+/** Sets the sample's checks, as the Guide, each only where nobody has
+ * set or pointed that check: one touched by hand on a walk, set back to
+ * not looked at included, is left as it is. Comes back with how many it
+ * set. */
+async function seedChecks(folder: VaultFolder, guide: Person): Promise<number> {
+  const { project, content } = await loadProjectN03(folder);
+  let set = 0;
+  for (const sample of ROUTE) {
+    const camp = project.camps.find((c) => c.title === sample.title);
+    if (!camp) continue; // Renamed or removed by hand.
+    const now = campChecks(camp.about ? (content.get(camp.about) ?? null) : null);
+    for (const [key, check] of Object.entries(sample.checks ?? {}) as [CheckKey, { is: CheckPosition; card?: string }][]) {
+      const has = now.find((c) => c.key === key)!;
+      if (has.by || has.at || has.cards.length || has.position !== "not-looked-at") continue;
+      // Looked at a few days into the camp, or a few days ago for one still ahead.
+      const done = await setCheck(folder, camp.id, key, check.is, guide, day(Math.max(1, (sample.daysAgo ?? 6) - 3)));
+      if (!done.ok) throw new Error(`${sample.title}: ${key} didn't set: ${done.error}`);
+      set++;
+      if (!check.card) continue;
+      const card = camp.cards.find((c) => documentBody(content.get(c.id) ?? "").startsWith(check.card!));
+      if (!card) continue; // Reworded or deleted by hand.
+      const pointed = await pointCheck(folder, camp.id, key, [card.id]);
+      if (!pointed.ok) throw new Error(`${sample.title}: ${key} didn't point: ${pointed.error}`);
+    }
+  }
+  return set;
 }
 
 async function main() {
@@ -288,14 +396,19 @@ async function main() {
     process.exit(0);
   }
 
+  const humans: Human[] = [];
+  for (const person of PEOPLE) {
+    humans.push((await getHumanByEmail(person.email)) ?? (await createHuman({ email: person.email, name: person.name, role: "Human" }))!);
+  }
+  const people: People = {
+    guide: { id: austin._id, name: austin.name?.trim() || austin.email.split("@")[0] },
+    crafter: { id: humans[0]._id, name: humans[0].name?.trim() || PEOPLE[0].name },
+  };
+
   let folder = existing;
   if (folder) {
-    console.log("The camps walk is already there; nothing was changed, so what was set on it by hand is kept.\nRun with --remove, then again, for a fresh one.\n");
+    console.log("The camps walk is already there; its route and what its cards say were not changed, so what was set on it by hand is kept.\nRun with --remove, then again, for a fresh one.\n");
   } else {
-    const humans: Human[] = [];
-    for (const person of PEOPLE) {
-      humans.push((await getHumanByEmail(person.email)) ?? (await createHuman({ email: person.email, name: person.name, role: "Human" }))!);
-    }
     const started = await startProject(austin, NAME, "project-n03");
     if (!started.ok) {
       console.error(`The project didn't start: ${started.error}`);
@@ -304,7 +417,7 @@ async function main() {
     folder = started.folder;
     try {
       await writeProjectSharing(folder, [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))]);
-      await seedRoute(folder);
+      await seedRoute(folder, people);
     } catch (err) {
       // A half route would be taken for a whole one by the next run.
       console.error("The seed stopped partway. Removing what it had made; if that fails too, run with --remove.");
@@ -312,6 +425,15 @@ async function main() {
       throw err;
     }
   }
+
+  // The checks row's two additions, on a walk from before it as well.
+  const authored = await seedAuthors(folder, people);
+  const checked = await seedChecks(folder, people.guide);
+  console.log(
+    `${authored ? `Wrote who added ${authored} card${authored === 1 ? "" : "s"}.` : "Every sample card already says who added it."} ${
+      checked ? `Set ${checked} of the sample's checks; any set by hand were left as they are.` : "The sample's checks are already set, or were set by hand, and were left as they are."
+    }\n`,
+  );
 
   console.log(`Camps walk ready: ${APP}/project-n03/${folder._id}
 
@@ -321,6 +443,8 @@ ${PEOPLE.map((p) => `    ${`${p.role}:`.padEnd(20)} ${p.email}`).join("\n")}
 
   What is on it: ${ROUTE.length} camps. ${ROUTE.filter((c) => c.daysAgo !== undefined).length - 1} are behind the focus, ${ROUTE.filter((c) => c.daysAgo !== undefined).at(-1)!.title} has it, ${ROUTE.filter((c) => c.daysAgo === undefined).length} are ahead.
   Crawlspace moisture is a side-quest of Existing conditions that led to the camp Crawlspace repair.
+  Checks: Rough-in has four clear and one open; ahead, Insulation and drywall has none looked at,
+  Tile and cabinets has two clear and one open, Closeout has all five clear. Demo, reached, has one left open.
   The Crafter stands in for the GC. The Client opens the page and can't write on it.`);
   process.exit(0);
 }
