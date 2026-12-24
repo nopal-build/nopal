@@ -33,6 +33,8 @@ import type { FileRef } from "./vault.types";
 import { withReadmeBody } from "./project.types";
 import {
   CAMP_FILE,
+  CARD_AUTHOR_FIELD,
+  CARD_AUTHOR_ID_FIELD,
   FIRST_CAMP_TITLE,
   KANBAN_GARDEN_FOLDER,
   PHASE_START_FIELD,
@@ -55,8 +57,12 @@ import {
   readProjectN03,
   sideQuestFolderName,
   sideQuestRef,
+  withCheck,
   withFields,
   type CampMove,
+  type CheckKey,
+  type CheckPosition,
+  type Person,
   type ProjectN03,
   type RouteCamp,
 } from "./projectN03";
@@ -208,7 +214,7 @@ async function writeFields(
   projectFolder: VaultFolder,
   place: { id: string; about: string | null; title: string },
   fileName: string,
-  changes: Record<string, string | null>,
+  changes: Record<string, unknown>,
   body?: string,
 ): Promise<boolean> {
   if (place.about) {
@@ -234,11 +240,16 @@ async function writeFields(
  * there is no card without words: an empty one is refused. Blank lines
  * before the first word are left off: on an empty sheet they are only
  * how far down it was pressed before writing began.
+ *
+ * `by` is who added it, written onto the card then (a Vault file has no
+ * author of its own, and a version carries only a date). Saving the
+ * card's words later keeps it, whoever saves (`saveCard`).
  */
 export async function addCard(
   projectFolder: VaultFolder,
   placeId: string,
   body: string,
+  by?: Person,
 ): Promise<ProjectN03Write<{ cardId: string }>> {
   if (!body.trim()) return { ok: false, status: 400, error: "Write something on the card first." };
   const { project } = await loadProjectN03(projectFolder);
@@ -247,7 +258,7 @@ export async function addCard(
   const created = await createFileRef({
     human_id: projectFolder.human_id,
     name: cardFileName(nextCardNumber(project)),
-    content: body.replace(/^(?:[ \t]*\r?\n)+/, ""),
+    content: (by ? withFields("", { [CARD_AUTHOR_FIELD]: by.name, [CARD_AUTHOR_ID_FIELD]: by.id }) : "") + body.replace(/^(?:[ \t]*\r?\n)+/, ""),
     content_type: "text/markdown",
     folder_id: place.sideQuest?.id ?? place.camp.id,
   });
@@ -291,6 +302,85 @@ export async function saveSummary(projectFolder: VaultFolder, placeId: string, b
     folder_id: placeId,
   });
   return created ? { ok: true } : { ok: false, status: 500, error: "The summary didn't save. Try again." };
+}
+
+// ─── Checks ──────────────────────────────────────────────────────────────────
+//
+// A camp's five checks (`projectN03.ts`), kept in its `camp.md`. A person
+// sets each one; nothing here works one out. Setting them is a Guide's,
+// which is the route's to decide, as for every write here, and is not a
+// lock: the Vault takes the same change to a `camp.md` from anyone who
+// writes the project.
+
+/** The camp `campId`, for a check to be written on: the cards a check
+ * of it may point at (its own and its side-quests'), and `write`, which
+ * changes its `camp.md`, making one first for a camp put there by hand
+ * that has none. Null if the project has no such camp. A side-quest is
+ * not a camp, and has no checks. */
+async function campForCheck(
+  projectFolder: VaultFolder,
+  campId: string,
+): Promise<{ cards: Set<string>; write: (change: (markdown: string) => string) => Promise<boolean> } | null> {
+  const { project } = await loadProjectN03(projectFolder);
+  const camp = project.camps.find((c) => c.id === campId);
+  if (!camp) return null;
+  const cards = [...camp.cards, ...camp.sideQuests.flatMap((sideQuest) => sideQuest.cards)].map((card) => card.id);
+  return {
+    cards: new Set(cards),
+    write: async (change) => {
+      const file = camp.about
+        ? await getFileRefById(camp.about)
+        : await createFileRef({
+            human_id: projectFolder.human_id,
+            name: CAMP_FILE,
+            content: campFile({ title: camp.title }),
+            content_type: "text/markdown",
+            folder_id: camp.id,
+          });
+      return !!file && writeContent(file, change(file.content ?? ""));
+    },
+  };
+}
+
+/**
+ * Sets the check `key` of the camp `campId` to `position`, any of the
+ * three, not looked at included, and writes down who set it and when in
+ * place of whoever did last, also when it already stood there. The
+ * cards it points at stay.
+ */
+export async function setCheck(
+  projectFolder: VaultFolder,
+  campId: string,
+  key: CheckKey,
+  position: CheckPosition,
+  by: Person,
+  now: Date = new Date(),
+): Promise<ProjectN03Write> {
+  const camp = await campForCheck(projectFolder, campId);
+  if (!camp) return GONE;
+  const entry = { is: position, by: by.name, "by-id": by.id, at: now.toISOString() };
+  return (await camp.write((markdown) => withCheck(markdown, key, entry))) ? { ok: true } : SAVE_FAILED;
+}
+
+/**
+ * Points the check `key` of the camp `campId` at `cardIds`, the cards
+ * behind the call, in place of the ones it pointed at; none takes the
+ * pointing away. Only at cards of that camp or its side-quests. Where
+ * the check stands, and who set it, are not changed by this.
+ */
+export async function pointCheck(
+  projectFolder: VaultFolder,
+  campId: string,
+  key: CheckKey,
+  cardIds: string[],
+): Promise<ProjectN03Write> {
+  const camp = await campForCheck(projectFolder, campId);
+  if (!camp) return GONE;
+  const cards = [...new Set(cardIds)];
+  // A card of another camp is refused like one that is gone, and before
+  // anything is written.
+  if (!cards.every((id) => camp.cards.has(id))) return GONE;
+  return (await camp.write((markdown) => withCheck(markdown, key, { cards: cards.length ? cards : null }))) ? { ok: true } : SAVE_FAILED;
 }
 
 // ─── Changing the map ────────────────────────────────────────────────────────

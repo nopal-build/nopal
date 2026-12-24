@@ -10,7 +10,7 @@
   padding: 0 var(--ox-grid, 41px) 4px;
 }
 
-.n03-sheet > p, .n03-sheet__actions { padding: 0 var(--ox-grid, 41px); }
+.n03-sheet > p, .n03-sheet__actions, .n03-sheet__rows { padding: 0 var(--ox-grid, 41px); }
 .n03-sheet__quiet { color: var(--color-text-subtle); }
 .n03-sheet__error { color: var(--color-text-danger); }
 
@@ -25,13 +25,16 @@
 .n03-state-icon--reached circle { fill: var(--color-text-primary); }
 .n03-state-icon--reached path { fill: none; stroke: var(--color-surface-page); stroke-linecap: round; stroke-linejoin: round; }
 .n03-state-icon--focus circle { fill: var(--color-text-brand); }
-.n03-state-icon--focus .n03-state-icon__ring { fill: none; stroke: var(--color-text-primary); }
-.n03-state-icon--upcoming circle { fill: var(--color-surface-page); stroke: var(--color-text-subtle); stroke-dasharray: 3 2.5; }
+/* The ring of a camp's five checks (`CheckRing`): a short quiet mark for
+   one not yet clear, its whole section once it is. */
+.n03-state-icon__section { fill: none; stroke: var(--color-text-subtle); }
+.n03-state-icon__section--clear { stroke: var(--color-text-primary); }
+.n03-state-icon--upcoming circle { fill: none; stroke: none; }
 .n03-state-icon--quest circle { fill: var(--color-text-primary); }
 /* The camp next in line, for a Guide: pressing it moves focus there. */
 .n03-state--button {
   background: none; border: 0; padding: 2px; margin: -2px; border-radius: 999px; cursor: pointer;
 }
 .n03-state--button:hover .n03-state-icon--upcoming circle,
-.n03-state--button:focus-visible .n03-state-icon--upcoming circle { stroke: var(--color-text-brand); stroke-dasharray: none; fill: var(--color-surface-page); }
+.n03-state--button:focus-visible .n03-state-icon--upcoming circle { fill: color-mix(in srgb, var(--color-text-brand) 18%, transparent); }
 .n03-state--button:hover, .n03-state--button:focus-visible { box-shadow: 0 0 0 2px var(--color-text-brand); outline: none; }

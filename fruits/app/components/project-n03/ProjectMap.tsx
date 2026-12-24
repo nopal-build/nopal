@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import type { Camp, CampState, ProjectN03 } from "robustness-core/data/projectN03";
 import { navLink } from "stamps/navLink.css";
 import { textSize } from "stamps/typography.css";
-import { CampStateIcon } from "./PlaceTools";
+import { CampStateIcon, clearCount } from "./PlaceTools";
 import "./projectMap.css";
 
 type RailCamp = {
@@ -17,6 +17,9 @@ type RouteRailProps = {
   camps: RailCamp[];
   stateOf: (id: string) => CampState;
   selectedId: string | null;
+  /** Which of each camp's checks are clear, by the camp's id, for its
+   * mark; a camp not in it has none clear. */
+  clear?: Record<string, boolean[]>;
   onSelect: (campId: string, questId?: string) => void;
   previewIds?: Set<string>;
   children?: ReactNode;
@@ -25,11 +28,13 @@ type RouteRailProps = {
 export function ProjectMap({
   project,
   selectedId,
+  clear,
   campTo,
   sideQuestTo,
 }: {
   project: ProjectN03;
   selectedId: string | null;
+  clear?: Record<string, boolean[]>;
   campTo: (camp: Camp) => string;
   sideQuestTo: (sideQuestId: string) => string;
 }) {
@@ -37,6 +42,7 @@ export function ProjectMap({
     <Rail
       camps={project.camps}
       selectedId={selectedId}
+      clear={clear}
       stateOf={(camp) => camp.state}
       numberOf={(camp) => camp.number}
       to={(camp, questId) => (questId === undefined ? campTo(camp) : sideQuestTo(questId))}
@@ -48,7 +54,7 @@ export function RouteRail({ stateOf, ...props }: RouteRailProps) {
   return <Rail {...props} stateOf={(camp) => stateOf(camp.id)} />;
 }
 
-type RailProps<C extends RailCamp> = Pick<RouteRailProps, "selectedId" | "previewIds" | "children"> & {
+type RailProps<C extends RailCamp> = Pick<RouteRailProps, "selectedId" | "clear" | "previewIds" | "children"> & {
   camps: C[];
   stateOf: (camp: C) => CampState;
   numberOf?: (camp: C) => number;
@@ -87,14 +93,15 @@ function Rail<C extends RailCamp>(props: RailProps<C>) {
         const draft = previewIds?.has(camp.id);
         const state = draft ? "upcoming" : props.stateOf(camp);
         const status = draft ? "new" : state === "focus" ? "in focus" : state;
+        const cleared = (!draft && props.clear?.[camp.id]) || [];
         return (
           <div className="n03-rail__stop" key={camp.id} data-preview={draft || undefined} data-state={state}>
             {camp.phaseStart && <h2 className={textSize.sm} data-n03-phase={camp.phaseStart}>{camp.phaseStart}</h2>}
             {place(
               camp,
-              `Camp ${number}: ${camp.title}, ${status}`,
+              `Camp ${number}: ${camp.title}, ${status}${clearCount(state, cleared)}`,
               <>
-                <span aria-hidden="true" className="n03-rail__mark"><CampStateIcon state={state} /></span>
+                <span aria-hidden="true" className="n03-rail__mark"><CampStateIcon state={state} clear={cleared} /></span>
                 <span>{camp.title}</span>
                 {(draft || state === "focus") && (
                                   <span className={`n03-rail__status ${textSize.xs}`}><strong>{draft ? "New" : "Here"}</strong></span>

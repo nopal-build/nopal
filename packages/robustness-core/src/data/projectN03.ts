@@ -401,6 +401,18 @@ export function documentBody(content: string | null): string {
   return splitFrontmatter(content ?? "").body;
 }
 
+/** How a document starts, for naming it in a line: its whole first line
+ * that says anything, without the mark of a heading, a list or a quote
+ * in front. A mark is one followed by a space: `#4 rebar` and `3.5 inch`
+ * are words, and stay. */
+export function firstLine(body: string): string {
+  for (const line of body.split(/\r?\n/)) {
+    const words = line.replace(/^\s*(?:#+|[-*+>]|\d+[.)])\s+/, "").trim();
+    if (words) return words;
+  }
+  return "";
+}
+
 /** Every card in the project: its camps' and their side-quests'. */
 function allCards(project: ProjectN03): Card[] {
   return project.camps.flatMap((camp) => [...camp.cards, ...camp.sideQuests.flatMap((sideQuest) => sideQuest.cards)]);
@@ -419,6 +431,142 @@ export function nextCardNumber(project: ProjectN03): number {
   return Math.max(-1, ...allCards(project).map((card) => card.number)) + 1;
 }
 
+/** The front matter fields of a card that say who added it: the name
+ * they went by then, to be read as it is, and their id. A card added
+ * before these were written, or outside the app, has neither. */
+export const CARD_AUTHOR_FIELD = "added-by";
+export const CARD_AUTHOR_ID_FIELD = "added-by-id";
+
+/** Someone, as a card or a check keeps them: their id, and the name
+ * they went by when it was written down. */
+export type Person = { id: string; name: string };
+
+/** Who added the card whose file says `content`, as it was written down
+ * then; null for a card that doesn't say. */
+export function cardAuthor(content: string | null): string | null {
+  return said(readDocument(content).meta[CARD_AUTHOR_FIELD]);
+}
+
+// ─── Checks ──────────────────────────────────────────────────────────────────
+//
+// What somebody has deliberately looked at on a camp, meant for before
+// its work starts, though nothing here ties a check to when: it can be
+// set on a camp already reached, and holds nothing up. Every camp
+// carries the same five, in this order, and a side-quest
+// carries none. A check is its `key`, not its words: what was set on it
+// is kept under the key in the camp's `camp.md`, so its name can be
+// rewritten here and nothing set is lost. The order is also where each
+// check sits on a camp's dot (`CampStateIcon`), clockwise from the top,
+// so moving one here moves it there.
+//
+//   checks:
+//     client-decisions:
+//       is: open                  (or clear, or not-looked-at)
+//       by: Austin Trautman       who last set where it stands, as they
+//                                 were called then (not who pointed it)
+//       by-id: humans:abc
+//       at: 2026-12-24T18:00:00.000Z
+//       cards: [<file id>, ...]   the cards behind the call
+//
+// A check nobody has set has no entry, and a camp nobody has set one on
+// has no `checks` at all: both read as not looked at.
+
+export const CHECKS_FIELD = "checks";
+
+/** The five checks. `covers` says what the name takes in, for a reader
+ * who hasn't met it. The words are Austin's to change; the keys stay. */
+export const CHECKS = [
+  { key: "information", name: "Information", covers: "drawings, specs, design" },
+  { key: "existing-conditions", name: "Existing conditions", covers: "" },
+  { key: "client-decisions", name: "Client decisions", covers: "" },
+  { key: "materials", name: "Materials", covers: "in hand, or lead time known" },
+  { key: "trades-and-sequence", name: "Trades and sequence", covers: "who is on site, what has to come first, permits and inspections" },
+] as const;
+
+export type CheckKey = (typeof CHECKS)[number]["key"];
+
+/** Where a check stands. "Clear" takes in "none apply here": the point
+ * is that somebody looked. */
+export const CHECK_POSITIONS = ["not-looked-at", "open", "clear"] as const;
+export type CheckPosition = (typeof CHECK_POSITIONS)[number];
+
+/** What each position is called on the page. */
+export const POSITION_WORDS: Record<CheckPosition, string> = {
+  "not-looked-at": "Not looked at",
+  open: "Something open",
+  clear: "Clear",
+};
+
+export function isCheckKey(value: string): value is CheckKey {
+  return CHECKS.some((check) => check.key === value);
+}
+
+export function isCheckPosition(value: string): value is CheckPosition {
+  return (CHECK_POSITIONS as readonly string[]).includes(value);
+}
+
+/** One of a camp's five checks, as its `camp.md` has it. */
+export type CampCheck = {
+  key: CheckKey;
+  position: CheckPosition;
+  /** Who last set where it stands, and when; null for one nobody has
+   * set. Kept, and shown nowhere yet. It is what the page's action
+   * wrote, not proof: the file can be edited in the Vault. */
+  by: Person | null;
+  at: string | null;
+  /** The ids of the cards it points at, as written: one may be gone. */
+  cards: string[];
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** The five checks of the camp whose `camp.md` says `content`, in their
+ * order. Whatever the file doesn't say, or says in a way that can't be
+ * read, is not looked at. */
+export function campChecks(content: string | null): CampCheck[] {
+  const written = record(readDocument(content).meta[CHECKS_FIELD]);
+  return CHECKS.map(({ key }) => {
+    const entry = record(written[key]);
+    const is = said(entry.is);
+    const name = said(entry.by);
+    const id = said(entry["by-id"]);
+    return {
+      key,
+      position: is && isCheckPosition(is) ? is : "not-looked-at",
+      by: name ? { id: id ?? "", name } : null,
+      at: time(entry.at),
+      cards: Array.isArray(entry.cards) ? entry.cards.filter((card): card is string => typeof card === "string") : [],
+    };
+  });
+}
+
+/** Which of a camp's five checks are clear, in their order: what its dot
+ * draws. Something open and not looked at are both not clear. */
+export function clearChecks(content: string | null): boolean[] {
+  return campChecks(content).map((check) => check.position === "clear");
+}
+
+/**
+ * A `camp.md` with one check changed (`changes`: the entry's fields, set
+ * or, with null, taken out) and every other check, field and word as it
+ * was. An entry left with nothing in it goes, and so does `checks` once
+ * it holds none. As with `withFields`, front matter that can't be read
+ * at all is replaced by what is set here.
+ */
+export function withCheck(markdown: string, key: CheckKey, changes: Record<string, unknown>): string {
+  const checks = { ...record(readDocument(markdown).meta[CHECKS_FIELD]) };
+  const entry = { ...record(checks[key]) };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) delete entry[name];
+    else entry[name] = value;
+  }
+  if (Object.keys(entry).length) checks[key] = entry;
+  else delete checks[key];
+  return withFields(markdown, { [CHECKS_FIELD]: Object.keys(checks).length ? checks : null });
+}
+
 // ─── Changing the map ────────────────────────────────────────────────────────
 //
 // What may be done to the path, worked out here from the project as read,
@@ -433,11 +581,11 @@ export function sideQuestRef(ref: SideQuestRef): string {
 }
 
 /**
- * A document with some of its front matter fields set (a string) or
+ * A document with some of its front matter fields set (a value) or
  * taken out (null), every other field and all of its text as they were.
  * Front matter that can't be read is replaced by the fields set here.
  */
-export function withFields(markdown: string, changes: Record<string, string | null>): string {
+export function withFields(markdown: string, changes: Record<string, unknown>): string {
   const { meta, body } = readDocument(markdown);
   const fields: Record<string, unknown> = { ...meta };
   for (const [name, value] of Object.entries(changes)) {

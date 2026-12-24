@@ -17,6 +17,9 @@ export type CardDocument = {
   number: number;
   /** What the card says, without its front matter. */
   body: string;
+  /** Who added it, as written on it then; a card from before that was
+   * written down has none. */
+  author?: string | null;
 };
 
 export const CARD_DELETE_ASK = "Delete this card? It goes for good.";
@@ -63,7 +66,10 @@ export function PlaceContent({
   canEdit,
   newCardAsk = 0,
   onWriting,
+  children,
 }: {
+  /** What stands between the summary and the cards: a camp's checks. */
+  children?: ReactNode;
   onWriting?: (writing: boolean) => void;
   placeId: string;
   /** What the place's `camp.md` or `quest.md` says; empty when it says
@@ -114,6 +120,8 @@ export function PlaceContent({
         data-n03-summary
       />
 
+      {children}
+
       {cards.length === 0 ? (
         !adding && (
           <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
@@ -124,7 +132,7 @@ export function PlaceContent({
         cards.map((card) => (
           <Sheet
             key={card.id}
-            label={`Card ${card.number}`}
+            label={`Card ${card.number}${card.author ? ` · ${card.author}` : ""}`}
             body={card.body}
             empty="Nothing written on this card yet."
             canEdit={canEdit}
