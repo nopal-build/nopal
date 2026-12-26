@@ -1,0 +1,40 @@
+# Overlay for the remote dev box (see DEVBOX.md). Layered over
+# docker-compose.yml by `bin/devbox`, which exports COMPOSE_PROJECT_NAME,
+# COMPOSE_FILE, INSTANCE and DEVBOX_DOMAIN. Not used for plain `make dev`.
+#
+# - Removes every published host port: several instances run side by side
+#   and the shared Caddy in /srv/devbox routes to each by container name.
+# - Points the browser-facing S3 hostname, app base URL and Vite's allowed
+#   host at this instance's hostnames under DEVBOX_DOMAIN.
+# - Shares one pnpm store (an external volume) across all instances. The base
+#   file keeps one per service to avoid install races, so watch the first
+#   concurrent installs.
+#
+# `!reset` needs Docker Compose >= 2.24.4.
+
+services:
+  db:      { ports: !reset [] }
+  redis:   { ports: !reset [] }
+  mailpit: { ports: !reset [] }
+  minio:   { ports: !reset [] }
+  fruits:
+    ports: !reset []
+    volumes: ["devbox_pnpm_store:/pnpm-store"]
+    environment:
+      S3_PUBLIC_HOSTNAME: s3-${INSTANCE}.${DEVBOX_DOMAIN}
+      APP_BASE_URL: https://${INSTANCE}.${DEVBOX_DOMAIN}
+      DEV_ALLOWED_HOST: .${DEVBOX_DOMAIN}
+  webapp:
+    ports: !reset []
+    volumes: ["devbox_pnpm_store:/pnpm-store"]
+    environment:
+      S3_PUBLIC_HOSTNAME: s3-${INSTANCE}.${DEVBOX_DOMAIN}
+      APP_BASE_URL: https://${INSTANCE}.${DEVBOX_DOMAIN}
+      DEV_ALLOWED_HOST: .${DEVBOX_DOMAIN}
+  worker:
+    volumes: ["devbox_pnpm_store:/pnpm-store"]
+    environment:
+      S3_PUBLIC_HOSTNAME: s3-${INSTANCE}.${DEVBOX_DOMAIN}
+
+volumes:
+  devbox_pnpm_store: { external: true }

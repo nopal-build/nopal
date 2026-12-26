@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# devbox: one Nopal dev stack per git worktree. Runs on the dev box.
+#   devbox up <branch>   create worktree if needed, start its stack
+#   devbox down <name>   stop it (data kept)
+#   devbox rm <name>     stop it, delete its data and worktree
+#   devbox ls            list instances and URLs
+#   devbox sh <name>     tmux session in the worktree
+set -euo pipefail
+
+DOMAIN="${DEVBOX_DOMAIN:-dev.nopal.green}"
+REPO="${DEVBOX_REPO:-$HOME/code/nopal}"
+TREES="${DEVBOX_TREES:-$HOME/code/nopal-wt}"
+MIN_FREE_GB="${DEVBOX_MIN_FREE_GB:-6}"
+EDGE="devbox-caddy"
+SERVICES=(db redis mailpit minio minio-init webapp fruits worker)
+
+die() { echo "devbox: $*" >&2; exit 1; }
+slug() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' \
+    | sed -E 's#[^a-z0-9]+#-#g; s#^-+|-+$##g' | cut -c1-30 | sed -E 's#-+$##'
+}
+
+# Point docker compose and make at one instance.
+use() {
+  local dir="$TREES/$1"
+  [ -d "$dir" ] || die "no instance '$1' (try: devbox ls)"
+  export COMPOSE_PROJECT_NAME="nopal-$1"
+  export COMPOSE_FILE="$dir/docker-compose.yml:$REPO/docker-compose.devbox.yml"
+  export INSTANCE="$1" DEVBOX_DOMAIN="$DOMAIN"
+  export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+}
+
+edge_connect()    { docker network connect "${COMPOSE_PROJECT_NAME}_default" "$EDGE" 2>/dev/null || true; }
+edge_disconnect() { docker network disconnect "${COMPOSE_PROJECT_NAME}_default" "$EDGE" 2>/dev/null || true; }
+
+cmd_up() {
+  [ $# -eq 1 ] || die "usage: devbox up <branch>"
+  local branch=$1 name; name=$(slug "$branch")
+  case "$name" in
+    ''|logs|www-*|s3-*|mail-*) die "'$name' is reserved; pick another branch name" ;;
+  esac
+  local free; free=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
+  [ "$free" -ge "$MIN_FREE_GB" ] || die "only ${free} GB free; stop an instance first"
+
+  local dir="$TREES/$name"
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$TREES"
+    git -C "$REPO" fetch origin --quiet
+    if git -C "$REPO" show-ref --verify --quiet "refs/heads/$branch"; then
+      git -C "$REPO" worktree add "$dir" "$branch"
+    elif git -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      git -C "$REPO" worktree add --track -b "$branch" "$dir" "origin/$branch"
+    else
+      git -C "$REPO" worktree add -b "$branch" "$dir" origin/main
+    fi
+    git -C "$dir" submodule update --init --recursive
+    for f in .env db/.env; do
+      if [ -f "$REPO/$f" ]; then cp "$REPO/$f" "$dir/$f"; fi
+    done
+  fi
+
+  use "$name"
+  local fresh=0
+  docker volume inspect "${COMPOSE_PROJECT_NAME}_surreal_data" >/dev/null 2>&1 || fresh=1
+  docker compose up -d --wait --build "${SERVICES[@]}"
+  edge_connect
+  if [ "$fresh" = 1 ]; then make -C "$dir" seed; fi
+
+  echo
+  echo "  app   https://$name.$DOMAIN"
+  echo "  www   https://www-$name.$DOMAIN"
+  echo "  mail  https://mail-$name.$DOMAIN"
+  echo "  logs  https://logs.$DOMAIN"
+}
+
+cmd_down() { use "$1"; edge_disconnect; docker compose down; }
+cmd_rm()   { use "$1"; edge_disconnect; docker compose down -v --remove-orphans
+             git -C "$REPO" worktree remove --force "$TREES/$1"; }
+cmd_sh()   { [ -d "$TREES/$1" ] || die "no instance '$1'"
+             exec tmux new-session -A -s "$1" -c "$TREES/$1"; }
+cmd_ls() {
+  for d in "$TREES"/*/; do
+    [ -d "$d" ] || continue
+    local n; n=$(basename "$d")
+    local up; up=$(docker ps -q --filter "label=com.docker.compose.project=nopal-$n" | wc -l)
+    printf '%-30s containers=%-3s https://%s.%s\n' "$n" "$up" "$n" "$DOMAIN"
+  done
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  rm) shift; cmd_rm "$@" ;;
+  ls) cmd_ls ;;
+  sh) shift; cmd_sh "$@" ;;
+  *) sed -n '2,8p' "$0"; exit 1 ;;
+esac
