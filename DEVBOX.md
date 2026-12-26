@@ -481,7 +481,8 @@ ln -s ~/code/nopal/bin/devbox ~/.local/bin/devbox
 | `devbox down <name>` | Stop the stack; keep its data and worktree. |
 | `devbox rm <name>` | Delete the stack, its data and its worktree. Uses `--force`: **push first**, uncommitted and unpushed work is lost. |
 | `devbox ls` | List instances and their URLs. |
-| `devbox sh <name>` | tmux session in the worktree. |
+| `devbox sh <name>` | tmux session in the worktree, with the instance's Compose environment set, so plain `docker compose ps` and `make migrate` work inside it. Detach with `Ctrl-b d`; `devbox sh <name>` reattaches. An existing session keeps the environment it was created with (`tmux kill-session -t <name>` to recreate it). |
+| `devbox logs <name> [service...]` | Follow the instance's logs (default: all services). Plain `docker compose logs` in a worktree finds nothing, because Compose guesses the project from the folder name (`main`), not `nopal-main`. |
 | `devbox migrate <name>` | Apply pending migrations to a running stack. `up` only migrates a brand-new database. |
 | `devbox update` | Move the hub to the latest `origin/main` (so `devbox` and `docker-compose.devbox.yml` are current) and fast-forward the `main` worktree. Never touches feature worktrees. Prints a hint if new migrations arrived. |
 
@@ -507,8 +508,11 @@ gitignored.
    `nopal`, not your Mac. The Zed docs don't say where an external agent runs in a
    remote project, so this is the one check that can't be skipped. If it prints your Mac's
    name, stop and sort that out before relying on it.
-4. **tmux:** `devbox sh <name>` gives each instance a persistent session, for example for
-   `docker compose logs -f fruits` or test runs.
+4. **tmux:** `devbox sh <name>` gives each instance a persistent session that survives a
+   dropped connection or a closed Zed window. Use it for anything long: `devbox up`,
+   `make install`, test runs, an agent working overnight. Zed's own terminal is fine for
+   quick commands. For logs, `devbox logs <name> fruits` works anywhere; so does
+   `docker logs -f nopal-<name>-fruits-1`, and Dozzle at `https://logs.dev.nopal.green`.
 
 ## Phase 6: verify, in this order
 
@@ -566,6 +570,7 @@ devbox up my-feature              # worktree + stack, URLs printed
 # Zed: open ssh://nopal/~/code/nopal-wt/my-feature, edit, commit, push
 git fetch && git rebase origin/main    # inside the worktree, when main moves
 devbox migrate my-feature         # if the rebase brought new migrations
+devbox logs my-feature fruits     # follow one service's logs (omit it for all)
 devbox down my-feature            # free the RAM; data and worktree stay
 devbox rm my-feature              # after merge (push first!)
 git -C ~/code/nopal branch -D my-feature   # optional: drop the leftover local branch

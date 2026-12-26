@@ -4,7 +4,9 @@
 #   devbox down <name>   stop it (data kept)
 #   devbox rm <name>     stop it, delete its data and worktree
 #   devbox ls            list instances and URLs
-#   devbox sh <name>     tmux session in the worktree
+#   devbox sh <name>     tmux session in the worktree, with this instance's compose
+#                        environment set (docker compose ps, make migrate, ...)
+#   devbox logs <name> [service...]  follow the stack's logs (default: all services)
 #   devbox migrate <name>  apply pending DB migrations to a running stack
 #   devbox update        refresh this script's own checkout and pull the main worktree
 set -euo pipefail
@@ -119,8 +121,25 @@ cmd_update() {
 cmd_down() { use "$1"; edge_disconnect; docker compose down; }
 cmd_rm()   { use "$1"; edge_disconnect; docker compose down -v --remove-orphans
              git -C "$REPO" worktree remove --force "$TREES/$1"; }
-cmd_sh()   { [ -d "$TREES/$1" ] || die "no instance '$1'"
-             exec tmux new-session -A -s "$1" -c "$TREES/$1"; }
+# `-e` hands the instance's compose variables to the session's shells. Without
+# them plain `docker compose` guesses the project from the folder name and finds
+# nothing. A session that already exists keeps the environment it was created
+# with: `tmux kill-session -t <name>` to recreate it.
+cmd_sh() {
+  [ $# -eq 1 ] || die "usage: devbox sh <name>"
+  use "$1"
+  local envs=() v
+  for v in COMPOSE_PROJECT_NAME COMPOSE_FILE INSTANCE DEVBOX_DOMAIN HOST_UID HOST_GID; do
+    envs+=(-e "$v=${!v}")
+  done
+  exec tmux new-session -A -s "$1" -c "$TREES/$1" "${envs[@]}"
+}
+
+cmd_logs() {
+  [ $# -ge 1 ] || die "usage: devbox logs <name> [service...]"
+  use "$1"; shift
+  exec docker compose logs -f --tail=100 "$@"
+}
 cmd_ls() {
   for d in "$TREES"/*/; do
     [ -d "$d" ] || continue
@@ -136,6 +155,7 @@ case "${1:-}" in
   rm) shift; cmd_rm "$@" ;;
   ls) cmd_ls ;;
   sh) shift; cmd_sh "$@" ;;
+  logs) shift; cmd_logs "$@" ;;
   migrate) shift; cmd_migrate "$@" ;;
   update) cmd_update ;;
   *) sed -n '/^set /q;2,$p' "$0"; exit 1 ;;
