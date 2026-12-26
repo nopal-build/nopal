@@ -77,4 +77,9 @@ async function runSeed() {
   }
 }
 
-runSeed();
+// Exit explicitly: this runs under `vite-node`, which loads webapp's
+// vite.config.js (and so the React Router plugin). That plugin leaves file
+// watchers open, which keep the process alive long after "Seed complete"
+// -- `make seed` (and `devbox up`) then sat there forever. The DB
+// connection is already closed in runSeed's `finally`.
+runSeed().then(() => process.exit(0));
