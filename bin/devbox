@@ -5,6 +5,8 @@
 #   devbox rm <name>     stop it, delete its data and worktree
 #   devbox ls            list instances and URLs
 #   devbox sh <name>     tmux session in the worktree
+#   devbox migrate <name>  apply pending DB migrations to a running stack
+#   devbox update        refresh this script's own checkout and pull the main worktree
 set -euo pipefail
 
 DOMAIN="${DEVBOX_DOMAIN:-dev.nopal.green}"
@@ -73,6 +75,47 @@ cmd_up() {
   echo "  logs  https://logs.$DOMAIN"
 }
 
+# Applies pending migrations to an instance that is already running. `up`
+# only migrates a brand-new database, so after rebasing onto a main that
+# gained a migration, run this.
+cmd_migrate() {
+  [ $# -eq 1 ] || die "usage: devbox migrate <name>"
+  use "$1"
+  [ -n "$(docker compose ps -q --status running db)" ] \
+    || die "'$1' isn't running; start it first: devbox up <branch>"
+  make -C "$TREES/$1" migrate
+}
+
+# Refreshes what `devbox up` reads from the hub checkout (this script and
+# docker-compose.devbox.yml) by moving the hub to the latest origin/main,
+# then fast-forwards the persistent `main` worktree, if there is one.
+# Never touches feature worktrees: rebase those yourself.
+cmd_update() {
+  git -C "$REPO" diff --quiet && git -C "$REPO" diff --cached --quiet \
+    || die "$REPO has uncommitted changes; it should be a clean hub checkout"
+  git -C "$REPO" fetch origin --quiet
+  git -C "$REPO" switch --detach --quiet origin/main
+  echo "hub $REPO -> $(git -C "$REPO" rev-parse --short HEAD) (origin/main)"
+
+  local main="$TREES/main"
+  [ -d "$main" ] || { echo "no 'main' worktree; skipping (devbox up main creates it)"; return; }
+  [ "$(git -C "$main" branch --show-current)" = main ] \
+    || die "$main isn't on the 'main' branch; fix that by hand"
+  git -C "$main" diff --quiet && git -C "$main" diff --cached --quiet \
+    || die "$main has uncommitted changes; not pulling"
+  local before; before=$(git -C "$main" rev-parse HEAD)
+  git -C "$main" pull --ff-only --quiet
+  local after; after=$(git -C "$main" rev-parse HEAD)
+  if [ "$before" = "$after" ]; then
+    echo "main worktree already up to date"
+    return
+  fi
+  echo "main worktree $(git -C "$main" rev-parse --short "$before") -> $(git -C "$main" rev-parse --short "$after")"
+  if ! git -C "$main" diff --quiet "$before" "$after" -- db/migrations; then
+    echo "new migrations arrived: run 'devbox migrate main' (if its stack is up)"
+  fi
+}
+
 cmd_down() { use "$1"; edge_disconnect; docker compose down; }
 cmd_rm()   { use "$1"; edge_disconnect; docker compose down -v --remove-orphans
              git -C "$REPO" worktree remove --force "$TREES/$1"; }
@@ -93,5 +136,7 @@ case "${1:-}" in
   rm) shift; cmd_rm "$@" ;;
   ls) cmd_ls ;;
   sh) shift; cmd_sh "$@" ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  migrate) shift; cmd_migrate "$@" ;;
+  update) cmd_update ;;
+  *) sed -n '/^set /q;2,$p' "$0"; exit 1 ;;
 esac
