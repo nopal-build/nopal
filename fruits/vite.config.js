@@ -23,7 +23,15 @@ export default defineConfig({
     // `localhost`.
     // `fruits` is the compose service name: the worker's headless browser
     // opens the public letter page at http://fruits:3000 to print it.
-    allowedHosts: ["o.nopal.dev", "nopal.dev", "fruits"],
+    // `DEV_ALLOWED_HOST` is set by docker-compose.devbox.yml (the remote dev
+    // box, see DEVBOX.md) to a leading-dot domain like `.dev.nopal.green`,
+    // which Vite treats as that domain plus all its subdomains.
+    allowedHosts: [
+      "o.nopal.dev",
+      "nopal.dev",
+      "fruits",
+      ...(process.env.DEV_ALLOWED_HOST ? [process.env.DEV_ALLOWED_HOST] : []),
+    ],
   },
   ssr: {
     // react-markdown, remark-gfm and rehype-raw are ESM-only packages.

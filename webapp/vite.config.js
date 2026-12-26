@@ -20,7 +20,14 @@ export default defineConfig({
     // the app at these custom hostnames gets a 403 "Blocked request" for
     // every request, since the browser's Host header is `nopal.dev`/
     // `o.nopal.dev`, not `localhost`.
-    allowedHosts: ["nopal.dev", "o.nopal.dev"],
+    // `DEV_ALLOWED_HOST` is set by docker-compose.devbox.yml (the remote dev
+    // box, see DEVBOX.md) to a leading-dot domain like `.dev.nopal.green`,
+    // which Vite treats as that domain plus all its subdomains.
+    allowedHosts: [
+      "nopal.dev",
+      "o.nopal.dev",
+      ...(process.env.DEV_ALLOWED_HOST ? [process.env.DEV_ALLOWED_HOST] : []),
+    ],
   },
   ssr: {
     // react-markdown, remark-gfm and rehype-raw are ESM-only packages.
