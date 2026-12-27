@@ -142,7 +142,7 @@ function wallClockMs(timeZone: string, utcMs: number): number {
  * `null` for a time that doesn't exist there (the hour skipped when the
  * clocks go forward). A time that happens twice (clocks going back)
  * resolves to one of the two. */
-function zonedToUtcMs(timeZone: string, wallMs: number): number | null {
+export function zonedToUtcMs(timeZone: string, wallMs: number): number | null {
   const offsetAt = (utcMs: number) => wallClockMs(timeZone, utcMs) - utcMs;
   let utc = wallMs - offsetAt(wallMs);
   // A second pass settles a guess that landed on the other side of a clock change.
