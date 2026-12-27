@@ -34,10 +34,9 @@
 // a sign-in.
 //
 // Open times come from each Guide's own weekly hours and timezone (their
-// Profile's Availability section) minus the Organization's holidays and
-// the meetings they are already in (`bookings.server.ts`), between the
-// scheduler's minimum notice and how far ahead it books
-// (`schedulerSlots.ts`); nobody's real calendar is consulted.
+// Profile's Availability section) minus holidays, existing bookings and
+// synced calendar conflicts. `schedulerOffer` pauses a Guide whose calendar
+// coverage is stale or incomplete. The page never receives calendar data.
 //
 // The loader and the action return explicit lists of fields. A public
 // page gets open times and nothing about anyone: no name, id or email,

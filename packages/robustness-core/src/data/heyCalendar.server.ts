@@ -1,4 +1,4 @@
-import { normalizeBusy, type BusyInterval, type CalendarProvider } from "robustness-core/data/calendarAvailability";
+import { CalendarRetryError, normalizeBusy, type BusyInterval, type CalendarProvider } from "robustness-core/data/calendarAvailability";
 import { zonedToUtcMs } from "robustness-core/data/schedulerSlots";
 const DAY = 86_400_000;
 export class ProbeError extends Error {}
@@ -70,15 +70,25 @@ export async function heyBusy(from: string, until: string, token: string) {
 
 export const heyCalendar: CalendarProvider = { kind: "hey", readBusy: readHeyWeeks };
 
-async function readHeyWeeks({ start, end, timezone, credentials, calendarIds }: Parameters<CalendarProvider["readBusy"]>[0]) {
+async function readHeyWeeks({ start, end, timezone, credentials, calendarIds, signal }: Parameters<CalendarProvider["readBusy"]>[0]) {
   const token = credentials.accessToken;
+  async function get(path: string) {
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await fetch(`https://app.hey.com${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const retry = response.headers.get("retry-after");
+    if (retry && (response.status === 429 || response.status === 503)) {
+      const at = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+      if (Number.isFinite(new Date(at).getTime())) throw new CalendarRetryError(at);
+    }
+    return response;
+  }
   // Periods reflect HEY's visibility settings. Never toggle them to recover
   // a hidden calendar or silently treat its absence as free time.
   if (calendarIds) {
-    const response = await fetch("https://app.hey.com/calendars.json", {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      redirect: "error", signal: AbortSignal.timeout(15_000),
-    });
+    const response = await get("/calendars.json");
     check(response.status === 200);
     const selected = object(await response.json()).selected_calendar_ids;
     check(Array.isArray(selected) && calendarIds.length > 0);
@@ -91,12 +101,8 @@ async function readHeyWeeks({ start, end, timezone, credentials, calendarIds }: 
   let covered = start;
   for (let i = 0; covered < end; i++) {
     check(i < Math.ceil((end - start) / (7 * DAY)) + 2);
-    const response = await fetch(`https://app.hey.com/calendar/weeks/${date}.json`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.status === 401 || response.status === 403) throw await calendarAuthError(response, token, i + 1);
+    const response = await get(`/calendar/weeks/${date}.json`);
+    if (!signal && (response.status === 401 || response.status === 403)) throw await calendarAuthError(response, token, i + 1);
     if (response.status !== 200) throw new ProbeError(`HEY calendar read failed (HTTP ${response.status}).`);
     const week = object(await response.json());
     const first = instant(week.starts_at);

@@ -32,6 +32,12 @@ it("filters calendars and handles a 23-hour local day independently of the serve
   ]);
 });
 
+it("passes a provider Retry-After deadline to the worker without the response body", async () => {
+  const at = "Wed, 09 Jun 2027 10:18:14 GMT";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("private", { status: 429, headers: { "Retry-After": at } })));
+  await expect(heyCalendar.readBusy(input)).rejects.toMatchObject({ retryAt: Date.parse(at) });
+});
+
 it("rejects hidden calendars and unidentifiable occurrences rather than losing conflicts", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ selected_calendar_ids: [43] }))
     .mockResolvedValueOnce(Response.json({ selected_calendar_ids: [42] }))

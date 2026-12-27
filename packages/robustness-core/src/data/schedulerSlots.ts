@@ -6,10 +6,9 @@
  * bookable day, each returned as a UTC instant so the page can show it in
  * the visitor's own zone.
  *
- * Meetings already booked come off it: the caller passes each person's
- * busy times (`bookings.server.ts`'s `listBusy`). What this does NOT
- * know about yet: anyone's real calendar, or gaps between meetings. See
- * `schedule.$schedulerId.tsx`.
+ * The caller passes each person's busy times from both Nopal bookings
+ * and connected calendars. The slot calculation doesn't need to know
+ * which source supplied an interval.
  *
  * Plain module (no `.server`): pure, the screen imports the names and
  * labels, and no clock is read — the caller passes every instant.
@@ -192,7 +191,7 @@ export type OpenSlot = {
  * room for a meeting of at least `minMinutes`. `isClosed` is asked about
  * each local calendar date ("YYYY-MM-DD", in the person's own zone) —
  * pass the Organization's holidays through it (`isOrganizationHoliday`).
- * `busy` is the meetings they are already in (ISO UTC instants): no
+ * `busy` is the time already occupied (ISO UTC instants): no
  * start time falls inside one, and the room after a start stops where
  * the next one begins. A meeting that ends at a start time doesn't take
  * it.

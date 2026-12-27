@@ -8,8 +8,19 @@ export type CalendarProvider = {
     timezone: string;
     calendarIds: readonly string[] | null;
     credentials: CalendarCredentials;
+    signal?: AbortSignal;
   }): Promise<BusyInterval[]>;
 };
+
+export const CALENDAR_STALE_MS = 30 * 60_000;
+
+export class CalendarRetryError extends Error {
+  retryAt: number;
+  constructor(retryAt: number) {
+    super("Provider requested a later retry");
+    this.retryAt = retryAt;
+  }
+}
 
 export function calendarWindow(from: Date, until: Date): CalendarWindow {
   const start = from.getTime();

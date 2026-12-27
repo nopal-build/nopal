@@ -2,10 +2,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { RecordId } from "surrealdb";
 import { getDb } from "./db.server";
 import { newRecordId } from "./generic.server";
-import { calendarWindow, normalizeBusy, type BusyInterval, type CalendarCredentials, type CalendarProvider } from "./calendarAvailability";
+import { CALENDAR_STALE_MS, CalendarRetryError, calendarWindow, normalizeBusy, type BusyInterval, type CalendarCredentials, type CalendarProvider } from "./calendarAvailability";
 
 const TABLE = "calendar_connections";
-const fields = "id, provider, calendar_ids, timezone, status, last_attempt_at, last_synced_at, last_error";
+const fields = "id, provider, calendar_ids, timezone, status, last_attempt_at, last_synced_at, last_error, next_sync_at, failures";
+const minute = 60_000;
+const unleased = `(lease_until ?? '') <= $now`;
 
 type Settings = {
   provider: CalendarProvider["kind"];
@@ -19,6 +21,8 @@ export type CalendarConnection = Settings & {
   last_attempt_at: string | null;
   last_synced_at: string | null;
   last_error: "credential" | "read" | null;
+  next_sync_at: string;
+  failures: number;
 };
 type Row = Omit<CalendarConnection, "_id"> & { id: RecordId };
 type Snapshot = { start: number; end: number; busy: BusyInterval[] };
@@ -74,7 +78,7 @@ export async function connectCalendar(humanId: string, settings: Settings, crede
     data: {
       human_id: humanId, provider, timezone, calendar_ids: calendar_ids && [...new Set(calendar_ids)],
       credential, revision: 0, status: "pending", last_attempt_at: null, last_synced_at: null,
-      last_error: null, snapshot: null,
+      last_error: null, snapshot: null, next_sync_at: new Date().toISOString(), failures: 0,
     },
   });
   if (result.length !== 1) throw new Error("Calendar connection not created");
@@ -94,47 +98,94 @@ export async function disconnectCalendar(humanId: string, connectionId: string) 
   return deleted.length === 1;
 }
 
-/** One explicit read. The caller supplies a trusted server adapter, never a client callback.
- * Compare revisions so a late read cannot replace another refresh or undo a disconnect. */
-export async function refreshCalendar(humanId: string, connectionId: string, provider: CalendarProvider, from: Date, until: Date) {
+export async function dueCalendars(provider: CalendarProvider["kind"]) {
+  const due = await rows<{ id: RecordId; human_id: string }>(
+    `SELECT id, human_id, next_sync_at FROM ${TABLE}
+     WHERE provider = $provider AND next_sync_at <= $now AND ${unleased}
+     ORDER BY next_sync_at LIMIT 20`, { provider, now: new Date().toISOString() },
+  );
+  return due.map(row => ({ connectionId: String(row.id.id), humanId: row.human_id }));
+}
+
+/** Claim and check eligibility in one write. The revision fences off a late
+ * completion if another worker reclaimed the lease or the owner disconnected. */
+export async function refreshCalendar(
+  humanId: string, connectionId: string, provider: CalendarProvider, from: Date, until: Date,
+  mode: "scheduled" | "manual" | "explicit" = "explicit",
+  deadline?: AbortSignal,
+) {
   const window = calendarWindow(from, until);
   const target = { id: new RecordId(TABLE, connectionId), humanId };
-  const [connection] = await rows<Settings & { revision: number; credential: string }>(
-    `SELECT provider, timezone, calendar_ids, revision, credential FROM $id WHERE human_id = $humanId`, target,
+  const now = Date.now();
+  const eligible = mode === "scheduled" ? "AND next_sync_at <= $now"
+    : mode === "manual" ? `AND (last_attempt_at ?? '') <= $cooldown AND (failures = 0 OR next_sync_at <= $now)` : "";
+  const [connection] = await rows<Settings & { revision: number; credential: string; failures: number }>(
+    `UPDATE $id SET revision += 1, lease_until = $lease, last_attempt_at = $now
+     WHERE human_id = $humanId AND provider = $provider AND ${unleased} ${eligible}
+     RETURN provider, timezone, calendar_ids, revision, credential, failures`,
+    { ...target, provider: provider.kind, now: new Date(now).toISOString(),
+      lease: new Date(now + 2 * minute).toISOString(), cooldown: new Date(now - minute).toISOString() },
   );
-  if (!connection || connection.provider !== provider.kind) throw new Error("Calendar connection not found");
-  const last_attempt_at = new Date().toISOString();
+  if (!connection) {
+    if (mode === "explicit") throw new Error("Calendar connection not found or busy");
+    return false;
+  }
   let failure: "credential" | "read" = "credential";
   let snapshot: Snapshot | undefined;
+  let retryAt = 0;
   try {
     const credentials = open(connection.credential, context(humanId, connectionId, connection.provider));
+    if (credentials.expiresAt && !(Date.parse(credentials.expiresAt) > now)) throw new Error("Expired credential");
     failure = "read";
-    const result = await provider.readBusy({ ...window, credentials, timezone: connection.timezone, calendarIds: connection.calendar_ids });
+    const timeout = AbortSignal.timeout(minute);
+    const result = await provider.readBusy({ ...window, credentials, timezone: connection.timezone,
+      calendarIds: connection.calendar_ids, signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout });
     snapshot = { ...window, busy: normalizeBusy(result, window) };
-  } catch {
-    // Provider errors can contain private data. Keep the last successful snapshot intact.
+  } catch (error) {
+    // Never persist a raw provider error or clear the previous snapshot on failure.
+    if (error instanceof CalendarRetryError) retryAt = error.retryAt;
   }
+  const completed = Date.now();
+  const failures = snapshot ? 0 : connection.failures + 1;
+  const delay = snapshot ? 5 : Math.min(60, 2 ** (failures - 1));
+  const next_sync_at = new Date(Math.max(completed + delay * minute, retryAt)).toISOString();
   const patch = snapshot
-    ? { status: "connected", last_synced_at: new Date().toISOString(), last_error: null, snapshot }
+    ? { status: "connected", last_synced_at: new Date(completed).toISOString(), last_error: null, snapshot }
     : { status: "error", last_error: failure };
   const updated = await rows("UPDATE $id MERGE $patch WHERE human_id = $humanId AND revision = $revision RETURN id", {
-    ...target, revision: connection.revision, patch: { ...patch, revision: connection.revision + 1, last_attempt_at },
+    ...target, revision: connection.revision, patch: { ...patch, failures, next_sync_at, lease_until: null },
   });
   if (!updated.length) throw new Error("Calendar connection changed during refresh");
   if (!snapshot) throw new Error(`Calendar ${failure} failed`);
+  return true;
+}
+
+export type CalendarBusy = {
+  busy: BusyInterval[];
+  complete: boolean;
+  oldestSync: string | null;
+  hasError: boolean;
+  stale: boolean;
+};
+
+/** A temporary provider error doesn't invalidate a complete, still-fresh snapshot. */
+export function calendarUsable(calendar: CalendarBusy | undefined) {
+  return !calendar || (calendar.complete && !calendar.stale);
 }
 
 /** Missing map entry: no calendar connected. A connected account with unknown
  * coverage is distinct from a successful read with no conflicts. */
 export async function listCalendarBusy(humanIds: string[], from: Date, until: Date) {
   const window = calendarWindow(from, until);
-  const result = new Map<string, { busy: BusyInterval[]; complete: boolean; oldestSync: string | null; hasError: boolean }>();
+  const result = new Map<string, CalendarBusy>();
   if (!humanIds.length) return result;
   const connections = await rows<Pick<Row, "status" | "last_synced_at"> & { human_id: string; snapshot: Snapshot | null }>(
     `SELECT human_id, status, last_synced_at, snapshot FROM ${TABLE} WHERE human_id IN $humanIds`, { humanIds },
   );
+  const cutoff = Date.now() - CALENDAR_STALE_MS;
   for (const { human_id, status, last_synced_at, snapshot } of connections) {
-    const entry = result.get(human_id) ?? { busy: [] as BusyInterval[], complete: true, oldestSync: null, hasError: false };
+    const entry = result.get(human_id) ?? { busy: [] as BusyInterval[], complete: true, oldestSync: null, hasError: false, stale: false };
+    entry.stale ||= !last_synced_at || !(Date.parse(last_synced_at) > cutoff);
     entry.hasError ||= status === "error";
     entry.complete &&= !!snapshot && !!last_synced_at && snapshot.start <= window.start && snapshot.end >= window.end;
     if (snapshot) entry.busy.push(...snapshot.busy);

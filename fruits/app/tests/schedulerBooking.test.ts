@@ -10,6 +10,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  listBusy: vi.fn(),
+  listCalendarBusy: vi.fn().mockResolvedValue(new Map()),
+  getOrganizationRolesForHumans: vi.fn(),
   createBooking: vi.fn(),
   listUpcomingBookings: vi.fn(),
   getHumanByEmail: vi.fn(),
@@ -20,13 +23,23 @@ const db = vi.hoisted(() => ({
   getHumanById: vi.fn(),
   getFoldersByIds: vi.fn(),
 }));
+vi.mock("robustness-core/data/calendarConnections.server", async importOriginal => ({
+  ...await importOriginal<typeof import("robustness-core/data/calendarConnections.server")>(),
+  listCalendarBusy: db.listCalendarBusy,
+  listCalendarConnections: vi.fn().mockResolvedValue([]),
+}));
+vi.mock("robustness-core/data/organizations.server", async importOriginal => ({
+  ...await importOriginal<typeof import("robustness-core/data/organizations.server")>(),
+  getOrganizationRolesForHumans: db.getOrganizationRolesForHumans,
+}));
+vi.mock("robustness-core/data/projectSharing.server", () => ({ listProjectsFor: vi.fn() }));
 vi.mock("robustness-core/data/vault.server", () => ({ getFoldersByIds: db.getFoldersByIds }));
 vi.mock("../data/meetingEmails.server", () => ({ sendMeetingEmails: db.sendMeetingEmails }));
 vi.mock("robustness-core/data/bookings.server", () => ({
   createBooking: db.createBooking,
   cancelBooking: db.cancelBooking,
   listUpcomingBookings: db.listUpcomingBookings,
-  listBusy: vi.fn(),
+  listBusy: db.listBusy,
 }));
 vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("robustness-core/data/humans.server")>()),
@@ -38,9 +51,74 @@ vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
 
 import type { Booking } from "robustness-core/data/bookings.server";
 import type { Human } from "robustness-core/data/humans.server";
-import { allowAttempt, bookPublicMeeting, knownTimeZone, moveMeeting, type SchedulerOffer } from "../data/schedulerBooking.server";
+import { combinedSlots } from "robustness-core/data/schedulerSlots";
+import { allowAttempt, bookPrivateMeeting, bookPublicMeeting, knownTimeZone, moveMeeting, schedulerOffer, type FoundScheduler, type SchedulerOffer } from "../data/schedulerBooking.server";
 
 const MINUTE = 60 * 1000;
+
+const calendar = { complete: true, stale: false, hasError: false, busy: [] };
+const conflict = { ...calendar, busy: [{ startsAt: "2026-12-07T17:15:00.000Z", endsAt: "2026-12-07T17:45:00.000Z" }] };
+
+describe("schedulerOffer with calendar snapshots", () => {
+  const now = Date.parse("2026-12-06T00:00:00Z");
+  const found = {
+    organization: { _id: "org", holidays: [{ date: "2026-12-08" }] },
+    scheduler: { id: "leads", humanIds: ["ana", "zoe"] },
+    settings: { visibility: "private", minNoticeDays: 1, maxDaysAhead: 3, durations: [30, 60] },
+  } as FoundScheduler;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.getOrganizationRolesForHumans.mockResolvedValue(new Map([["ana", "Guide"], ["zoe", "Guide"]]));
+    db.getHumanById.mockImplementation(async id => ({
+      _id: id, name: id, timezone: "UTC",
+      availability: ["Mon", "Tue"].map(day => ({ day, start: "17:00", end: "19:00" })),
+    }));
+    db.listBusy.mockResolvedValue(new Map());
+  });
+
+  it("combines bookings, a still-fresh failed sync and holidays without leaking calendar state", async () => {
+    db.listBusy.mockResolvedValue(new Map([["ana", [{ startsAt: "2026-12-07T18:00:00Z", endsAt: "2026-12-07T18:30:00Z" }]]]));
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", { ...calendar, hasError: true,
+      busy: [{ startsAt: "2026-12-07T17:30:00Z", endsAt: "2026-12-07T18:00:00Z" }],
+    }]]));
+    const { guides } = await schedulerOffer(found, now);
+    expect(db.listCalendarBusy).toHaveBeenCalledWith(["ana", "zoe"], new Date("2026-12-07"), new Date("2026-12-10"));
+    expect(guides[0].slots).toEqual([
+      { start: "2026-12-07T17:00:00.000Z", minutes: 30 },
+      { start: "2026-12-07T18:30:00.000Z", minutes: 30 },
+    ]);
+    expect(Object.keys(guides[0]).sort()).toEqual(["human", "name", "slots"]);
+    expect(guides[1].slots).toHaveLength(4);
+  });
+
+  it.each([{ stale: true }, { complete: false }])("pauses only the affected Guide for %o", async state => {
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", { ...calendar, ...state }]]));
+    const { guides } = await schedulerOffer(found, now);
+    expect(guides[0].slots).toEqual([]);
+    expect(guides[1].slots).toHaveLength(4);
+    expect(combinedSlots(guides.map(g => g.slots))).toEqual(guides[1].slots);
+    // No longer connected: the Guide's original office hours are back.
+    expect((await schedulerOffer(found, now)).guides[0].slots).toHaveLength(4);
+  });
+
+  it("does not offer times after a failed calendar database read", async () => {
+    db.listCalendarBusy.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(schedulerOffer(found, now)).rejects.toThrow(/unavailable/);
+  });
+
+  it("refuses a private booking when the selected Guide picks up a conflict after the offer", async () => {
+    const offer = await schedulerOffer(found, now);
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", conflict]]));
+    const answer = await bookPrivateMeeting(offer, {
+      booker: { _id: "pat" } as Human, guideId: "ana", projectId: null, timeZone: null, origin: "https://example.org",
+      start: "2026-12-07T17:00:00.000Z", minutes: 60,
+    });
+    expect(answer).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+    expect(db.listCalendarBusy).toHaveBeenLastCalledWith(["ana"], new Date("2026-12-07T17:00Z"), new Date("2026-12-07T18:00Z"));
+    expect(db.createBooking).not.toHaveBeenCalled();
+    expect(db.sendMeetingEmails).not.toHaveBeenCalled();
+  });
+});
 
 describe("bookPublicMeeting", () => {
   const START = "2026-12-07T17:00:00.000Z";
@@ -85,6 +163,20 @@ describe("bookPublicMeeting", () => {
       expect.objectContaining({ kind: "public", guideId: "ana", bookedById: "new", minutes: 30, projectId: null, location: "https://meet.example/room" }),
     );
     expect(db.deleteHuman).not.toHaveBeenCalled();
+  });
+
+  it("falls back to another Guide when the first calendar changes just before booking", async () => {
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", conflict]]));
+    expect(await bookPublicMeeting(offer, ask())).toMatchObject({ ok: true, guideName: "Zoe" });
+    expect(db.createBooking).toHaveBeenCalledTimes(1);
+    expect(db.createBooking).toHaveBeenCalledWith(expect.objectContaining({ guideId: "zoe" }));
+  });
+
+  it("cleans up a newly created account after a failed final calendar read", async () => {
+    db.listCalendarBusy.mockRejectedValueOnce(new Error("private"));
+    expect(await bookPublicMeeting(offer, ask())).toMatchObject({ ok: false });
+    expect(db.deleteHuman).toHaveBeenCalledWith("new");
+    expect(db.createBooking).not.toHaveBeenCalled();
   });
 
   it("emails the meeting once it is booked: the booker and the Guide who took it", async () => {
@@ -232,6 +324,8 @@ describe("moveMeeting", () => {
     await moveMeeting(offer, ask({ guideId: "zoe" }));
     expect(db.createBooking).toHaveBeenCalledWith(expect.objectContaining({ guideId: "zoe" }));
     expect(await moveMeeting(offer, ask({ guideId: "nobody" }))).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+    expect(await moveMeeting(offer, ask({ guideId: "" }))).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+    expect(db.createBooking).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the meeting about the project it was about", async () => {
@@ -245,6 +339,15 @@ describe("moveMeeting", () => {
     db.createBooking.mockResolvedValue({ ok: false, reason: "taken" });
     expect(await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask())).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
     expect((await moveMeeting(offerWith("public", guide("zoe", "Zoe")), ask({ minutes: 45 }))).ok).toBe(false);
+    expect(db.cancelBooking).not.toHaveBeenCalled();
+    expect(db.sendMeetingEmails).not.toHaveBeenCalled();
+  });
+
+  it("keeps the existing meeting when the selected calendar becomes stale", async () => {
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["zoe", { ...calendar, stale: true }]]));
+    const offer = offerWith("private", guide("zoe", "Zoe"), guide("ana", "Ana"));
+    expect(await moveMeeting(offer, ask({ guideId: "zoe" }))).toEqual({ ok: false, error: "That time is no longer open. Pick another." });
+    expect(db.createBooking).not.toHaveBeenCalled();
     expect(db.cancelBooking).not.toHaveBeenCalled();
     expect(db.sendMeetingEmails).not.toHaveBeenCalled();
   });

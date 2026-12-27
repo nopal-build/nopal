@@ -76,6 +76,7 @@
     "./data/schedulerSlots": "./src/data/schedulerSlots.ts",
     "./data/bookings.server": "./src/data/bookings.server.ts",
     "./data/calendarConnections.server": "./src/data/calendarConnections.server.ts",
+    "./data/calendarSync.server": "./src/data/calendarSync.server.ts",
     "./data/calendarAvailability": "./src/data/calendarAvailability.ts",
     "./data/heyCalendar.server": "./src/data/heyCalendar.server.ts",
     "./data/steepReadings.server": "./src/data/steepReadings.server.ts",
