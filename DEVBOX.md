@@ -572,7 +572,8 @@ gitignored.
 
 ```sh
 devbox up my-feature              # worktree + stack, URLs printed
-# Zed: open ssh://nopal/~/code/nopal-wt/my-feature, edit, commit, push
+# Zed: open ssh://nopal/~/code/nopal-wt/my-feature, edit and commit
+git push -u origin HEAD           # first push: publish and track the same branch name
 git fetch && git rebase origin/main    # inside the worktree, when main moves
 devbox migrate my-feature         # if the rebase brought new migrations
 devbox logs my-feature fruits     # follow one service's logs (omit it for all)
@@ -582,8 +583,10 @@ git -C ~/code/nopal branch -D my-feature   # optional: drop the leftover local b
 devbox update                     # refresh the hub and the main worktree
 ```
 
-- A new feature branch starts from the freshly fetched `origin/main`. You never need to
-  update `main` first.
+- A new feature branch starts from the freshly fetched `origin/main` **without tracking it**.
+  You never need to update `main` first. After the first push, `git status -sb` should show
+  `my-feature...origin/my-feature`. A branch created from an existing `origin/my-feature`
+  tracks that remote branch immediately. Existing local branches keep their configuration.
 - A stale **local** branch with the same name wins over `origin/<name>`. Delete leftovers
   after `devbox rm`.
 - Run `devbox update` when `bin/devbox` or `docker-compose.devbox.yml` changed on `main`,
@@ -638,8 +641,10 @@ Acceptance test before leaving it somewhere without a screen:
   make install      # blocks until healthy; run it inside `devbox sh <name>` (tmux)
   ```
   It deletes only the instance's `node_modules` volumes, not its database.
-- **Seed logins.** Fixtures use `@seed.local` addresses (for example `gerald@seed.local`,
-  role Super). The login code arrives in `https://mail-<instance>.dev.nopal.green`.
+- **Seed logins.** `gerald@seed.local`, `austin@seed.local`, and `lucas@seed.local`
+  are Nopal Guides. All other seeded humans are Nopal Clients. Organization roles
+  are independent of platform roles (Gerald is also Super). The login code arrives
+  in `https://mail-<instance>.dev.nopal.green`.
 - **Migration `0010` "failed" on a fresh database, and `make seed` hanging after
   "Seed complete".** Both were repo bugs, fixed in the repo (a multi-line migration that
   the line-by-line `surreal sql` shell reported as parse errors; a seed script that never

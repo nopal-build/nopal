@@ -61,7 +61,8 @@ cmd_up() {
     elif git -C "$REPO" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
       git -C "$REPO" worktree add --track -b "$branch" "$dir" "origin/$branch"
     else
-      git -C "$REPO" worktree add -b "$branch" "$dir" origin/main
+      # origin/main is a starting point, not the feature branch's upstream.
+      git -C "$REPO" worktree add --no-track -b "$branch" "$dir" origin/main
     fi
     git -C "$dir" submodule update --init --recursive
     for f in .env db/.env; do

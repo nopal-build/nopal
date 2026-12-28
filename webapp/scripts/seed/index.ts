@@ -5,7 +5,8 @@
 
 import { RecordId } from "surrealdb";
 import { getDb } from "robustness-core/data/db.server";
-import { humansSeed } from "./tables/humans";
+import { humansSeed, nopalGuideIds } from "./tables/humans";
+import { setOrganizationMemberRole } from "robustness-core/data/organizations.server";
 import { provisionNewUserVault } from "robustness-core/data/dailyLog.server";
 
 // ---------------------------------------------------------------------------
@@ -56,9 +57,18 @@ async function runSeed() {
 
       for (const { id, ...data } of records) {
         const thing = new RecordId(table, id);
-        await db.upsert(thing, data);
+        // Preserve fields set during development, such as verified email and office hours.
+        await db.query("UPSERT $thing MERGE $data", { thing, data });
         console.log(`    ✓  ${table}:${id}`);
       }
+    }
+
+    console.log("\n  Seeding Nopal memberships…");
+    for (const { id } of humansSeed.records) {
+      const role = nopalGuideIds.has(id) ? "Guide" : "Client";
+      const member = await setOrganizationMemberRole(id, role);
+      if (member?.role !== role) throw new Error(`Could not seed membership for humans:${id}`);
+      console.log(`    ✓  humans:${id} → ${role}`);
     }
 
     // Provision the daily-logs vault folder + sample entry for every seeded human
