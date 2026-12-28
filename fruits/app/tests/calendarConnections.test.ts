@@ -44,7 +44,10 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     const sync = await readFile(new URL("../../../db/migrations/0019_calendar_sync.surql", import.meta.url), "utf8");
     await db.query(sync);
     await db.query(sync);
-    await db.query("DEFINE TABLE organizations SCHEMALESS; DEFINE TABLE humans SCHEMALESS;");
+    await db.query("DEFINE TABLE organization_members SCHEMALESS; DEFINE TABLE organizations SCHEMALESS; DEFINE TABLE humans SCHEMALESS;");
+    for (const owner of ["new", "guide", "other", "limited", "ok", "one"]) {
+      await db.query("CREATE organization_members CONTENT $member", { member: { role: "Guide", human_id: owner } });
+    }
     const timezone = await readFile(new URL("../../../db/migrations/0020_calendar_timezone.surql", import.meta.url), "utf8");
     await db.query(timezone);
     await db.query(timezone);
@@ -171,6 +174,14 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     vi.setSystemTime(+from + 60_000);
     expect((await syncDueCalendars(fixture)).synced).toBe(1);
     expect(await listCalendarConnections("new")).toMatchObject([{ _id: connectionId, failures: 0, status: "connected" }]);
+  });
+
+  it("skips scheduled reads after the owner loses their Guide role", async () => {
+    await connect("former");
+    await db.query('CREATE organization_members SET human_id = "former", role = "Client"');
+    const readBusy = vi.fn(fixture.readBusy);
+    expect((await syncDueCalendars({ ...fixture, readBusy })).synced).toBe(0);
+    expect(readBusy).not.toHaveBeenCalled();
   });
 
   it("runs pending connections, respects cooldowns and covers each person's longest scheduler", async () => {

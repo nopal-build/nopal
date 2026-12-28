@@ -141,6 +141,7 @@ export async function dueCalendars(provider: CalendarProvider["kind"]) {
   const due = await rows<{ id: RecordId; human_id: string }>(
     `SELECT id, human_id, next_sync_at FROM ${TABLE}
      WHERE provider = $provider AND next_sync_at <= $now AND ${unleased}
+       AND human_id IN (SELECT VALUE human_id FROM organization_members WHERE role = "Guide")
      ORDER BY next_sync_at LIMIT 20`, { provider, now: new Date().toISOString() },
   );
   return due.map(row => ({ connectionId: String(row.id.id), humanId: row.human_id }));

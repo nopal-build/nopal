@@ -14,11 +14,12 @@ const redirect = new URL("http://127.0.0.1:43827/oauth/hey/callback");
 const nonce = () => randomBytes(32).toString("base64url");
 class PilotError extends Error {}
 
+const valid = id => typeof id === "string" && /^[\x21-\x7e]{1,512}$/.test(id);
+
 // Public client registration is separate from authorizing a person's HEY account.
 // Never save the registration response: it can contain management credentials.
 export async function pilotClientId(register, dir = pilotDir) {
   const file = new URL("hey-pilot-client-id", dir);
-  const valid = id => typeof id === "string" && /^[\x21-\x7e]{1,512}$/.test(id);
   try {
     const id = readFileSync(file, "utf8").trim();
     if (!valid(id)) throw new PilotError("Invalid fruits/tmp/hey-pilot-client-id. Check the local pilot registration.");
@@ -28,11 +29,17 @@ export async function pilotClientId(register, dir = pilotDir) {
   }
   if (!register) throw new PilotError("No local HEY pilot registration. Append --register to register the public client once.");
   mkdirSync(dir, { recursive: true });
+  const id = await registerHeyClient("Nopal Calendar Pilot", redirect.href);
+  writeFileSync(file, id, { flag: "wx", mode: 0o600 });
+  return id;
+}
+
+export async function registerHeyClient(name, callback) {
   const response = await fetch(`${issuer}/oauth/clients`, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({
-      client_name: "Nopal Calendar Pilot", redirect_uris: [redirect.href],
+      client_name: name, redirect_uris: [callback],
       token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"], scope: "read",
     }),
@@ -45,10 +52,9 @@ export async function pilotClientId(register, dir = pilotDir) {
   }
   if (!valid(body?.client_id) || body.client_secret || (body.token_endpoint_auth_method ?? "none") !== "none" ||
       (body.scope ?? "read") !== "read" || (body.redirect_uris !== undefined &&
-        (!Array.isArray(body.redirect_uris) || body.redirect_uris.length !== 1 || body.redirect_uris[0] !== redirect.href))) {
+        (!Array.isArray(body.redirect_uris) || body.redirect_uris.length !== 1 || body.redirect_uris[0] !== callback))) {
     throw new PilotError("Unexpected HEY public client registration. No sign-in attempted.");
   }
-  writeFileSync(file, body.client_id, { flag: "wx", mode: 0o600 });
   return body.client_id;
 }
 

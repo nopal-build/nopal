@@ -1,10 +1,12 @@
 import { createCookie, redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { getUser, isImpersonating } from "../modules/auth/auth.server";
-import { heyCalendar, heyCallback } from "../data/heyIntegration.server";
+import { heyCalendar, heyCallback, isCalendarGuide } from "../data/heyIntegration.server";
 import { listCalendarConnections } from "robustness-core/data/calendarConnections.server";
 import { connectAndSyncCalendar } from "robustness-core/data/calendarSync.server";
-import { listHeyCalendars } from "robustness-core/data/heyMcp.server";
-import { beginHeyOAuth, exchangeHeyOAuth, revokeHeyOAuth } from "robustness-core/data/heyOAuth.server";
+import type { HeyConnectionError } from "../data/heyConnectionErrors";
+import { CalendarRetryError } from "robustness-core/data/calendarAvailability";
+import { HeyMcpError, listHeyCalendars } from "robustness-core/data/heyMcp.server";
+import { HeyOAuthError, beginHeyOAuth, exchangeHeyOAuth, revokeHeyOAuth } from "robustness-core/data/heyOAuth.server";
 
 const lifetime = 300;
 const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
@@ -24,20 +26,22 @@ export async function action({ request }: ActionFunctionArgs) {
   }
   const user = await getUser(request);
   if (!user) return new Response(null, { status: 401 });
+  if (!await isCalendarGuide(user._id)) return new Response(null, { status: 403 });
   const form = await request.formData().catch(() => null);
   if (!user.timezone || form?.get("consent") !== "read") {
     return new Response(null, { status: 400 });
   }
+  let stage: HeyConnectionError = "lookup";
   try {
-    if ((await listCalendarConnections(user._id)).length) return redirect("/profile#availability");
+    if ((await listCalendarConnections(user._id)).length) return redirect("/profile?hey=existing#availability");
+    stage = "start";
     const { url, ...pending } = beginHeyOAuth(redirectUri);
     const cookie = await pendingCookie().serialize({
       ...pending, redirectUri, owner: user._id, expires: Date.now() + lifetime * 1000,
-      onboarding: form.get("setup") === "availability",
     });
     return redirect(url, { status: 303, headers: { ...headers, "Set-Cookie": cookie } });
   } catch {
-    return redirect("/profile?hey=failed#availability", { headers });
+    return redirect("/profile?hey=" + stage + "#availability", { headers });
   }
 }
 
@@ -47,29 +51,43 @@ export async function loader({ request }: LoaderFunctionArgs) {
   if (!redirectUri) return new Response(null, { status: 503, headers });
   const cookie = pendingCookie();
   const clear = await cookie.serialize("", { maxAge: 0 });
-  let setup = "";
-  const finish = (status: "connected" | "pending" | "failed" | "empty" | "revoke") =>
-    redirect(`/profile?hey=${status}${setup}#availability`, { headers: { ...headers, "Set-Cookie": clear } });
+  const finish = (status: "connected" | "pending" | HeyConnectionError, needsRevocation = false) => {
+    const params = new URLSearchParams({ hey: status });
+    if (needsRevocation) params.set("revoke", "1");
+    return redirect("/profile?" + params + "#availability", { headers: { ...headers, "Set-Cookie": clear } });
+  };
+  let stage: HeyConnectionError = "session";
   try {
     const user = await getUser(request);
+    if (!user || await isImpersonating(request)) return finish("session");
+    stage = "cookie";
     const pending = await cookie.parse(request.headers.get("cookie"));
-    if (!user?.timezone || await isImpersonating(request) || pending?.owner !== user._id ||
-        pending.redirectUri !== redirectUri || !(pending.expires > Date.now()) || (await listCalendarConnections(user._id)).length) {
-      return finish("failed");
-    }
-    if (pending.onboarding) setup = "&setup=availability";
+    if (!pending) return finish("cookie");
+    if (pending.owner !== user._id) return finish("session");
+    if (pending.redirectUri !== redirectUri) return finish("client");
+    if (!(pending.expires > Date.now())) return finish("expired");
+    if (!user.timezone) return finish("timezone");
+    stage = "guide";
+    if (!await isCalendarGuide(user._id)) return finish("guide");
+    stage = "lookup";
+    if ((await listCalendarConnections(user._id)).length) return finish("existing");
+    stage = "exchange";
     const credentials = await exchangeHeyOAuth(new URL(request.url).searchParams, pending);
     try {
+      stage = "calendar-tool";
       const calendars = await listHeyCalendars(credentials.accessToken, AbortSignal.timeout(15_000));
-      if (!calendars.length) return finish(await revokeHeyOAuth(credentials) ? "empty" : "revoke");
+      if (!calendars.length) return finish("empty", !await revokeHeyOAuth(credentials));
+      stage = "save";
       const { synced } = await connectAndSyncCalendar(user._id, heyCalendar, {
         timezone: user.timezone, calendar_ids: calendars.map(c => c.id),
       }, credentials);
       return finish(synced ? "connected" : "pending");
-    } catch {
-      return finish(await revokeHeyOAuth(credentials) ? "failed" : "revoke");
+    } catch (error) {
+      const reason = error instanceof HeyMcpError ? error.reason : error instanceof CalendarRetryError ? "busy" : stage;
+      return finish(reason, !await revokeHeyOAuth(credentials));
     }
-  } catch {
-    return finish("failed");
+  } catch (error) {
+    if (error instanceof HeyOAuthError) return finish(error.reason, error.needsRevocation);
+    return finish(error instanceof CalendarRetryError ? "busy" : stage);
   }
 }

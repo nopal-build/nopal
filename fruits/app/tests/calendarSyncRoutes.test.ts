@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { action as disconnect } from "../routes/api.calendar.disconnect";
 import { loader as preview } from "../routes/api.calendar.availability";
 import { action as tick } from "../routes/api.calendar.sync";
@@ -7,6 +7,8 @@ import { heyCalendar } from "../data/heyIntegration.server";
 
 const { user, sync, manual } = vi.hoisted(() => ({ user: vi.fn(), sync: vi.fn(), manual: vi.fn() }));
 const { remove, availability } = vi.hoisted(() => ({ remove: vi.fn(), availability: vi.fn() }));
+const guides = vi.hoisted(() => vi.fn());
+vi.mock("robustness-core/data/organizations.server", () => ({ getOrganizationIdsWhereGuide: guides }));
 const impersonating = vi.hoisted(() => vi.fn());
 vi.mock("../modules/auth/auth.server", () => ({ getUserFromRequest: user, getUser: user, isImpersonating: impersonating }));
 vi.mock("../data/schedulerBooking.server", () => ({ availabilityPreview: availability }));
@@ -16,6 +18,7 @@ vi.mock("robustness-core/data/calendarSync.server", async importOriginal => ({
   syncDueCalendars: sync, syncCalendarNow: manual,
 }));
 
+beforeEach(() => { guides.mockResolvedValue(["org"]); });
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 const connectionId = "12345678901234567890";
 const args = (headers: Record<string, string>) => ({
@@ -36,6 +39,20 @@ it("withholds private calendar actions and previews while viewing another accoun
   expect(availability).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
   expect(manual).not.toHaveBeenCalled();
+});
+
+it("allows former Guides to disconnect but not refresh or preview", async () => {
+  vi.stubEnv("CALENDAR_SYNC_ENABLED", "true");
+  vi.stubEnv("CALENDAR_ENCRYPTION_KEY", "a".repeat(64));
+  user.mockResolvedValue({ _id: "owner" });
+  guides.mockResolvedValue([]);
+  const origin = { Origin: "https://app.example" };
+  expect((await refresh(args(origin))).status).toBe(403);
+  expect((await preview(args(origin))).init?.status).toBe(403);
+  remove.mockResolvedValue({ disconnected: true, revoked: true });
+  expect((await disconnect(args(origin))).status).toBe(200);
+  expect(manual).not.toHaveBeenCalled();
+  expect(availability).not.toHaveBeenCalled();
 });
 
 it("only disconnects the signed-in owner's connection, even with polling off", async () => {

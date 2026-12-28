@@ -28,7 +28,7 @@ function mockSession(headers?: HeadersInit) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("lists only HEY-selected IDs and names, never owner data", async () => {
+it("lists only selected calendars and ignores malformed owner addresses", async () => {
   const send = mockSession().mockResolvedValueOnce(reply(2, list));
   expect(await listHeyCalendars("fixture")).toEqual([{ id: "42", name: "Work" }, { id: "43", name: "Personal" }]);
   expect(send).toHaveBeenCalledTimes(3);
@@ -40,9 +40,47 @@ it("lists only HEY-selected IDs and names, never owner data", async () => {
   }
 });
 
+it("distinguishes identically named calendars by owner without returning other account details", async () => {
+  mockSession().mockResolvedValueOnce(reply(2, {
+    calendars: [
+      { calendar_id: 42, name: "Maybe", owner_email_address: " work@example.com ", owner_name: "private" },
+      { calendar_id: 43, name: "Maybe", owner_email_address: "personal@example.com" },
+      { calendar_id: 44, name: "Hidden", owner_email_address: "hidden@example.com" },
+      { calendar_id: 45, name: "Shared", owner_email_address: null },
+    ],
+    selected_calendar_ids: [42, 43, 45],
+  }));
+  expect(await listHeyCalendars("fixture")).toEqual([
+    { id: "42", name: "Maybe", ownerEmail: "work@example.com" },
+    { id: "43", name: "Maybe", ownerEmail: "personal@example.com" },
+    { id: "45", name: "Shared" },
+  ]);
+});
+
+it("keeps unnamed calendars selected and labels them without exposing owner data", async () => {
+  const unnamed = {
+    calendars: [
+      { calendar_id: 41 },
+      { calendar_id: 42, name: " ", owner_email_address: "private" },
+      { calendar_id: 43, name: null },
+      { calendar_id: 44 },
+      { calendar_id: 45, name: "Work" },
+    ],
+    selected_calendar_ids: [42, 43, 44, 45],
+  };
+  mockSession().mockResolvedValueOnce(reply(2, unnamed));
+  expect(await listHeyCalendars("fixture")).toEqual([
+    { id: "42", name: "Unnamed calendar 1" }, { id: "43", name: "Unnamed calendar 2" },
+    { id: "44", name: "Unnamed calendar 3" }, { id: "45", name: "Work" },
+  ]);
+  mockSession().mockResolvedValueOnce(reply(2, unnamed))
+    .mockResolvedValueOnce(reply(3, { ...week, items: [{ ...event, calendar_id: 42 }] }));
+  expect(await readHeyMcp(input)).toHaveLength(1);
+});
+
 it.each([
   { ...list, selected_calendar_ids: undefined }, { ...list, selected_calendar_ids: [99] },
-  { ...list, calendars: [{ calendar_id: 42, name: " " }], selected_calendar_ids: [42] },
+  { ...list, calendars: [{ calendar_id: " ", name: "Work" }], selected_calendar_ids: [" "] },
   { ...list, calendars: [...list.calendars, { calendar_id: "42", name: "duplicate" }] },
   { ...list, truncation: { continue: { offset: 3 } } }, { ...list, next_offset: 3 }, { ...list, withheld: true },
 ])("rejects incomplete or ambiguous calendar lists", async data => {

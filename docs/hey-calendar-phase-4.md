@@ -1,8 +1,8 @@
-# Profile availability and Guide onboarding
+# Guide availability in Profile
 
 Apply `db/migrations/0020_calendar_timezone.surql` after 0018 and 0019. A timezone change invalidates all-day coverage in the same database write, increments the revision so a late refresh cannot put it back, and marks affected connections due. Until fresh coverage arrives, those times are not offered. Changing hours without changing zones keeps coverage.
 
-Signed-out Guide invitees can opt into `/profile?setup=availability#availability` after verification from either welcome sign-in path. Setup is optional. Saving hours does not add a person to an organization scheduler or connect HEY.
+Availability is only for signed-in organization Guides in Profile. Invites and client onboarding never prompt for hours or calendar access. Former Guides can still disconnect from Profile; scheduled reads skip accounts with no Guide membership. Saving hours does not add a person to an organization scheduler or connect HEY.
 
 Profile → Availability lists the owner's calendar status, last sync and selection count (or all visible calendars). Manual refresh requires the Phase 2 switch. Disconnect removes local credentials and busy times without canceling meetings. [Phase 5](hey-calendar-phase-5.md) adds best-effort HEY revocation. Calendar controls and the preview are unavailable during impersonation.
 

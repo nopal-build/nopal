@@ -1,11 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { loader } from "../routes/welcome.$token";
 
-const { session, guides, invite } = vi.hoisted(() => ({ session: vi.fn(), guides: vi.fn(), invite: vi.fn() }));
+const { session, invite } = vi.hoisted(() => ({ session: vi.fn(), invite: vi.fn() }));
 vi.mock("../modules/auth/auth.server", () => ({ getUser: session }));
 vi.mock("../modules/auth/session.server", () => ({ sessionStorage: {} }));
 vi.mock("robustness-core/data/humans.server", () => ({ getHumanByInviteToken: invite, isInviteTokenValid: () => true }));
-vi.mock("robustness-core/data/organizations.server", () => ({ getOrganizationIdsWhereGuide: guides }));
 vi.mock("robustness-core/data/relationships.server", () => ({}));
 
 const load = () => loader({
@@ -18,23 +17,20 @@ const load = () => loader({
 
 beforeEach(() => {
   vi.resetAllMocks();
-  invite.mockResolvedValue({ _id: "invited", email: "guide@example.com", name: "Guide" });
+  invite.mockResolvedValue({ _id: "invited", email: "client@example.com", name: "Client" });
 });
 
-it("offers availability setup only to signed-out invitees with a Guide membership", async () => {
-  guides.mockResolvedValueOnce(["org"]).mockResolvedValueOnce([]);
-  expect(await load()).toMatchObject({ data: { offerAvailability: true } });
-  expect(guides).toHaveBeenCalledWith("invited");
-  expect(await load()).toMatchObject({ data: { offerAvailability: false } });
+it("keeps the normal invite sign-in payload free of calendar setup", async () => {
+  expect(await load()).toMatchObject({ data: { invitedEmail: "client@example.com", existingUser: null } });
+  expect(await load()).not.toHaveProperty("data.offerAvailability");
 });
 
-it("keeps signed-in account choices and expired invites out of setup", async () => {
-  session.mockResolvedValue({ _id: "other" });
-  expect(await load()).toMatchObject({ data: { offerAvailability: false } });
+it("preserves account choices, same-account redirects and expired invite handling", async () => {
+  session.mockResolvedValue({ _id: "other", name: "Other" });
+  expect(await load()).toMatchObject({ data: { existingUser: { name: "Other" } } });
   session.mockResolvedValue({ _id: "invited" });
   const same = await load();
   expect(same instanceof Response && same.headers.get("Location")).toBe("/profile");
   invite.mockResolvedValue(null);
   await expect(load()).rejects.toMatchObject({ status: 302 });
-  expect(guides).not.toHaveBeenCalled();
 });

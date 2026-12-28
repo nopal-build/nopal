@@ -641,8 +641,10 @@ Acceptance test before leaving it somewhere without a screen:
   make install      # blocks until healthy; run it inside `devbox sh <name>` (tmux)
   ```
   It deletes only the instance's `node_modules` volumes, not its database.
-- **Seed logins.** Fixtures use `@seed.local` addresses (for example `gerald@seed.local`,
-  role Super). The login code arrives in `https://mail-<instance>.dev.nopal.green`.
+- **Seed logins.** `gerald@seed.local`, `austin@seed.local`, and `lucas@seed.local`
+  are Nopal Guides. All other seeded humans are Nopal Clients. Organization roles
+  are independent of platform roles (Gerald is also Super). The login code arrives
+  in `https://mail-<instance>.dev.nopal.green`.
 - **Migration `0010` "failed" on a fresh database, and `make seed` hanging after
   "Seed complete".** Both were repo bugs, fixed in the repo (a multi-line migration that
   the line-by-line `surreal sql` shell reported as parse errors; a seed script that never

@@ -76,6 +76,7 @@ import {
   organizationOf,
 } from "robustness-core/data/organizations.server";
 import { AppLayout } from "../components/AppLayout";
+import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { ProfilePayments, type ProfileCharge, type ProfilePlan } from "../components/ProfilePayments";
 import { listPlans } from "robustness-core/data/billingPlans.server";
 import { describePlan } from "../data/billingNotices.server";
@@ -86,15 +87,16 @@ import { useHome } from "../hooks/useUser";
 import { displayName } from "robustness-core/data/humanNames";
 import { Input } from "stamps/Input";
 import { Badge } from "stamps/Badge";
+import { Chip } from "stamps/Chip";
 import { Stack } from "stamps/Stack";
 import { Cluster } from "stamps/Cluster";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
-import { AFTER_LOGIN_PATH } from "robustness-core/auth/landing";
 import { listCalendarConnections } from "robustness-core/data/calendarConnections.server";
 import { calendarSyncEnabled } from "robustness-core/data/calendarSync.server";
-import { heyCallback } from "../data/heyIntegration.server";
-import { CALENDAR_STALE_MS } from "robustness-core/data/calendarAvailability";
+import { heyConnectionErrors, type HeyConnectionError } from "../data/heyConnectionErrors";
+import { heyCallback, isCalendarGuide } from "../data/heyIntegration.server";
+import { CALENDAR_STALE_MS, type CalendarChoice } from "robustness-core/data/calendarAvailability";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
 import { knownTimeZone } from "../data/schedulerBooking.server";
 import type { loader as previewLoader } from "./api.calendar.availability";
@@ -182,6 +184,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const url = new URL(request.url);
   const inviteExpired = url.searchParams.get("inviteExpired") === "1";
+  const availabilityTab = url.searchParams.has("hey") ? "calendars" : url.searchParams.get("availability");
   return {
     user,
     // The nav reads these (`useVaultHidden`, `useHome`).
@@ -193,11 +196,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
     inviteExpired,
     revokedRelationships,
     organizationName: organization?.name ?? null,
-    setupAvailability: url.searchParams.get("setup") === "availability" && organizationMemberships.some(m => m.role === "Guide"),
-    viewingAs,
+    canManageAvailability: !viewingAs && organizationMemberships.some(m => m.role === "Guide"),
     syncEnabled: calendarSyncEnabled(),
     canConnectHey: !!heyCallback(request),
     heyResult: url.searchParams.get("hey"),
+    heyNeedsRevocation: url.searchParams.get("revoke") === "1",
+    availabilityTab: AVAILABILITY_TABS.find(tab => tab.key === availabilityTab)?.key ?? "office-hours",
     calendars: connections?.map(c => ({
       id: c._id,
       count: c.calendar_ids?.length ?? null,
@@ -250,6 +254,10 @@ async function handleUpdateName(request: Request, form: FormData) {
 async function handleUpdateAvailability(request: Request, form: FormData) {
   const user = await getUser(request);
   if (!user) return redirect("/login");
+
+  if (await isImpersonating(request) || !await isCalendarGuide(user._id)) {
+    throw new Response(null, { status: 403 });
+  }
 
   const timezone = String(form.get("timezone") ?? "").trim();
   if (!knownTimeZone(timezone)) {
@@ -1766,7 +1774,9 @@ function AvailabilityEditor({
   return (
     <fetcher.Form method="post" className={sprinkles({ display: "flex", flexDirection: "column", gap: 4 })}>
       <input type="hidden" name="intent" value="update-availability" />
-      <strong>Office hours</strong>
+      <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
+        Set your weekly hours. Schedulers exclude organization holidays, Nopal meetings and busy times from connected calendars.
+      </p>
       <div style={{ maxWidth: "280px" }}>
         <Select
           label="Timezone"
@@ -1831,54 +1841,103 @@ function AvailabilityEditor({
 
 type ProfileCalendar = { id: string; count: number | null; synced: string | null; status: "pending" | "connected" | "error" | "stale" };
 
-function ConnectHey({ enabled, hasTimezone, onboarding }: { enabled: boolean; hasTimezone: boolean; onboarding: boolean }) {
-  const [open, setOpen] = useState(false);
+function ConnectHey({ enabled, hasTimezone }: { enabled: boolean; hasTimezone: boolean }) {
   const [consent, setConsent] = useState(false);
-  function close() {
-    setOpen(false);
-    setConsent(false);
-  }
+  const canConnect = enabled && hasTimezone;
   return (
-    <Stack gap={2}>
-      <Cluster>
-        <button type="button" className={button({ variant: "outline" })} disabled={!enabled || !hasTimezone} onClick={() => setOpen(true)}>+ Connect HEY Calendar</button>
-      </Cluster>
-      {!enabled ? <p className={textSize.sm}>New HEY connections are paused. You can still use office hours.</p> :
-        !hasTimezone && <p className={textSize.sm}>Save your timezone above before connecting HEY.</p>}
-      <Modal open={open} onClose={close} title="Connect HEY Calendar">
-        <Stack gap={3}>
-          <p>Choose the HEY accounts you want to include. Enable “Your personal calendar” in HEY if you want externally shared calendars included. Leave Write and Send off.</p>
-          <p>Nopal reads calendar data in the background. It starts with all calendars selected in HEY. You can choose which ones block meetings here after connecting.</p>
-          <p>HEY returns full calendar items. Nopal saves encrypted credentials, your selection and busy times, not event details.</p>
-          <Checkbox checked={consent} onChange={setConsent} label="I understand HEY read access includes email, even though Nopal only requests calendar data." />
-          <Form method="post" action="/api/calendar/hey" reloadDocument>
-            {onboarding && <input type="hidden" name="setup" value="availability" />}
-            <Cluster>
-              <button type="button" className={link} onClick={close}>Cancel</button>
-              <button type="submit" name="consent" value="read" disabled={!consent} className={button({ variant: "primary" })}>Continue to HEY</button>
-            </Cluster>
-          </Form>
-        </Stack>
-      </Modal>
-    </Stack>
+    <Form method="post" action="/api/calendar/hey" reloadDocument>
+      <Stack gap={3}>
+        <h3 className={sprinkles({ fontWeight: "bold" })}>Connect HEY Calendar</h3>
+        <p>Choose the HEY accounts you want to include. Enable “Your personal calendar” in HEY to include externally shared calendars. Leave Write and Send off.</p>
+        <p>Nopal can sync calendars in the background. It starts with all calendars selected in HEY. After connecting, you can choose which calendars block meetings.</p>
+        <p>HEY returns full event details. Nopal saves encrypted credentials, your calendar selection and busy times, not event details.</p>
+        {!enabled ? <p className={textSize.sm}>New HEY connections are paused. You can still use office hours.</p> :
+          !hasTimezone && <p className={textSize.sm}>Save your timezone in Office Hours before connecting HEY.</p>}
+        <Checkbox checked={consent} onChange={setConsent} disabled={!canConnect}
+          label="I understand HEY read access includes email, even though Nopal only requests calendar data." />
+        <Cluster>
+          <button type="submit" name="consent" value="read" disabled={!canConnect || !consent} className={button({ variant: "primary" })}>Continue to HEY</button>
+        </Cluster>
+      </Stack>
+    </Form>
   );
 }
 
 const heyMessages = new Map([
-  ["connected", "HEY synced. Review the selected calendars and preview your availability below."],
+  ["connected", "HEY synced. Review your selected calendars here, then check My Available Hours."],
   ["pending", "HEY connected. Times are hidden until the first sync succeeds."],
-  ["failed", "Could not connect HEY. Check your account selection and try again."],
-  ["empty", "No selected calendars were available. Check which accounts and calendars you included in HEY."],
-  ["revoke", "Could not finish connecting. Revoke Nopal in HEY → Login & Security → Connected Apps."],
 ]);
 
-type CalendarChoices = { missing: boolean; calendars: { id: string; name: string; checked: boolean }[] };
+type CalendarChoices = { missing: boolean; calendars: (CalendarChoice & { checked: boolean })[] };
 
-function CalendarRow({ calendar, enabled, timezone, onDisconnect }: {
-  calendar: ProfileCalendar; enabled: boolean; timezone: string; onDisconnect: (revoked: boolean) => void;
+const calendarActionLayout = { display: "grid", gridTemplateColumns: "repeat(2, 1fr)", width: "fit-content" };
+const calendarActionClass = sprinkles({ gap: 2 });
+const calendarCancelClass = button({ variant: "outline", size: "compact" });
+const calendarConfirmClass = sprinkles({ justifyContent: "center" });
+
+function CalendarPicker({ connectionId, saving, onClose, onSave }: {
+  connectionId: string; saving: boolean; onClose: () => void; onSave: (ids: string[]) => void;
 }) {
   const [choices, setChoices] = useState<CalendarChoices | null>(null);
-  const ids = choices?.calendars.filter(c => c.checked).map(c => c.id);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch("/api/calendar/selection", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ connectionId }), signal: controller.signal,
+        });
+        if (!response.ok) throw new Error();
+        setChoices(await response.json());
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [connectionId]);
+
+  const groups = new Map<string, CalendarChoices["calendars"]>();
+  for (const calendar of choices?.calendars ?? []) {
+    const owner = calendar.ownerEmail ?? "Other calendars";
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner)!.push(calendar);
+  }
+  const ids = choices?.calendars.filter(c => c.checked).map(c => c.id) ?? [];
+  return (
+    <Modal open onClose={onClose} title="Which calendars block meetings?">
+      <Stack gap={3} style={{ maxHeight: "calc(100dvh - 10rem)", overflowY: "auto" }}>
+        <p>Only calendars selected in HEY appear here. This changes which events block meetings, not what HEY allows Nopal to read.</p>
+        {failed ? <p role="alert" style={{ color: semanticColors.textDanger }}>Could not load calendars. Close this window and try again.</p>
+          : (!choices || saving) && <p role="status">Updating…</p>}
+        {choices?.missing && <p role="alert">A previously selected calendar is missing. Saving will remove it from your selection.</p>}
+        {choices?.calendars.length === 0 && <p>No calendars available. Check your HEY account and calendar settings.</p>}
+        {choices && Array.from(groups, ([owner, calendars]) => (
+          <fieldset key={owner} style={{ minWidth: 0 }}>
+            <legend className={sprinkles({ fontWeight: "bold", mb: 2 })} style={{ overflowWrap: "anywhere" }}>{owner}</legend>
+            <Stack gap={2}>
+              {calendars.map(c => (
+                <Checkbox key={c.id} label={c.name} checked={c.checked} disabled={saving} onChange={checked => setChoices({
+                  ...choices, calendars: choices.calendars.map(item => item.id === c.id ? { ...item, checked } : item),
+                })} />
+              ))}
+            </Stack>
+          </fieldset>
+        ))}
+        <div className={calendarActionClass} style={calendarActionLayout}>
+          <button type="button" className={calendarCancelClass} disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="button" className={`${button({ variant: "primary", size: "compact" })} ${calendarConfirmClass}`} disabled={!ids.length || saving} onClick={() => onSave(ids)}>Save calendars</button>
+        </div>
+      </Stack>
+    </Modal>
+  );
+}
+
+function CalendarRow({ calendar, enabled, timezone, disconnectOnly, onDisconnect }: {
+  calendar: ProfileCalendar; disconnectOnly?: boolean; enabled: boolean; timezone: string; onDisconnect: (revoked: boolean) => void;
+}) {
+  const [choosing, setChoosing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -1901,19 +1960,16 @@ function CalendarRow({ calendar, enabled, timezone, onDisconnect }: {
         onDisconnect(result.revoked);
       }
       if (operation === "selection") {
-        if (!selection) setChoices(result);
-        else {
-          setChoices(null);
-          setMessage(result.synced ? "Calendars saved and synced." : "Calendars saved. Times are hidden until the next successful sync.");
-        }
+        setChoosing(false);
+        setMessage(result.synced ? "Calendars saved and synced." : "Calendars saved. Times are hidden until the next successful sync.");
       }
       if (operation === "refresh") setMessage(result.synced ? "Synced." : "No new sync yet. Try again in a few minutes.");
     } catch {
-      setChoices(null);
+      setChoosing(false);
       setMessage("Could not update this calendar. Try syncing again or check HEY access.");
     } finally {
       setPending(false);
-      if (operation !== "selection" || selection) revalidate();
+      revalidate();
     }
   }
 
@@ -1930,34 +1986,23 @@ function CalendarRow({ calendar, enabled, timezone, onDisconnect }: {
       </p>
       {!enabled && <p className={textSize.sm}>Calendar sync is paused. Outdated calendars stop new times from being offered.</p>}
       <Cluster>
-        <button type="button" className={button({ variant: "outline" })} disabled={!enabled || pending} onClick={() => run("refresh")}>Sync now</button>
-        <button type="button" className={link} disabled={!enabled || pending} onClick={() => run("selection")}>Choose calendars</button>
-        <button type="button" className={link} disabled={pending} onClick={() => setConfirming(true)}>Disconnect</button>
+        {!disconnectOnly && <>
+          <button type="button" className={button({ variant: "outline", size: "compact" })} disabled={!enabled || pending} onClick={() => run("refresh")}>Sync now</button>
+          <button type="button" className={button({ variant: "outline", size: "compact" })} disabled={!enabled || pending} onClick={() => setChoosing(true)}>Choose calendars</button>
+        </>}
+        <button type="button" className={button({ variant: "quiet" })} disabled={pending} onClick={() => setConfirming(true)}>Disconnect</button>
       </Cluster>
-      <span role="status">{pending ? "Updating…" : message}</span>
-      {choices && <Modal open onClose={() => setChoices(null)} title="Which calendars block meetings?">
-        <Stack gap={3}>
-          <p>Only calendars selected in HEY appear here. This changes which events block meetings, not what HEY allows Nopal to read.</p>
-          {choices.missing && <p role="alert">A previously selected calendar is missing. Saving will remove it from your selection.</p>}
-          {!choices.calendars.length && <p>No calendars available. Check your HEY account and calendar settings.</p>}
-          {choices.calendars.map(c => (
-            <Checkbox key={c.id} label={c.name} checked={c.checked} disabled={pending} onChange={checked => setChoices({
-              ...choices, calendars: choices.calendars.map(item => item.id === c.id ? { ...item, checked } : item),
-            })} />
-          ))}
-          <Cluster>
-            <button type="button" className={link} disabled={pending} onClick={() => setChoices(null)}>Cancel</button>
-            <button type="button" className={button({ variant: "primary" })} disabled={!ids?.length || pending} onClick={() => run("selection", ids)}>Save calendars</button>
-          </Cluster>
-        </Stack>
-      </Modal>}
+      <span role="status">{pending && !choosing ? "Updating…" : message}</span>
+      {!disconnectOnly && choosing && (
+        <CalendarPicker connectionId={calendar.id} saving={pending} onClose={() => setChoosing(false)} onSave={ids => run("selection", ids)} />
+      )}
       <Modal open={confirming} onClose={() => setConfirming(false)} title="Disconnect HEY Calendar?">
         <Stack gap={3}>
           <p>Nopal will delete this connection and its saved busy times. Those times may become bookable. {enabled ? "Nopal will also try to revoke access in HEY." : "Revoke access in HEY’s Connected Apps separately."} Existing meetings won’t be canceled.</p>
-          <Cluster>
-            <button type="button" className={button({ variant: "outline" })} onClick={() => setConfirming(false)}>Cancel</button>
-            <button type="button" className={button({ variant: "primary", tint: "danger" })} onClick={() => run("disconnect")}>Disconnect</button>
-          </Cluster>
+          <div className={calendarActionClass} style={calendarActionLayout}>
+            <button type="button" className={calendarCancelClass} onClick={() => setConfirming(false)}>Cancel</button>
+            <button type="button" className={`${button({ variant: "primary", size: "compact", tint: "danger" })} ${calendarConfirmClass}`} onClick={() => run("disconnect")}>Disconnect</button>
+          </div>
         </Stack>
       </Modal>
     </Stack>
@@ -1966,6 +2011,10 @@ function CalendarRow({ calendar, enabled, timezone, onDisconnect }: {
 
 function AvailabilityPreview() {
   const preview = useFetcher<typeof previewLoader>();
+  const { load: loadPreview } = preview;
+  useEffect(() => {
+    loadPreview("/api/calendar/availability");
+  }, [loadPreview]);
   const [minutes, setMinutes] = useState(0);
   const result = preview.data;
   const offer = result && !("message" in result) ? result : null;
@@ -1982,38 +2031,53 @@ function AvailabilityPreview() {
       days.get(day)!.push(time.format(instant));
     }
   }
-  const loading = preview.state !== "idle";
+  const loading = !result || preview.state !== "idle";
   return (
     <Stack gap={3}>
-      <h3 className={sprinkles({ fontWeight: "bold" })}>Your availability</h3>
-      <p className={textSize.sm}>Preview your next openings using saved hours only. This doesn’t reserve a time.</p>
-      <Cluster>
-        <button type="button" className={button({ variant: "outline" })} disabled={loading} onClick={() => load(offer?.selected)}>
-          {loading ? "Checking…" : result ? "Refresh preview" : "View availability"}
-        </button>
+      <Cluster align="flex-end" gap={3}>
+        {offer && (offer.schedulers.length ? (
+          <Select name="scheduler" label="Scheduler" options={offer.schedulers} value={offer.selected ?? ""} disabled={loading} onChange={e => load(e.target.value)} />
+        ) : <strong>Personal preview · default scheduling rules</strong>)}
+        <Cluster wrap={false} align="stretch" className={textSize.sm} style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
+          {offer && duration && (
+            <>
+              <span aria-hidden="true" className={sprinkles({ display: "flex", alignItems: "center" })}>Meeting length</span>
+              <Select name="minutes" label="Meeting length" hideLabel size="small" value={String(duration.minutes)}
+                onChange={e => setMinutes(Number(e.target.value))}
+                options={offer.durations.map(d => ({ value: String(d.minutes), label: durationLabel(d.minutes) }))} />
+            </>
+          )}
+          <button type="button" className={button({ variant: "quiet" })} disabled={loading} onClick={() => load(offer?.selected)}>
+            {loading ? "Checking…" : "Refresh"}
+          </button>
+        </Cluster>
       </Cluster>
       {!loading && result && "message" in result && <p role="status">{result.message}</p>}
       {!loading && offer && duration && (
-        <Stack gap={3} className={`${surfaceBase} ${sprinkles({ p: 4 })}`}>
-          <Cluster>
-            {offer.schedulers.length ? (
-              <Select name="scheduler" label="Scheduler" options={offer.schedulers} value={offer.selected ?? ""} onChange={e => load(e.target.value)} />
-            ) : <strong>Personal preview · default scheduling rules</strong>}
-            <Select name="minutes" label="Meeting length" value={String(duration.minutes)} onChange={e => setMinutes(Number(e.target.value))}
-              options={offer.durations.map(d => ({ value: String(d.minutes), label: durationLabel(d.minutes) }))} />
-          </Cluster>
+        <>
           <p className={textSize.sm}>{offer.timezone} · Minimum notice: {offer.minNoticeDays}d · Up to {offer.maxDaysAhead}d ahead</p>
           {offer.blocked ? <p>Calendar coverage is out of date or incomplete. Your times are hidden until it’s up to date.</p>
             : !days.size ? <p>No openings for this meeting length in the booking window.</p>
             : Array.from(days, ([day, times]) => (
-              <div key={day}><strong>{day}</strong><p className={textSize.sm}>{times.join(" · ")}</p></div>
+              <Stack key={day} gap={2}>
+                <strong>{day}</strong>
+                <Cluster>
+                  {times.map(time => <Chip key={time}>{time}</Chip>)}
+                </Cluster>
+              </Stack>
             ))}
           {duration.more && <p className={textSize.sm}>Showing your next {duration.starts.length} openings.</p>}
-        </Stack>
+        </>
       )}
     </Stack>
   );
 }
+
+const AVAILABILITY_TABS = [
+  { key: "office-hours", label: "Office Hours", to: "?availability=office-hours#availability" },
+  { key: "calendars", label: "Calendars", to: "?availability=calendars#availability" },
+  { key: "preview", label: "My Available Hours", to: "?availability=preview#availability" },
+];
 
 const PROFILE_SECTIONS = [
   { id: "basic", label: "Basic" },
@@ -2036,19 +2100,21 @@ export default function Profile() {
     organizationName,
     availabilityTimezone,
     availabilityRows,
-    setupAvailability,
-    viewingAs,
+    canManageAvailability,
+    availabilityTab,
     calendars,
     syncEnabled,
     canConnectHey,
     heyResult,
+    heyNeedsRevocation,
     billing,
     plans,
     planLevels,
   } = useLoaderData<typeof loader>();
   // Payments shows only for a Client with a plan or a bill.
   const hasPayments = billing.length > 0 || plans.length > 0;
-  const sections = PROFILE_SECTIONS.filter((s) => s.id !== "payments" || hasPayments);
+  const sections = PROFILE_SECTIONS.filter((s) =>
+    (s.id !== "payments" || hasPayments) && (s.id !== "availability" || canManageAvailability));
   const actionData = useActionData<typeof action>();
   const { revalidate } = useRevalidator();
 
@@ -2310,7 +2376,11 @@ export default function Profile() {
     (account) => account.email.toLowerCase() !== user.email.toLowerCase(),
   );
 
+  const heyError = heyResult && Object.hasOwn(heyConnectionErrors, heyResult)
+    ? heyConnectionErrors[heyResult as HeyConnectionError] : null;
   const [disconnectNotice, setDisconnectNotice] = useState("");
+  const onCalendarDisconnect = (revoked: boolean) => setDisconnectNotice(revoked ? "HEY disconnected." :
+      "Disconnected locally. Revoke Nopal in HEY → Login & Security → Connected Apps to finish.");
   const [activeSection, setActiveSection] =
     useState<(typeof PROFILE_SECTIONS)[number]["id"]>("basic");
 
@@ -2342,8 +2412,8 @@ export default function Profile() {
   }, []);
 
   useEffect(() => {
-    if (setupAvailability || heyResult) document.getElementById("availability")?.scrollIntoView();
-  }, [setupAvailability, heyResult]);
+    if (heyResult) document.getElementById("availability")?.scrollIntoView();
+  }, [heyResult]);
 
   function scrollToSection(id: string) {
     document.getElementById(id)?.scrollIntoView({
@@ -2772,37 +2842,48 @@ export default function Profile() {
                     ))}
                 </div>
               </div>
-            </section>
-
-            <section id="availability" className={sprinkles({ display: "flex", flexDirection: "column", gap: 4 })}>
-              <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold" })}`}>Availability</h2>
-              {setupAvailability && (
-                <Stack gap={2}>
-                  <strong>Welcome! Choose when you can meet as a Guide.</strong>
-                  <p>Save your weekly hours below. You don’t need to connect a calendar, and you can come back anytime.</p>
-                  <Link to={AFTER_LOGIN_PATH} className={link}>Skip for now</Link>
-                </Stack>
-              )}
-              <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
-                Schedulers offer times within your office hours, excluding organization holidays, Nopal meetings and busy times from connected calendars.
-              </p>
-              <div className={`${surfaceBase} ${sprinkles({ p: 4 })}`}>
-                <AvailabilityEditor initialTimezone={availabilityTimezone} initialRows={availabilityRows} />
-              </div>
-              {!viewingAs && <Stack gap={2}>
-                <h3 className={sprinkles({ fontWeight: "bold" })}>Calendars</h3>
-                {calendars === null && <p role="alert">Could not load your calendars. Try reloading Profile.</p>}
-                <span role="status">{disconnectNotice || heyMessages.get(heyResult ?? "")}</span>
+              {!canManageAvailability && <>
+                <span role="status">{disconnectNotice}</span>
                 {calendars?.map(calendar => (
                   <CalendarRow key={calendar.id} calendar={calendar} enabled={syncEnabled} timezone={availabilityTimezone}
-                    onDisconnect={revoked => setDisconnectNotice(revoked ? "HEY disconnected." :
-                      "Disconnected locally. Revoke Nopal in HEY → Login & Security → Connected Apps to finish.")} />
+                    disconnectOnly onDisconnect={onCalendarDisconnect} />
                 ))}
-                {calendars?.length === 0 && <ConnectHey enabled={canConnectHey} hasTimezone={!!user.timezone} onboarding={setupAvailability} />}
-              </Stack>}
-              {!viewingAs && <AvailabilityPreview />}
-              {setupAvailability && <Link className={link} to={AFTER_LOGIN_PATH}>Continue to Daily Log</Link>}
+              </>}
             </section>
+
+            {canManageAvailability && (
+              <section id="availability" className={sprinkles({ display: "flex", flexDirection: "column", gap: 4 })}>
+                <h2 className={`${textSize.lg} ${sprinkles({ fontWeight: "bold" })}`}>Availability</h2>
+                <CardTabs tabs={AVAILABILITY_TABS} active={availabilityTab} label="Availability">
+                  {/* Keep unsaved hours mounted while the Guide checks another tab. */}
+                  <div hidden={availabilityTab !== "office-hours"}>
+                    <AvailabilityEditor initialTimezone={availabilityTimezone} initialRows={availabilityRows} />
+                  </div>
+                  {availabilityTab === "calendars" && (
+                    <Stack gap={3}>
+                      {calendars === null && <p role="alert">Could not load your calendars. Try reloading Profile.</p>}
+                      {heyError && !disconnectNotice ? (
+                        <Stack role="alert" gap={1} className={sprinkles({ pl: 3, py: 2 })}
+                          style={{ color: semanticColors.textDanger, borderLeft: "3px solid currentColor" }}>
+                          <strong>Could not connect HEY.</strong>
+                          <p className={textSize.sm}>{heyError}</p>
+                          {heyNeedsRevocation && <p className={textSize.sm}>{heyConnectionErrors.revoke}</p>}
+                          <span className={textSize.sm}>Reference: HEY-{heyResult?.toUpperCase()}</span>
+                        </Stack>
+                      ) : (
+                        <span role="status">{disconnectNotice || heyMessages.get(heyResult ?? "")}</span>
+                      )}
+                      {calendars?.map(calendar => (
+                        <CalendarRow key={calendar.id} calendar={calendar} enabled={syncEnabled} timezone={availabilityTimezone}
+                          onDisconnect={onCalendarDisconnect} />
+                      ))}
+                      {calendars?.length === 0 && <ConnectHey enabled={canConnectHey} hasTimezone={!!user.timezone} />}
+                    </Stack>
+                  )}
+                  {availabilityTab === "preview" && <AvailabilityPreview />}
+                </CardTabs>
+              </section>
+            )}
 
             {hasPayments && (
               <section id="payments">

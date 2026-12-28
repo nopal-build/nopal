@@ -5,6 +5,13 @@ import { resource } from "robustness-core/data/heyMcp.server";
 const issuer = "https://app.hey.com";
 type Pending = { state: string; verifier: string; installId: string; redirectUri: string };
 
+// Only these fixed reasons may cross the OAuth redirect, never provider text.
+export class HeyOAuthError extends Error {
+  constructor(readonly reason: "state" | "issuer" | "denied" | "authorization" | "code" | "network" | "client" | "resource" | "exchange" | "grant" | "scope" | "refresh" | "busy", message: string, readonly needsRevocation = false) {
+    super(message);
+  }
+}
+
 function configuredClientId() {
   const id = process.env.HEY_OAUTH_CLIENT_ID;
   if (!id || !/^[\x21-\x7e]{1,512}$/.test(id)) throw new Error("HEY OAuth client is not configured.");
@@ -33,7 +40,7 @@ async function post(path: "/oauth/tokens" | "/oauth/revoke", fields: Record<stri
       body: new URLSearchParams(fields), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch {
-    throw new Error("HEY OAuth request failed.");
+    throw new HeyOAuthError("network", "HEY OAuth request failed.");
   }
 }
 
@@ -59,13 +66,19 @@ export async function revokeHeyOAuth(credentials: CalendarCredentials): Promise<
 async function requestGrant(clientId: string, installId: string, fields: Record<string, string>, signal?: AbortSignal): Promise<CalendarCredentials> {
   const response = await post("/oauth/tokens", { client_id: clientId, install_id: installId, resource, ...fields }, signal);
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
     const retry = response.headers.get("retry-after");
     if (retry && (response.status === 429 || response.status === 503)) {
       const at = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
-      if (Number.isFinite(new Date(at).getTime())) throw new CalendarRetryError(at);
+      if (Number.isFinite(new Date(at).getTime())) {
+        await response.body?.cancel().catch(() => {});
+        throw new CalendarRetryError(at);
+      }
     }
-    throw new Error(`HEY token request failed (HTTP ${response.status}).`);
+    const error = (await response.json().catch(() => null))?.error;
+    const reason = response.status === 429 || response.status >= 500 ? "busy"
+      : error === "invalid_client" || error === "unauthorized_client" ? "client"
+      : error === "invalid_target" ? "resource" : error === "invalid_grant" ? "code" : "exchange";
+    throw new HeyOAuthError(reason, `HEY token request failed (HTTP ${response.status}).`);
   }
 
   const payload: unknown = await response.json().catch(() => null);
@@ -78,8 +91,10 @@ async function requestGrant(clientId: string, installId: string, fields: Record<
       grant.token_type.toLowerCase() !== "bearer" || !isToken(accessToken) || !isToken(refreshToken) ||
       typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds <= 0 || !Number.isFinite(expiresAt.getTime())) {
     // Only revoke tokens returned by this response, not an omitted refresh token from storage.
-    await revokeTokens(clientId, accessToken, grant?.refresh_token);
-    throw new Error("Invalid HEY OAuth grant.");
+    const revoked = await revokeTokens(clientId, accessToken, grant?.refresh_token);
+    const reason = !isToken(accessToken) ? "grant" : grant?.scope !== "read" ? "scope"
+      : !isToken(refreshToken) ? "refresh" : "grant";
+    throw new HeyOAuthError(reason, "Invalid HEY OAuth grant.", !revoked && (isToken(accessToken) || isToken(grant?.refresh_token)));
   }
   return { accessToken, refreshToken, expiresAt: expiresAt.toISOString(), clientId, installId };
 }
@@ -87,9 +102,11 @@ async function requestGrant(clientId: string, installId: string, fields: Record<
 export async function exchangeHeyOAuth(params: URLSearchParams, pending: Pending): Promise<CalendarCredentials> {
   const single = (key: string) => params.getAll(key).length === 1 ? params.get(key) : null;
   const code = single("code");
-  if (!pending.state || single("state") !== pending.state || single("iss") !== issuer || params.has("error") || !code?.trim()) {
-    throw new Error("Invalid HEY OAuth callback.");
-  }
+  const invalid = "Invalid HEY OAuth callback.";
+  if (!pending.state || single("state") !== pending.state) throw new HeyOAuthError("state", invalid);
+  if (single("iss") !== issuer) throw new HeyOAuthError("issuer", invalid);
+  if (params.has("error")) throw new HeyOAuthError(single("error") === "access_denied" ? "denied" : "authorization", invalid);
+  if (!code?.trim()) throw new HeyOAuthError("code", invalid);
   return requestGrant(configuredClientId(), pending.installId, {
     grant_type: "authorization_code", redirect_uri: pending.redirectUri, code, code_verifier: pending.verifier,
   });

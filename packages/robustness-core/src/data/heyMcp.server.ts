@@ -1,4 +1,4 @@
-import { CalendarRetryError, calendarWindow, type CalendarProvider } from "robustness-core/data/calendarAvailability";
+import { CalendarRetryError, calendarWindow, type CalendarChoice, type CalendarProvider } from "robustness-core/data/calendarAvailability";
 import { busyCollector, ProbeError } from "robustness-core/data/heyCalendar.server";
 
 export const resource = "https://mcp.hey.com/mcp";
@@ -10,8 +10,18 @@ type Tool = { name: "list_calendars"; arguments: Record<string, never> }
   | { name: "get_week"; arguments: { date: string; offset?: number } };
 type Call = (tool: Tool) => Promise<Fields>;
 
+export class HeyMcpError extends ProbeError {
+  readonly reason: "calendar-format" | "calendar-access" | "calendar-network" | "calendar-tool" | "busy";
+
+  constructor(reason: HeyMcpError["reason"], message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 function requireResult(ok: unknown, stage: string): asserts ok {
-  if (!ok) throw new ProbeError(`Unexpected HEY MCP ${stage}. No availability returned.`);
+  if (!ok) throw new HeyMcpError(stage === "deadline" ? "calendar-network" : "calendar-format",
+    `Unexpected HEY MCP ${stage}. No availability returned.`);
 }
 
 function fields(value: unknown): value is Fields {
@@ -79,7 +89,9 @@ async function session<T>(token: string, signal: AbortSignal | undefined, run: (
         const at = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
         if (Number.isFinite(new Date(at).getTime())) throw new CalendarRetryError(at);
       }
-      throw new ProbeError(`HEY MCP ${method} failed (HTTP ${response.status}).`);
+      const reason = response.status === 401 || response.status === 403 ? "calendar-access"
+        : response.status === 429 || response.status >= 500 ? "busy" : "calendar-tool";
+      throw new HeyMcpError(reason, `HEY MCP ${method} failed (HTTP ${response.status}).`);
     }
     if (id === undefined) {
       void response.body?.cancel().catch(() => {});
@@ -108,7 +120,7 @@ async function session<T>(token: string, signal: AbortSignal | undefined, run: (
     result = await run(tool => post("tools/call", tool));
   } catch (error) {
     if (error instanceof ProbeError || error instanceof CalendarRetryError) throw error;
-    throw new ProbeError("Unable to read HEY MCP. No availability returned.");
+    throw new HeyMcpError(error instanceof SyntaxError ? "calendar-format" : "calendar-network", "Unable to read HEY MCP. No availability returned.");
   } finally {
     if (headers["MCP-Session-Id"] && !signal?.aborted) {
       try {
@@ -122,7 +134,7 @@ async function session<T>(token: string, signal: AbortSignal | undefined, run: (
 }
 
 function content(result: Fields, tool: Tool["name"]) {
-  if (result.isError) throw new ProbeError(`HEY MCP ${tool} returned a tool error.`);
+  if (result.isError) throw new HeyMcpError("calendar-tool", `HEY MCP ${tool} returned a tool error.`);
   const data = result.structuredContent;
   requireResult(fields(data) && !data.next_page && !data.next_offset && !data.withheld && !data.truncated &&
     !data.has_more && !data.next_cursor, `${tool} structure`);
@@ -149,15 +161,21 @@ function calendarList(result: Fields) {
   return { listed, selected };
 }
 
-export function listHeyCalendars(accessToken: string, signal?: AbortSignal): Promise<{ id: string; name: string }[]> {
+export function listHeyCalendars(accessToken: string, signal?: AbortSignal): Promise<CalendarChoice[]> {
   return session(accessToken, signal, async call => {
     const { listed, selected } = calendarList(await call(listTool));
-    const calendars: { id: string; name: string }[] = [];
+    const calendars: CalendarChoice[] = [];
+    let unnamed = 0;
     for (const [id, calendar] of listed) {
       if (!selected.has(id)) continue;
-      const name = calendar.name;
-      requireResult(typeof name === "string" && name.trim(), "calendar name");
-      calendars.push({ id, name });
+      // Names are display-only. Never drop an unnamed calendar or use its owner's email as a label.
+      const name = typeof calendar.name === "string" ? calendar.name.trim() : "";
+      const owner = calendar.owner_email_address;
+      const ownerEmail = typeof owner === "string" ? owner.trim() : "";
+      calendars.push({
+        id, name: name || `Unnamed calendar ${++unnamed}`,
+        ...(/^[^\s@]+@[^\s@]+$/.test(ownerEmail) ? { ownerEmail } : {}),
+      });
     }
     return calendars;
   });

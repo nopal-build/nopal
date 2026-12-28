@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, statSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { configureDevbox } from "./hey-devbox.mjs";
 import { calendarDiagnostics } from "./hey-mcp.mjs";
 import { cliBusy } from "./hey-cli.mjs";
 import { authorization, callbackCode, pilotClientId, readOnce } from "./hey-oauth.mjs";
@@ -37,6 +38,32 @@ it("registers only on request and reuses only the public ID", async () => {
       redirect_uris: [request.url.searchParams.get("redirect_uri")] });
     expect(readdirSync(dir)).toEqual(["hey-pilot-client-id"]);
     expect(readFileSync(new URL("hey-pilot-client-id", dir), "utf8")).toBe(clientId);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+it("registers a separate HTTPS devbox client once without saving management credentials", async () => {
+  const dir = registrationDir();
+  const home = fileURLToPath(dir);
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ client_id: clientId, registration_access_token: "private" }));
+  vi.stubGlobal("fetch", send);
+  try {
+    await expect(configureDevbox("../other", home)).rejects.toThrow(/Invalid/);
+    expect(await configureDevbox("onboarding", home)).toBe(true);
+    const callback = "https://onboarding.dev.nopal.green/api/calendar/hey";
+    expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ redirect_uris: [callback], scope: "read", token_endpoint_auth_method: "none" });
+    const file = join(home, ".config/nopal-hey/nopal-onboarding.env");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const config = readFileSync(file, "utf8");
+    expect(config).not.toContain("private");
+    expect(config).toContain(callback);
+    expect(config).toMatch(/^CRON_SECRET=$/m);
+    expect(config).toMatch(/^CALENDAR_ENCRYPTION_KEY=[a-f0-9]{64}$/m);
+    expect(config).toMatch(/^SESSION_SECRET=[a-f0-9]{64}$/m);
+    expect(await configureDevbox("onboarding", home)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(readFileSync(file, "utf8")).toBe(config);
   } finally {
     rmSync(dir, { recursive: true });
   }

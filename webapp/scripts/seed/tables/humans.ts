@@ -3,6 +3,9 @@ import type { SeedTable, SeedRecord } from "../index";
 
 type HumanSeed = SeedRecord<Human>;
 
+// Organization roles are independent of platform privileges. Other fixtures default to Client.
+export const nopalGuideIds = new Set(["super_1", "admin_1", "admin_2"]); // Gerald, Austin, Lucas
+
 /**
  * Fixture humans use a RESERVED domain, never the team's real one.
  *
@@ -41,18 +44,6 @@ export const humansSeed: SeedTable<Human> = {
       name: "Lucas J",
       email: "lucas@seed.local",
       role: "Admin",
-    },
-    {
-      id: "admin_3",
-      name: "James W",
-      email: "james@seed.local",
-      role: "Admin",
-    },
-    {
-      id: "admin_4",
-      name: "Cam W",
-      email: "cam@seed.local",
-      role: "Human",
     },
     {
       id: "human_1",

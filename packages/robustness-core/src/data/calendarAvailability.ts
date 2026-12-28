@@ -7,11 +7,12 @@ export type CalendarCredentials = {
   clientId?: string;
   installId?: string;
 };
+export type CalendarChoice = { id: string; name: string; ownerEmail?: string };
 export type CalendarProvider = {
   kind: "hey";
   refresh?: (credentials: CalendarCredentials, signal?: AbortSignal) => Promise<CalendarCredentials>;
   revoke?: (credentials: CalendarCredentials) => Promise<boolean>;
-  listCalendars?: (accessToken: string, signal?: AbortSignal) => Promise<{ id: string; name: string }[]>;
+  listCalendars?: (accessToken: string, signal?: AbortSignal) => Promise<CalendarChoice[]>;
   /** Return the whole half-open window or throw. Never return a partial result. */
   readBusy(input: CalendarWindow & {
     timezone: string;
