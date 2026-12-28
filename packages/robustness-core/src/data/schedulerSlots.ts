@@ -6,9 +6,10 @@
  * bookable day, each returned as a UTC instant so the page can show it in
  * the visitor's own zone.
  *
- * The caller passes each person's busy times from both Nopal bookings
- * and connected calendars. The slot calculation doesn't need to know
- * which source supplied an interval.
+ * Meetings already booked come off it: the caller passes each person's
+ * busy times (`bookings.server.ts`'s `listBusy`). What this does NOT
+ * know about yet: anyone's real calendar, or gaps between meetings. See
+ * `schedule.$schedulerId.tsx`.
  *
  * Plain module (no `.server`): pure, the screen imports the names and
  * labels, and no clock is read — the caller passes every instant.
@@ -141,7 +142,7 @@ function wallClockMs(timeZone: string, utcMs: number): number {
  * `null` for a time that doesn't exist there (the hour skipped when the
  * clocks go forward). A time that happens twice (clocks going back)
  * resolves to one of the two. */
-export function zonedToUtcMs(timeZone: string, wallMs: number): number | null {
+function zonedToUtcMs(timeZone: string, wallMs: number): number | null {
   const offsetAt = (utcMs: number) => wallClockMs(timeZone, utcMs) - utcMs;
   let utc = wallMs - offsetAt(wallMs);
   // A second pass settles a guess that landed on the other side of a clock change.
@@ -191,7 +192,7 @@ export type OpenSlot = {
  * room for a meeting of at least `minMinutes`. `isClosed` is asked about
  * each local calendar date ("YYYY-MM-DD", in the person's own zone) —
  * pass the Organization's holidays through it (`isOrganizationHoliday`).
- * `busy` is the time already occupied (ISO UTC instants): no
+ * `busy` is the meetings they are already in (ISO UTC instants): no
  * start time falls inside one, and the room after a start stops where
  * the next one begins. A meeting that ends at a start time doesn't take
  * it.

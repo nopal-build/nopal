@@ -20,15 +20,10 @@
 // another time on the same page, which books the new time and then gives
 // the old one back.
 import { cancelBooking, createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
-import { calendarUsable, listCalendarBusy } from "robustness-core/data/calendarConnections.server";
-import { calendarFreeForBooking } from "robustness-core/data/calendarSync.server";
-import { heyCalendar } from "./heyIntegration.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
   getOrganizations,
-  getOrganization,
-  getOrganizationsForHuman,
   getOrganizationRolesForHumans,
   isOrganizationHoliday,
   type MeetingScheduler,
@@ -66,7 +61,7 @@ export type SchedulerOffer = FoundScheduler & {
 
 /** Every time the scheduler offers right now: each Guide's weekly hours
  * between the minimum notice and how far ahead it books, minus holidays
- * and conflicts from Nopal meetings and synced calendars. */
+ * and the meetings they are already in. */
 export async function schedulerOffer(found: FoundScheduler, now = Date.now()): Promise<SchedulerOffer> {
   const { organization, scheduler, settings } = found;
   // Only a current, unsuspended Guide is offered. The Org page already
@@ -77,68 +72,33 @@ export async function schedulerOffer(found: FoundScheduler, now = Date.now()): P
   ]);
   const guides = humans.filter((h): h is Human => !!h && !h.suspendedAt && roles.get(h._id) === "Guide");
 
-  const { earliest, latest, slotsFor } = await offerWindow(organization, settings, guides, now);
-  return {
-    ...found, earliest, latest,
-    guides: guides.map(human => ({ human, name: displayName(human), slots: slotsFor(human) ?? [] })),
-  };
-}
-
-/** Keep missing coverage distinct from a fully booked window for the owner's preview. */
-async function offerWindow(organization: Pick<Organization, "holidays">, settings: SchedulerSettings, guides: Human[], now: number) {
   // Both ends are counted from this moment, in 24-hour days.
   const earliest = new Date(now + settings.minNoticeDays * DAY_MS);
   const latest = new Date(now + settings.maxDaysAhead * DAY_MS);
   // A failed read throws rather than offering a booked time again.
-  const ids = guides.map((g) => g._id);
-  // A conflict after the last bookable start can still cut short the room before it.
-  const until = new Date(latest.getTime() + DAY_MS);
-  const [bookings, calendars] = await Promise.all([
-    listBusy(ids, earliest, until),
-    listCalendarBusy(ids, earliest, until),
-  ]);
+  const busy = await listBusy(
+    guides.map((g) => g._id),
+    earliest,
+    // A meeting that starts after the last bookable start can still cut short the room before it.
+    new Date(latest.getTime() + DAY_MS),
+  );
 
   return {
+    ...found,
     earliest,
     latest,
-    slotsFor(human: Human) {
-      const calendar = calendars.get(human._id);
-      return calendarUsable(calendar) ? availableSlots(human, {
+    guides: guides.map((human) => ({
+      human,
+      name: displayName(human),
+      // Each start is an ISO UTC instant with the minutes free after it.
+      slots: availableSlots(human, {
         earliest,
         latest,
         minMinutes: settings.durations[0],
         isClosed: (date) => isOrganizationHoliday(organization, date),
-        busy: [...(bookings.get(human._id) ?? []), ...(calendar?.busy ?? [])],
-      }) : null;
-    },
-  };
-}
-
-/** A private view of saved hours, never a pooled offer or a list of conflicts. */
-export async function availabilityPreview(owner: string, requested: string | null, now = Date.now()) {
-  const [human, memberships] = await Promise.all([getHumanById(owner), getOrganizationsForHuman(owner)]);
-  if (!human || human.suspendedAt) throw new Error("Unavailable account");
-  if (!human.timezone || !human.availability?.length) return { message: "Save your timezone and office hours to see available times." };
-
-  const organizations = await Promise.all(memberships.map(m => getOrganization(m.organization_id)));
-  if (organizations.some(org => !org)) throw new Error("Unavailable organization");
-  const choices = organizations.flatMap((org, i) => !org || memberships[i].role !== "Guide" ? [] :
-    (org.schedulers ?? []).filter(s => s.humanIds.includes(owner)).map(scheduler => ({ org, scheduler })));
-  const choice = choices.find(c => c.scheduler.id === requested) ?? choices[0];
-  const settings = schedulerSettings(choice?.scheduler ?? {});
-  const window = await offerWindow(choice?.org ?? organizations[0] ?? {}, settings, [human], now);
-  const slots = window.slotsFor(human);
-  return {
-    timezone: human.timezone,
-    schedulers: choices.map(({ scheduler }) => ({ value: scheduler.id, label: scheduler.name })),
-    selected: choice?.scheduler.id ?? null,
-    minNoticeDays: settings.minNoticeDays,
-    maxDaysAhead: settings.maxDaysAhead,
-    blocked: slots === null,
-    durations: settings.durations.map(minutes => {
-      const matching = slots?.filter(slot => slot.minutes >= minutes) ?? [];
-      return { minutes, starts: matching.slice(0, 40).map(slot => slot.start), more: matching.length > 40 };
-    }),
+        busy: busy.get(human._id),
+      }),
+    })),
   };
 }
 
@@ -171,22 +131,8 @@ type Written = { ok: true; booking: Booking; guide: SchedulerOffer["guides"][num
 async function write(offer: SchedulerOffer, asked: Asked, booker: Human, candidates: SchedulerOffer["guides"], project: Project): Promise<Written> {
   const startMs = Date.parse(asked.start);
   if (Number.isNaN(startMs) || !offer.settings.durations.includes(asked.minutes)) return { ok: false, error: GONE };
-  const start = new Date(startMs);
-  const end = new Date(startMs + asked.minutes * 60_000);
-  // One provider time budget for the whole submission, including public fallback.
-  // A private submission has only the chosen Guide in candidates.
-  const deadline = AbortSignal.timeout(8_000);
-  let guide = pickPerson(candidates, start.toISOString(), asked.minutes);
-  try {
-    while (guide) {
-      if (await calendarFreeForBooking(guide.human._id, start, end, heyCalendar, deadline)) break;
-      candidates = candidates.filter((candidate) => candidate !== guide);
-      guide = pickPerson(candidates, start.toISOString(), asked.minutes);
-    }
-  } catch {
-    // A failed snapshot read isn't an empty calendar. Return through normal cleanup.
-    return { ok: false, error: FAILED };
-  }
+  // The times are worked out again here: what the page showed may be minutes old.
+  const guide = pickPerson(candidates, new Date(startMs).toISOString(), asked.minutes);
   if (!guide) return { ok: false, error: GONE };
 
   const result = await createBooking({
@@ -196,7 +142,7 @@ async function write(offer: SchedulerOffer, asked: Asked, booker: Human, candida
     kind: offer.settings.visibility,
     guideId: guide.human._id,
     bookedById: booker._id,
-    startsAt: start,
+    startsAt: new Date(startMs),
     minutes: asked.minutes,
     projectId: project?.id ?? null,
     location: offer.settings.location,
@@ -240,9 +186,7 @@ export async function moveMeeting(
   asked: Asked & { booker: Human; guideId: string | null; from: Booking },
 ): Promise<BookingAnswer> {
   const { booker, from } = asked;
-  const candidates = offer.guides.filter((g) =>
-    g.human._id !== booker._id && (offer.settings.visibility === "public" || g.human._id === asked.guideId),
-  );
+  const candidates = offer.guides.filter((g) => g.human._id !== booker._id && (!asked.guideId || g.human._id === asked.guideId));
   const [folder] = from.project_id ? await getFoldersByIds([from.project_id]) : [];
   const written = await write(offer, asked, booker, candidates, folder ? { id: folder._id, name: folder.name } : null);
   if (!written.ok) return written;

@@ -141,31 +141,6 @@ httpServer.listen(3000, () => {
   // to be set in the environment (fly secrets set CRON_SECRET=<value>).
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret) {
-    // Each instance may tick. The database leases individual connections;
-    // don't arm this on staging copies or before provider access is confirmed.
-    if (process.env.CALENDAR_SYNC_ENABLED === "true") {
-      const runCalendarSync = async () => {
-        try {
-          const response = await fetch("http://localhost:3000/api/calendar/sync", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${cronSecret}` },
-            redirect: "error",
-            signal: AbortSignal.timeout(120_000),
-          });
-          if (!response.ok) console.error("[cron] calendar/sync HTTP", response.status);
-          else {
-            const { synced, failed } = await response.json();
-            if (synced || failed) console.log("[cron] calendar/sync", { synced, failed });
-          }
-        } catch {
-          console.error("[cron] calendar/sync failed");
-        } finally {
-          setTimeout(runCalendarSync, 60_000);
-        }
-      };
-      setTimeout(runCalendarSync, withJitter(10_000, 20_000));
-    }
-
     const runArchiveCleanup = async () => {
       try {
         const res = await fetch(

@@ -12,8 +12,6 @@ import {
 } from "react-router";
 import { startRegistration } from "@simplewebauthn/browser";
 import { AuthShell, AuthErrorText } from "../components/AuthShell";
-import { getOrganizationIdsWhereGuide } from "robustness-core/data/organizations.server";
-import { Checkbox } from "stamps/Checkbox";
 import { surfaceBase } from "stamps/surface.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
@@ -60,7 +58,6 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
 
   return data({
-    offerAvailability: !existingUser && (await getOrganizationIdsWhereGuide(invitedHuman._id)).length > 0,
     invitedName: invitedHuman.name,
     invitedEmail: invitedHuman.email,
     token: params.token as string,
@@ -196,20 +193,15 @@ function ExistingSessionChoice({
 }
 
 function PasskeySetup({
-  offerAvailability,
   invitedName,
   invitedEmail,
   token,
 }: {
-  offerAvailability: boolean;
   invitedName: string;
   invitedEmail: string;
   token: string;
 }) {
   const submit = useSubmit();
-  const [setup, setSetup] = useState(false);
-  const login = new URLSearchParams({ email: invitedEmail });
-  if (offerAvailability && setup) login.set("redirectTo", "/profile?setup=availability#availability");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -249,7 +241,7 @@ function PasskeySetup({
       // Skip the login form entirely: submit the email straight to /login's
       // action, which sends the TOTP code and redirects to /verify — same as
       // if the user had typed their email and clicked "Send Code" manually.
-      submit(login, { method: "post", action: "/login" });
+      submit({ email: invitedEmail }, { method: "post", action: "/login" });
     } catch (err) {
       if (err instanceof Error && err.name === "NotAllowedError") {
         // User cancelled the browser's passkey prompt — not a real error.
@@ -278,9 +270,6 @@ function PasskeySetup({
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle }}>
           Set up a passkey and sign in with your fingerprint, face or PIN.
         </p>
-        {offerAvailability && (
-          <Checkbox label="Set up my office hours after sign-in" checked={setup} onChange={setSetup} disabled={busy} />
-        )}
         {error && (
           <div className={textSize.sm}>
             <AuthErrorText>{error}</AuthErrorText>
@@ -299,7 +288,7 @@ function PasskeySetup({
       </div>
       <div className={sprinkles({ mt: 8, textAlign: "center" })}>
         <Link
-          to={`/login?${login}`}
+          to={`/login?email=${encodeURIComponent(invitedEmail)}`}
           className={link}
         >
           Skip for now, I'll use an email code
@@ -310,7 +299,7 @@ function PasskeySetup({
 }
 
 export default function WelcomePasskeySetup() {
-  const { invitedName, invitedEmail, token, existingUser, offerAvailability } =
+  const { invitedName, invitedEmail, token, existingUser } =
     useLoaderData<typeof loader>();
 
   if (existingUser) {
@@ -324,7 +313,6 @@ export default function WelcomePasskeySetup() {
 
   return (
     <PasskeySetup
-      offerAvailability={offerAvailability}
       invitedName={invitedName}
       invitedEmail={invitedEmail}
       token={token}
