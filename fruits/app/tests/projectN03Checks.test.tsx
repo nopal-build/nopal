@@ -65,7 +65,8 @@ const { splitFrontmatter } = await import("robustness-core/data/project.types");
 const vault = await import("robustness-core/data/vault.server");
 const { CampStateIcon } = await import("../components/project-n03/PlaceTools");
 const { CampChecks, CheckLine } = await import("../components/project-n03/CampChecks");
-const { PlaceContent, FilingKeys, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
+const { PlaceContent, FilingKeys, actsOnCards, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
+const { askToSend } = await import("../components/project-n03/useFilingQueue");
 const { ProjectMap } = await import("../components/project-n03/ProjectMap");
 const page = await import("../routes/project-n03.$folderId");
 
@@ -525,6 +526,14 @@ describe("the strip, the line and a card, as drawn", () => {
     expect(place(false)).not.toContain("<button");
   });
 
+  it("a card can hold the keyboard and says which card it is, whoever looks", () => {
+    for (const html of [place(true), place(false)]) {
+      const card = html.split('data-n03-card="c7"')[0].split("<div").pop()! + html.split('data-n03-card="c7"')[1].split(">")[0];
+      for (const said of ['tabindex="0"', 'role="group"', 'aria-label="Card 7 · Cal Crafter"']) expect(card).toContain(said);
+      expect(html.match(/role="status"/g)).toHaveLength(1);
+    }
+  });
+
   // Which card is the current one is the page's to hold, and a browser's
   // to show: no card is current on a page nobody has pressed.
   it("until a card is chosen the page has no filing keys on it, whoever looks", () => {
@@ -541,6 +550,11 @@ describe("the strip, the line and a card, as drawn", () => {
       ["Materials 4", "true"],
       ["Sequencing 5", "false"],
     ]);
+    // 0 is said while there is something to clear, in plain words, not as a sixth key.
+    expect(html).toMatch(/<button[^>]*aria-keyshortcuts="0"[^>]*>Clear 0<\/button>/);
+    expect(renderToStaticMarkup(<FilingKeys filed={[]} onFile={() => {}} />)).not.toContain("Clear");
+    // The arrows are not on the card: they are keys to be found.
+    expect(html).not.toMatch(/←|→/);
     // One word each. Which word is Austin's: not always one of the name's own.
     for (const check of CHECKS) expect(check.short).toMatch(/^[A-Z][a-z]+$/);
   });
@@ -605,6 +619,28 @@ describe("the keys on a card", () => {
     expect(filedAfter(["materials"], [ask(null, false), ask("materials", true)], "c7", "materials")).toBe(true);
     // Another check's ask, and another card's, change nothing here.
     expect(filedAfter([], [ask("information", true), ask("materials", true, "c8")], "c7", "materials")).toBe(false);
+  });
+
+  it("asks go one at a time, and one for the card being edited waits with those behind it", () => {
+    const a = { card: "c7", check: "materials" as const, filed: true };
+    const b = { card: "c9", check: "information" as const, filed: true };
+    expect(askToSend([], false, null)).toBeNull();
+    expect(askToSend([a, b], false, null)).toBe(a);
+    // One is on its way.
+    expect(askToSend([a, b], true, null)).toBeNull();
+    // c7's words are being edited: its ask waits, and c9's behind it.
+    expect(askToSend([a, b], false, "c7")).toBeNull();
+    expect(askToSend([b, a], false, "c7")).toBe(b);
+  });
+
+  it("the keys are the cards' from the body of the page and the map, not from a sheet being written on or the backpack", () => {
+    const inside = (selector: string | null) => ({ isContentEditable: false, tagName: "BUTTON", closest: (asked: string) => (selector && asked.includes(selector) ? {} : null) });
+    expect(actsOnCards({ isContentEditable: false, tagName: "BODY", closest: () => null })).toBe(true);
+    expect(actsOnCards(inside(null))).toBe(true);
+    expect(actsOnCards(inside("[data-n03-writing]"))).toBe(false);
+    expect(actsOnCards(inside("[data-n03-backpack]"))).toBe(false);
+    expect(actsOnCards({ isContentEditable: true, tagName: "DIV", closest: () => null })).toBe(false);
+    expect(actsOnCards(null)).toBe(true);
   });
 
   it("a digit typed while writing is a digit: in a field or an editor a key asks nothing", () => {

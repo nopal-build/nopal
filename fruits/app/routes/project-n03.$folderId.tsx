@@ -78,6 +78,7 @@ import { ActionBar } from "../components/project-n03/ActionBar";
 import { CampChecks, CheckLine, type CheckOnPage } from "../components/project-n03/CampChecks";
 import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
+import { useFilingQueue } from "../components/project-n03/useFilingQueue";
 import { EditCamps } from "../components/project-n03/EditCamps";
 import { PlaceHeader } from "../components/project-n03/PlaceTools";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
@@ -313,6 +314,9 @@ export default function ProjectN03() {
   // The action bar's New: counted, so the place's content can tell each
   // time it is asked for from the times before.
   const [newCardAsk, setNewCardAsk] = useState(0);
+  // The filings asked for, held here so the ones still waiting are sent
+  // when another camp is looked at or Plan route is opened.
+  const filing = useFilingQueue(project.id);
 
   const base = projectN03Path(project.id);
   const camp = selected ? (map.camps.find((c) => c.id === selected.campId) ?? null) : null;
@@ -390,6 +394,7 @@ export default function ProjectN03() {
                     cards={cards}
                     canEdit={canEdit}
                     newCardAsk={newCardAsk}
+                    filing={filing}
                     onWriting={setWriting}
                     looking={pressed}
                     // A card written while one check is looked at is under
