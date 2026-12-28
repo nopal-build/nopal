@@ -10,6 +10,10 @@ export function calendarSyncEnabled() {
   return process.env.CALENDAR_SYNC_ENABLED === "true" && /^[0-9a-f]{64}$/i.test(process.env.CALENDAR_ENCRYPTION_KEY ?? "");
 }
 
+export function calendarPollingEnabled() {
+  return calendarSyncEnabled() && process.env.CALENDAR_POLLING_ENABLED === "true" && !!process.env.CALENDAR_TICK_SECRET;
+}
+
 async function horizons() {
   // A failed scheduler lookup must not silently shrink existing coverage.
   const db = await getDb();

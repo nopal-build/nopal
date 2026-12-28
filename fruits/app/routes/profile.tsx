@@ -93,10 +93,10 @@ import { Cluster } from "stamps/Cluster";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { listCalendarConnections } from "robustness-core/data/calendarConnections.server";
-import { calendarSyncEnabled } from "robustness-core/data/calendarSync.server";
+import { calendarPollingEnabled, calendarSyncEnabled } from "robustness-core/data/calendarSync.server";
 import { heyConnectionErrors, type HeyConnectionError } from "../data/heyConnectionErrors";
 import { heyCallback, isCalendarGuide } from "../data/heyIntegration.server";
-import { CALENDAR_STALE_MS, type CalendarChoice } from "robustness-core/data/calendarAvailability";
+import { CALENDAR_STALE_MS, CALENDAR_SYNC_MINUTES, type CalendarChoice } from "robustness-core/data/calendarAvailability";
 import { durationLabel } from "robustness-core/data/schedulerSlots";
 import { knownTimeZone } from "../data/schedulerBooking.server";
 import type { loader as previewLoader } from "./api.calendar.availability";
@@ -198,6 +198,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     organizationName: organization?.name ?? null,
     canManageAvailability: !viewingAs && organizationMemberships.some(m => m.role === "Guide"),
     syncEnabled: calendarSyncEnabled(),
+    pollingEnabled: calendarPollingEnabled(),
     canConnectHey: !!heyCallback(request),
     heyResult: url.searchParams.get("hey"),
     heyNeedsRevocation: url.searchParams.get("revoke") === "1",
@@ -2104,6 +2105,7 @@ export default function Profile() {
     availabilityTab,
     calendars,
     syncEnabled,
+    pollingEnabled,
     canConnectHey,
     heyResult,
     heyNeedsRevocation,
@@ -2872,6 +2874,11 @@ export default function Profile() {
                         </Stack>
                       ) : (
                         <span role="status">{disconnectNotice || heyMessages.get(heyResult ?? "")}</span>
+                      )}
+                      {!!calendars?.length && syncEnabled && (
+                        <p className={textSize.sm}>
+                          {pollingEnabled ? `Automatic sync: about every ${CALENDAR_SYNC_MINUTES} minutes` : "Automatic sync is off. Use Sync now to refresh your calendar."}
+                        </p>
                       )}
                       {calendars?.map(calendar => (
                         <CalendarRow key={calendar.id} calendar={calendar} enabled={syncEnabled} timezone={availabilityTimezone}

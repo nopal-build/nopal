@@ -1,6 +1,6 @@
 # Calendar-aware scheduler
 
-Apply migrations `0018_calendar_connections.surql` and `0019_calendar_sync.surql` before deploying. The scheduler reads the calendar table even when [background polling](hey-calendar-phase-2.md) is off. The switch controls live requests, not whether the scheduler honors an existing connection. Disconnect to remove its constraints. No CLI access is used in the app.
+Apply migrations `0018_calendar_connections.surql` and `0019_calendar_sync.surql` before deploying. The scheduler reads the calendar table even when [background polling](hey-calendar-phase-2.md) is off. `CALENDAR_SYNC_ENABLED` controls live requests; `CALENDAR_POLLING_ENABLED` only controls scheduled reads. Neither switch removes the constraints of an existing connection. Disconnect to remove its constraints. No CLI access is used in the app.
 
 ## Offers
 
@@ -14,7 +14,7 @@ Only open slots are passed to the page. Public lists still combine availability 
 
 ## Booking and moving
 
-After input and account checks, `write` rechecks the proposed Guide for the exact half-open interval `[start, end)`. When polling is enabled it first attempts a full-horizon refresh using the existing lease, cooldown and backoff. Provider calls share an eight-second budget across candidates. The final database check runs even when refreshing is disabled, skipped or fails. Public schedulers can try the next eligible Guide by name. A private selection never switches Guides. A rejected move keeps the original booking.
+After input and account checks, `write` rechecks the proposed Guide for the exact half-open interval `[start, end)`. When live sync is enabled it first attempts a full-horizon refresh using the existing lease, cooldown and backoff. Provider calls share an eight-second budget across candidates. The final database check runs even when refreshing is disabled, skipped or fails. Public schedulers can try the next eligible Guide by name. A private selection never switches Guides. A rejected move keeps the original booking.
 
 The booking transaction still guards concurrent Nopal bookings. The external calendar and the Nopal write are not a single transaction: provider changes after a read or during cooldown may go undetected. No invitations or calendar events are created by this integration.
 

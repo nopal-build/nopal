@@ -74,7 +74,8 @@ async function requestGrant(clientId: string, installId: string, fields: Record<
         throw new CalendarRetryError(at);
       }
     }
-    const error = (await response.json().catch(() => null))?.error;
+    const body: unknown = await response.json().catch(() => null);
+    const error = body && typeof body === "object" && "error" in body ? body.error : undefined;
     const reason = response.status === 429 || response.status >= 500 ? "busy"
       : error === "invalid_client" || error === "unauthorized_client" ? "client"
       : error === "invalid_target" ? "resource" : error === "invalid_grant" ? "code" : "exchange";

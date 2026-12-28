@@ -1,12 +1,12 @@
 # HEY Calendar web integration
 
-**Not enabled by default.** The [local pilot](hey-calendar-phase-0.md) verified a refreshed MCP grant and one merged interval, not the deployed web flow, long-term renewal or provider polling policy. No AI model, CLI, email tools or direct Calendar API fallback are involved in the app.
+**Not enabled by default.** The [local pilot](hey-calendar-phase-0.md) verified a refreshed MCP grant. The private devbox verified web OAuth, a scheduled read and matching preview and scheduler starts with real conflicts excluded. This does not establish long-term renewal or HEY polling limits. No AI model, CLI, email tools or direct Calendar API fallback are involved in the app.
 
 ## Configuration for a controlled test
 
 1. Use an isolated database with migrations 0018–0020. Never enable real sync on a database clone. Provide a stable random `SESSION_SECRET` (at least 32 characters), and an independent per-environment `CALENDAR_ENCRYPTION_KEY` (32 random bytes as 64 hex characters).
 2. Register one **web** public OAuth client for this deployment with the [HEY issuer](https://app.hey.com/.well-known/oauth-authorization-server), not the loopback pilot client. Register the exact HTTPS callback `https://<app-host>/api/calendar/hey`, token auth method `none`, response type `code`, grant types `authorization_code` and `refresh_token`, scope `read`. Set `HEY_OAUTH_CLIENT_ID` to its public ID and `HEY_OAUTH_REDIRECT_URI` to the exact registered URL. No per-person registration or client secret. Keep callback query strings, cookies, request/response bodies and authorization headers out of proxy logs and monitoring.
-3. Leave `CRON_SECRET` unset for manual validation. Confirm polling frequency and unattended refresh with HEY before setting it. `CALENDAR_SYNC_ENABLED=true` allows the existing worker, manual reads, booking-time checks, picker and disconnect revocation. `HEY_OAUTH_ENABLED=true` additionally opens new connections on the configured origin. Restart after changes. Turning off only OAuth stops new connections; disabling sync also stops live reads and remote revocation. Stale connections continue to suppress offers until refreshed or disconnected.
+3. Leave `CALENDAR_POLLING_ENABLED` unset for manual validation. `CALENDAR_SYNC_ENABLED=true` allows manual reads, booking-time checks, picker and disconnect revocation. `CALENDAR_POLLING_ENABLED=true` additionally starts the [automatic worker](hey-calendar-phase-2.md), independently of `CRON_SECRET`. `HEY_OAUTH_ENABLED=true` additionally opens new connections on the configured origin. Restart after changes. Turning off only OAuth stops new connections; disabling sync also stops live reads and remote revocation. Stale connections continue to suppress offers until refreshed or disconnected.
 
 ## Phase 5E: private devbox
 
@@ -16,6 +16,14 @@ Use an isolated, unshared test stack with an existing Guide. For the `onboarding
 2. On the host run `node fruits/scripts/hey-devbox.mjs onboarding --register` once. This sends the app name, callback and read-only OAuth metadata to HEY, not user data. It creates `~/.config/nopal-hey/nopal-onboarding.env` outside the checkout. Reruns preserve the existing file. Keep it private and stable; losing the encryption key makes saved credentials unusable.
 3. In `devbox sh onboarding`, run `docker compose up -d --no-deps fruits`. The first activation replaces the default development session secret and requires signing in again. Only fruits loads this file. The devbox leaves cron off; initial sync, manual actions and booking-time reads can still contact HEY.
 4. Sign in as a Guide, save hours and timezone in Profile → Availability, and complete the checks below. Disconnect before retiring the stack. Do not share callback URLs with query strings or Compose config dumps.
+5. For a consenting pilot only, set `CALENDAR_POLLING_ENABLED=true` in the private instance file from step 2 and repeat step 3. Leave general cron disabled. Confirm the automatic sync label in Profile, then reload after the connection is due. Check that Last synced advances **without** clicking Sync now or booking a meeting. The scheduler starts after 10–30 seconds and checks for due work about once per minute.
+
+## Production handoff
+
+- Apply migrations 0018–0020 before the app release. Keep staging and cloned data disabled. Use a separate public OAuth registration with `https://o.nopal.build/api/calendar/hey` for `nopal-fruits`, not the devbox registration or its encryption key. Preserve the existing production session secret. Keep secrets out of TOML and shell history.
+- Deploy the code with the switches off first. Enable sync and OAuth for controlled testing, then polling after confirming HEY policy. All Fly machines must share the same calendar key and OAuth configuration. No separate worker deployment is required. Do not set `CALENDAR_TICK_SECRET` or change general cron settings.
+- Check `/api/health` and aggregate `[cron] calendar/sync` counts (idle ticks do not log). Verify two successive successful syncs about five to six minutes apart. Check Profile and scheduler slots against a known conflict. Monitor retries and verify renewal across a real expiration before broader use.
+- To pause background reads, unset `CALENDAR_POLLING_ENABLED` and restart all fruits machines. To stop new grants as well, disable `HEY_OAUTH_ENABLED`. A connection older than 30 minutes hides slots; disconnect while live sync is enabled if revocation is needed. Do not roll back the database or replace the encryption key.
 
 ## Flow
 

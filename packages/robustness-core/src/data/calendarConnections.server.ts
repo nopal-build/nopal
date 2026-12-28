@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { RecordId } from "surrealdb";
 import { getDb } from "./db.server";
 import { newRecordId } from "./generic.server";
-import { CALENDAR_STALE_MS, CalendarRetryError, calendarWindow, normalizeBusy, type BusyInterval, type CalendarCredentials, type CalendarProvider } from "./calendarAvailability";
+import { CALENDAR_STALE_MS, CALENDAR_SYNC_MINUTES, CalendarRetryError, calendarWindow, normalizeBusy, type BusyInterval, type CalendarCredentials, type CalendarProvider } from "./calendarAvailability";
 
 const TABLE = "calendar_connections";
 const fields = "id, provider, calendar_ids, timezone, status, last_attempt_at, last_synced_at, last_error, next_sync_at, failures";
@@ -206,7 +206,7 @@ export async function refreshCalendar(
   }
   const completed = Date.now();
   const failures = snapshot ? 0 : connection.failures + 1;
-  const delay = snapshot ? 5 : Math.min(60, 2 ** (failures - 1));
+  const delay = snapshot ? CALENDAR_SYNC_MINUTES : Math.min(60, 2 ** (failures - 1));
   const next_sync_at = new Date(Math.max(completed + delay * minute, retryAt)).toISOString();
   const patch = snapshot
     ? { status: "connected", last_synced_at: new Date(completed).toISOString(), last_error: null, snapshot }
