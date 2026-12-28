@@ -1,12 +1,13 @@
 # Calendar background synchronization
 
-**Off by default.** The [local HEY pilot](hey-calendar-phase-0.md) confirmed MCP access. See [Phase 5](hey-calendar-phase-5.md) for web deployment gates. Do not enable polling until the grant, renewal, revocation and quota have been confirmed. No CLI login is used by the server. The [scheduler](hey-calendar-phase-3.md) reads stored snapshots independently of this switch.
+**Off by default.** The [local HEY pilot](hey-calendar-phase-0.md) confirmed MCP access. See [Phase 5](hey-calendar-phase-5.md) for web deployment gates. Do not enable production polling until the grant, renewal, revocation and quota have been confirmed. No CLI login is used by the server. The [scheduler](hey-calendar-phase-3.md) reads stored snapshots independently of this switch.
 
 ## Deployment prerequisites
 
 - Apply migrations `0018_calendar_connections.surql` and `0019_calendar_sync.surql` in order. Existing connections become due once. Reapplying the migration does not reset backoff.
-- Configure the dedicated `CALENDAR_ENCRYPTION_KEY` described in [Phase 1](hey-calendar-phase-1.md) and `CRON_SECRET`. Set `CALENDAR_SYNC_ENABLED=true` explicitly on the intended environment only and restart the server. Leave it unset on staging and database clones. Unset and restart to stop new reads.
-- `fruits/server.js` posts to `/api/calendar/sync` with the cron bearer secret after a jittered startup, then waits one minute after each batch. Each batch selects at most 20 due connections, oldest deadline first, and stops starting additional work after 30 seconds. Logs and responses contain only aggregate counts. Failures do not stop other connections.
+- Set `CALENDAR_ENCRYPTION_KEY` as described in [Phase 1](hey-calendar-phase-1.md) and `CALENDAR_SYNC_ENABLED=true` for live access. Separately set `CALENDAR_POLLING_ENABLED=true` for automatic reads. Both flags default off. The general `CRON_SECRET` neither starts nor authorizes calendar polling. **Upgrade:** installations previously relying on that secret must explicitly enable the new flag.
+- Each fruits process generates a fresh, private `CALENDAR_TICK_SECRET` at startup for its own localhost endpoint. Do not set or copy this value. Multiple processes can tick safely because the database leases each connection. Turning off polling and restarting keeps manual and booking-time reads available.
+- `fruits/server.js` posts to `/api/calendar/sync` with the process-local bearer secret after a jittered startup, then waits one minute after each batch. Each batch selects at most 20 due connections, oldest deadline first, and stops starting additional work after 30 seconds. Logs and responses contain only aggregate counts. Failures do not stop other connections.
 
 ## Initial and on-demand refresh
 

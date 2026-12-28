@@ -82,13 +82,21 @@ it("never takes a preview owner from the URL or exposes underlying errors", asyn
   expect(JSON.stringify(result.data)).not.toContain("private");
 });
 
-it("requires cron authorization, explicit opt-in and a configured encryption key", async () => {
-  vi.stubEnv("CRON_SECRET", "test");
+it("isolates calendar polling from general cron and requires both switches and encryption", async () => {
+  vi.stubEnv("CRON_SECRET", "general");
+  vi.stubEnv("CALENDAR_TICK_SECRET", "calendar-only");
   vi.stubEnv("CALENDAR_SYNC_ENABLED", "false");
-  const request = args({ Authorization: "Bearer test" });
+  vi.stubEnv("CALENDAR_POLLING_ENABLED", "true");
+  vi.stubEnv("CALENDAR_ENCRYPTION_KEY", "a".repeat(64));
+  const request = args({ Authorization: "Bearer calendar-only" });
   expect((await tick(args({}))).status).toBe(403);
+  expect((await tick(args({ Authorization: "Bearer general" }))).status).toBe(403);
   expect((await tick(request)).status).toBe(503);
   vi.stubEnv("CALENDAR_SYNC_ENABLED", "true");
+  vi.stubEnv("CALENDAR_POLLING_ENABLED", "false");
+  expect((await tick(request)).status).toBe(503);
+  vi.stubEnv("CALENDAR_POLLING_ENABLED", "true");
+  vi.stubEnv("CRON_SECRET", "");
   vi.stubEnv("CALENDAR_ENCRYPTION_KEY", "");
   expect((await tick(request)).status).toBe(503);
   expect(sync).not.toHaveBeenCalled();

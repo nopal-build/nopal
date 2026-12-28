@@ -22,6 +22,7 @@ export type CalendarProvider = {
   }): Promise<BusyInterval[]>;
 };
 
+export const CALENDAR_SYNC_MINUTES = 5;
 export const CALENDAR_STALE_MS = 30 * 60_000;
 
 export class CalendarRetryError extends Error {

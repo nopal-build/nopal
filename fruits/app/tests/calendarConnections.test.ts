@@ -207,6 +207,29 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     expect(readBusy).toHaveBeenCalledTimes(4);
   });
 
+  it("renews once across concurrent scheduled ticks and uses the replacement past expiry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(from);
+    const minute = 60_000;
+    const initial = { accessToken: "old", refreshToken: "first", expiresAt: new Date(+from + 9 * minute).toISOString() };
+    const replacement = { accessToken: "new", refreshToken: "second", expiresAt: new Date(+from + 60 * minute).toISOString() };
+    await connectCalendar("guide", { provider: "hey", timezone: "UTC", calendar_ids: ["42"] }, initial);
+    const refresh = vi.fn().mockResolvedValue(replacement);
+    const readBusy = vi.fn(fixture.readBusy);
+    const provider = { ...fixture, readBusy, refresh };
+    expect((await syncDueCalendars(provider)).synced).toBe(1);
+    expect(refresh).not.toHaveBeenCalled();
+
+    vi.setSystemTime(+from + 5 * minute);
+    const ticks = await Promise.all([syncDueCalendars(provider), syncDueCalendars(provider)]);
+    expect(ticks[0].synced + ticks[1].synced).toBe(1);
+    expect(ticks[0].failed + ticks[1].failed).toBe(0);
+    vi.setSystemTime(+from + 10 * minute);
+    expect((await syncDueCalendars(provider)).synced).toBe(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(readBusy.mock.calls.map(([input]) => input.credentials)).toEqual([initial, replacement, replacement]);
+  });
+
   it("backs off, leaves good data intact, flags staleness and resets on recovery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(from);
