@@ -1,153 +1,156 @@
-import { useState } from "react";
+import { Link } from "react-router";
 import { CHECKS, CHECK_POSITIONS, POSITION_WORDS, type CheckKey, type CheckPosition } from "robustness-core/data/projectN03";
-import { Checkbox } from "stamps/Checkbox";
 import { Chip } from "stamps/Chip";
 import { Cluster } from "stamps/Cluster";
-import { Disclosure } from "stamps/Disclosure";
-import { Stack } from "stamps/Stack";
-import { Surface } from "stamps/Surface";
+import { StatusStrip, type StatusStripItem } from "stamps/StatusStrip";
+import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { usePlaceWrite } from "./usePlaceWrite";
 import "./placeContent.css";
 
-/** A card a check can point at: one of the camp's, or of one of its
- * side-quests (`where`: that side-quest's name). */
-export type CheckCard = {
-  id: string;
-  number: number;
-  /** The card's first line, whole. */
-  line: string;
-  where: string | null;
-};
+/** One of a camp's checks, as the page shows it. */
+export type CheckOnPage = { key: CheckKey; position: CheckPosition };
 
-/** One of a camp's checks, as the page shows it. `cards` are the ones it
- * points at that are still there; one that has gone is left out. */
-export type CheckOnPage = { key: CheckKey; position: CheckPosition; cards: string[] };
+/** What a check is called on the page. */
+export function checkName(key: CheckKey): string {
+  return CHECKS.find((check) => check.key === key)?.name ?? key;
+}
 
-const quiet = `${textSize.sm} n03-sheet__quiet`;
+/** Why a check's name isn't a link just now. */
+const HELD = "Save or cancel your open sheet first";
 
-/** A card in a line: its number, then how it starts, then the side-quest
- * it is kept in if it isn't the camp's own. */
-function cardLine(card: CheckCard): string {
-  return `Card ${card.number} · ${card.line}${card.where ? ` (in ${card.where})` : ""}`;
+/** How each position is drawn on the strip (`StatusStrip`). */
+const MARKS: Record<CheckPosition, StatusStripItem["mark"]> = { clear: "full", open: "dashed", "not-looked-at": "faint" };
+
+/**
+ * A camp's five checks (`CHECKS`) as a strip in the camp's head: each
+ * one's name and where it stands, in their fixed order, and nothing
+ * else. No count, no cards. It reads the same for everyone who opens the
+ * project, on a camp nobody has touched too, and it calls nothing.
+ *
+ * A check's name is a link (`to`): it shows the cards filed under that
+ * check alone (`pressed`), and pressed again, all the cards. That is all
+ * a press on a name does. Where a check stands is called on the line
+ * over its cards (`CheckLine`).
+ *
+ * While a sheet is being written on (`held`) the names are words, not
+ * links: going to another set of cards would take the sheet away with
+ * what was written on it, as Plan route waits for the same reason.
+ */
+export function CampChecks({
+  checks,
+  pressed,
+  held = false,
+  to,
+}: {
+  held?: boolean;
+  checks: CheckOnPage[];
+  /** The check being looked at, if one is. */
+  pressed: CheckKey | null;
+  /** The address that looks at one check, or with null at all the cards. */
+  to: (key: CheckKey | null) => string;
+}) {
+  return (
+    <StatusStrip
+      label="Checks"
+      data-n03-checks=""
+      items={CHECKS.map(({ key, name, covers }) => {
+        const position = checks.find((check) => check.key === key)?.position ?? "not-looked-at";
+        const on = pressed === key;
+        return {
+          id: key,
+          label: held ? (
+            <span title={HELD} data-n03-check={key} data-position={position}>
+              {name}
+            </span>
+          ) : (
+            <Link
+              to={to(on ? null : key)}
+              preventScrollReset
+              replace
+              style={{ color: "inherit", textDecoration: on ? "underline" : "none" }}
+              aria-current={on ? "true" : undefined}
+              title={covers || undefined}
+              data-n03-check={key}
+              data-position={position}
+            >
+              {name}
+            </Link>
+          ),
+          note: POSITION_WORDS[position],
+          mark: MARKS[position],
+          // Heavy until it is clear, as the first build drew it: a check
+          // nobody has looked at still wants someone to.
+          strong: position !== "clear",
+          loud: position === "open",
+          pressed: on,
+        };
+      })}
+    />
+  );
 }
 
 /**
- * A camp's five checks (`CHECKS`), on a sheet between its summary and
- * its cards: each with where it stands, and under it the cards it points
- * at, which are what say what is open. Everyone who opens the project
- * reads all five, on a camp nobody has touched too.
- *
- * For a Guide (`canSet`) a check opens where it is: it can be set to any
- * of the three, and pointed at cards of the camp or its side-quests.
- * Each is a post to the page's own action, which decides again who may.
- * Nothing here holds anything up: a check is a record that somebody
- * looked, not a step to get past.
+ * The line over the cards of the check being looked at: where it stands,
+ * for whoever works the camp (`canCall`: a Guide or a Crafter) as the
+ * three to choose from, and the way back to all the cards. Calling it is
+ * a post to the page's own action, which decides again who may, and
+ * changes no card. Nothing here holds anything up: a check is a record
+ * that somebody looked, not a step to get past.
  */
-export function CampChecks({
+export function CheckLine({
   campId,
-  checks,
-  cards,
-  canSet,
+  check,
+  canCall,
+  held = false,
+  all,
 }: {
+  /** A sheet is being written on: no way back to all the cards until it
+   * is saved or cancelled (see `CampChecks`). */
+  held?: boolean;
   campId: string;
-  checks: CheckOnPage[];
-  /** Every card a check here could point at, in the order made. */
-  cards: CheckCard[];
-  canSet: boolean;
+  check: CheckOnPage;
+  canCall: boolean;
+  /** The address of the camp with no check pressed. */
+  all: string;
 }) {
   const { post, busy, error } = usePlaceWrite();
-  // One check open at a time, so the sheet stays a list.
-  const [open, setOpen] = useState<CheckKey | null>(null);
-  // The check the last write was for: the one an error is about.
-  const [wrote, setWrote] = useState<CheckKey | null>(null);
-  const write = (key: CheckKey, fields: Record<string, string>) => {
-    if (busy) return;
-    setWrote(key);
-    post({ camp: campId, check: key, ...fields });
-  };
-  const byId = new Map(cards.map((card) => [card.id, card]));
-  const clear = checks.filter((check) => check.position === "clear").length;
-
   return (
-    <Surface className="n03-sheet" data-n03-checks={campId}>
-      <div className="n03-sheet__head">
-        <span className={`${textSize.xs} n03-sheet__quiet`}>Checks</span>
-        <span className={`${textSize.xs} n03-sheet__quiet`}>
-          {clear} of {CHECKS.length} clear
+    <div
+      className={sprinkles({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 3, flexWrap: "wrap" })}
+      data-n03-check-line={check.key}
+    >
+      {canCall ? (
+        <Cluster gap={2} align="center">
+          {CHECK_POSITIONS.map((position) => (
+            <Chip
+              key={position}
+              active={check.position === position}
+              // Pressing where it already stands writes nothing: no new who and when for no change.
+              onClick={() => !busy && check.position !== position && post({ intent: "set-check", camp: campId, check: check.key, position })}
+            >
+              {POSITION_WORDS[position]}
+            </Chip>
+          ))}
+          {error && (
+            <span className={`${textSize.xs} n03-sheet__error`} role="alert">
+              {error}
+            </span>
+          )}
+        </Cluster>
+      ) : (
+        <span className={`${textSize.sm} n03-sheet__quiet`}>Cards filed under {checkName(check.key)}</span>
+      )}
+      {held ? (
+        <span className={`${textSize.sm} n03-sheet__quiet`} title={HELD} data-n03-all-cards>
+          All cards
         </span>
-      </div>
-      <Stack gap={canSet ? 0 : 3} className="n03-sheet__rows">
-        {CHECKS.map(({ key, name, covers }) => {
-          const check = checks.find((c) => c.key === key) ?? { key, position: "not-looked-at" as const, cards: [] };
-          const pointed = check.cards.flatMap((id) => byId.get(id) ?? []);
-          const row = (
-            <Stack gap={1} data-n03-check={key} data-position={check.position}>
-              <div className={sprinkles({ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 3 })}>
-                <span>
-                  <span className={sprinkles({ fontWeight: check.position === "clear" ? "normal" : "semibold" })}>{name}</span>
-                  {covers && <span className={quiet}> {covers}</span>}
-                </span>
-                <span
-                  className={`${textSize.sm} ${sprinkles({ flexShrink: 0 })} ${check.position === "open" ? sprinkles({ fontWeight: "semibold" }) : "n03-sheet__quiet"}`}
-                >
-                  {POSITION_WORDS[check.position]}
-                </span>
-              </div>
-              {pointed.map((card) => (
-                <span key={card.id} className={quiet} data-n03-check-card={card.id}>
-                  {cardLine(card)}
-                </span>
-              ))}
-            </Stack>
-          );
-          if (!canSet) return <div key={key}>{row}</div>;
-          return (
-            <Disclosure key={key} summary={row} open={open === key} onToggle={(event) => setOpen(event.currentTarget.open ? key : open === key ? null : open)}>
-              <Stack gap={3}>
-                <Cluster gap={2}>
-                  {CHECK_POSITIONS.map((position) => (
-                    <Chip
-                      key={position}
-                      active={check.position === position}
-                      // Pressing where it already stands writes nothing: no new who and when for no change.
-                      onClick={() => check.position !== position && write(key, { intent: "set-check", position })}
-                    >
-                      {POSITION_WORDS[position]}
-                    </Chip>
-                  ))}
-                </Cluster>
-                <Stack gap={2}>
-                  <span className={quiet}>{cards.length ? "Point at a card" : "No cards here to point at yet."}</span>
-                  {cards.map((card) => {
-                    const on = check.cards.includes(card.id);
-                    return (
-                      <Checkbox
-                        key={card.id}
-                        label={cardLine(card)}
-                        checked={on}
-                        disabled={busy}
-                        onChange={() =>
-                          write(key, {
-                            intent: "point-check",
-                            cards: (on ? check.cards.filter((id) => id !== card.id) : [...check.cards, card.id]).join(","),
-                          })
-                        }
-                      />
-                    );
-                  })}
-                </Stack>
-                {error && wrote === key && (
-                  <span className={`${textSize.xs} n03-sheet__error`} role="alert">
-                    {error}
-                  </span>
-                )}
-              </Stack>
-            </Disclosure>
-          );
-        })}
-      </Stack>
-    </Surface>
+      ) : (
+        <Link to={all} preventScrollReset replace className={`${link} ${textSize.sm}`} data-n03-all-cards>
+          All cards
+        </Link>
+      )}
+    </div>
   );
 }

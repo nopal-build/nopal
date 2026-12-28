@@ -56,6 +56,7 @@ import { LayoutFlipIcon } from "stamps/LayoutFlipIcon";
 import { ActionBar, ActionBarGroup, ActionBarButton } from "stamps/ActionBar";
 import { Modal } from "stamps/Modal";
 import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
+import { StatusStrip } from "stamps/StatusStrip";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
 import { Disclosure } from "stamps/Disclosure";
@@ -2190,6 +2191,41 @@ function MoreMenuDemo() {
   );
 }
 
+/** Items that are on or off, each with the key that does the same. */
+function MoreMenuTicksDemo() {
+  const [on, setOn] = useState<string[]>(["Materials"]);
+  const flip = (label: string) => setOn((now) => (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]));
+  return (
+    <MoreMenu
+      label="File and edit"
+      items={[
+        ...["Information", "Materials"].map((label, index) => ({
+          label,
+          checked: on.includes(label),
+          hint: String(index + 1),
+          heading: index === 0 ? "File under" : undefined,
+          onClick: () => flip(label),
+        })),
+        { label: "Edit", onClick: () => {}, ruleBefore: true },
+        { label: "Delete", onClick: () => {}, danger: true },
+      ]}
+    />
+  );
+}
+
+function StatusStripDemo() {
+  return (
+    <StatusStrip
+      label="Order status"
+      items={[
+        { id: "a", label: "Drawings", note: "Done", mark: "full" },
+        { id: "b", label: "Permit", note: "Waiting on the city", mark: "dashed", strong: true, loud: true },
+        { id: "c", label: "Materials", note: "Not started", mark: "faint", strong: true },
+      ]}
+    />
+  );
+}
+
 function MenusSection() {
   return (
     <Section id="menus" title="Menus">
@@ -2204,6 +2240,17 @@ function MenusSection() {
           all handled for you; you only supply <Code>items</Code>.
         </p>
         <MoreMenuDemo />
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          An item can be on or off (<Code>checked</Code>), show the key that does the same from the page (<Code>hint</Code>: the menu
+          only shows it, the page listens), start a named group (<Code>heading</Code>) or sit under a rule (<Code>ruleBefore</Code>).
+        </p>
+        <MoreMenuTicksDemo />
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>StatusStrip</Code> from <Code>stamps/StatusStrip</Code>: a fixed few things and where each stands. A name, a word of
+          status and a rule over it (<Code>full</Code>, <Code>dashed</Code>, <Code>faint</Code>). No counts. Its labels can be links
+          or buttons of your own. It stacks on a narrow window.
+        </p>
+        <StatusStripDemo />
       </Stack>
     </Section>
   );

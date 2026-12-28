@@ -9,8 +9,10 @@
 // a project that doesn't exist, and so does a project of another kind.
 //
 // Whoever writes the project's content (`edit`: a Guide or a Crafter)
-// edits the summary and adds, edits and deletes cards here, and adds a
-// side-quest to the camp looked at. Changing the path itself (adding,
+// edits the summary and adds, edits and deletes cards here, files a card
+// under the camp's checks (`PlaceContent.tsx`) and calls a check
+// (`CheckLine` in `CampChecks.tsx`; the strip there, `CampChecks`, calls
+// nothing), and adds a side-quest to the camp looked at. Changing the path itself (adding,
 // renaming, ordering and deleting camps and side-quests, and where each
 // phase starts) is a local draft in Plan route (`EditCamps.tsx`). Each save is a
 // post to this page's own action, which checks the role again and then
@@ -29,10 +31,12 @@
 // The place looked at is in the address (`?camp=` or `?quest=`, a folder
 // id, which moving a camp doesn't change). With neither, or with one the
 // project doesn't have, it is the camp the project opens on
-// (`openingCamp`: the one in focus).
+// (`openingCamp`: the one in focus). On a camp, `?check=` is the one of
+// its checks being looked at: then the cards shown are the ones filed
+// under it, the camp's and its side-quests', and no others.
 import { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
-import { data, Link, redirect, useLoaderData } from "react-router";
+import { data, Link, redirect, useLoaderData, useNavigate } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import {
   addCamp,
@@ -40,6 +44,7 @@ import {
   addKanbanGarden,
   addSideQuest,
   deleteCard,
+  fileCard,
   deletePlace,
   editCamp,
   editSideQuest,
@@ -47,7 +52,6 @@ import {
   moveCamp,
   moveFocus,
   planRevision,
-  pointCheck,
   saveRoutePlan,
   reorderCamps,
   saveCard,
@@ -58,10 +62,10 @@ import {
 import {
   campChecks,
   cardAuthor,
+  cardFiling,
   clearChecks,
   documentBody,
   findPlace,
-  firstLine,
   isCheckKey,
   isCheckPosition,
   openingCamp,
@@ -71,7 +75,7 @@ import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
-import { CampChecks, type CheckCard, type CheckOnPage } from "../components/project-n03/CampChecks";
+import { CampChecks, CheckLine, type CheckOnPage } from "../components/project-n03/CampChecks";
 import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { EditCamps } from "../components/project-n03/EditCamps";
@@ -101,33 +105,33 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
   // What the place being looked at says: its summary, and its cards.
   const at = place ? (place.sideQuest ?? place.camp) : null;
-  const cards: CardDocument[] = (at?.cards ?? []).map((card) => ({
+  // The camp's checks, for everyone who opens the project: a side-quest
+  // has none.
+  const checks: CheckOnPage[] | null =
+    place && !place.sideQuest
+      ? campChecks(place.camp.about ? (content.get(place.camp.about) ?? null) : null).map(({ key, position }) => ({ key, position }))
+      : null;
+  // The check being looked at, on a camp: one of its five, or none.
+  const askedCheck = asked.get("check") ?? "";
+  const pressed = checks && isCheckKey(askedCheck) ? askedCheck : null;
+
+  const onPage = (card: { id: string; number: number }, where: string | null): CardDocument => ({
     id: card.id,
     number: card.number,
     body: documentBody(content.get(card.id) ?? null),
     author: cardAuthor(content.get(card.id) ?? null),
-  }));
-
-  // The camp's checks, for everyone who opens the project: a side-quest
-  // has none. What a check points at is a card of the camp or of one of
-  // its side-quests; one that has gone is not shown.
-  let checks: { list: CheckOnPage[]; cards: CheckCard[] } | null = null;
-  if (place && !place.sideQuest) {
-    const camp = place.camp;
-    const pointable: CheckCard[] = [
-      ...camp.cards.map((card) => ({ card, where: null as string | null })),
-      ...camp.sideQuests.flatMap((quest) => quest.cards.map((card) => ({ card, where: quest.title }))),
-    ].map(({ card, where }) => ({ id: card.id, number: card.number, line: firstLine(documentBody(content.get(card.id) ?? null)), where }));
-    const there = new Set(pointable.map((card) => card.id));
-    checks = {
-      list: campChecks(camp.about ? (content.get(camp.about) ?? null) : null).map(({ key, position, cards }) => ({
-        key,
-        position,
-        cards: cards.filter((id) => there.has(id)),
-      })),
-      cards: pointable,
-    };
-  }
+    filed: cardFiling(content.get(card.id) ?? null),
+    where,
+  });
+  // The place's own cards, each once. With a check pressed: the ones
+  // filed under it, the camp's and then each side-quest's.
+  const cards: CardDocument[] =
+    pressed && place
+      ? [
+          ...place.camp.cards.map((card) => onPage(card, null)),
+          ...place.camp.sideQuests.flatMap((quest) => quest.cards.map((card) => onPage(card, quest.title))),
+        ].filter((card) => card.filed?.includes(pressed))
+      : (at?.cards ?? []).map((card) => onPage(card, null));
 
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
@@ -137,10 +141,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     summary: at?.about ? documentBody(content.get(at.about) ?? null) : "",
     cards,
     checks,
+    pressed,
     // Which of each camp's checks are clear: what its dot draws.
     clear: Object.fromEntries(map.camps.map((c) => [c.id, clearChecks(c.about ? (content.get(c.about) ?? null) : null)])),
-    // Setting a check is a Guide's. The action decides again.
-    canCheck: role.isOwner && role.guiding,
     plan: role.isOwner
       ? {
           revision: planRevision(map, content),
@@ -201,21 +204,26 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
       return written.ok ? { ok: true } : refused(written);
     }
 
-    // ── A camp's checks: a Guide's to set and to point, whoever else
-    // writes here. Held here and not in the store: the Vault takes the
-    // same change to a `camp.md` from anyone who writes the project.
+    // ── Working a camp: calling a check, and filing a card under one.
+    // Both are for whoever writes the project, a Guide or a Crafter
+    // alike (Austin, 2026-12-26: a Crafter clears what they know; the
+    // first build took a call from a Guide alone). There is no refusal
+    // of its own here: the one at the top of this action, for anyone
+    // who doesn't write the project, is the whole of it. The store
+    // refuses nobody further: the Vault takes the same change to a file
+    // from anyone who writes the project.
     case "set-check": {
       const [check, position] = [field("check"), field("position")];
-      if (!role.guiding) throw data("Forbidden", { status: 403 });
       if (!isCheckKey(check) || !isCheckPosition(position)) throw data("Bad request", { status: 400 });
       const written = await setCheck(folder, field("camp"), check, position, person);
       return written.ok ? { ok: true } : refused(written);
     }
-    case "point-check": {
-      const check = field("check");
-      if (!role.guiding) throw data("Forbidden", { status: 403 });
-      if (!isCheckKey(check)) throw data("Bad request", { status: 400 });
-      const written = await pointCheck(folder, field("camp"), check, field("cards").split(",").filter(Boolean));
+    // `check` empty takes the card out from under all five, and so only
+    // goes with `filed` 0.
+    case "file-card": {
+      const [check, filed] = [field("check"), field("filed")];
+      if ((check ? !isCheckKey(check) : filed !== "0") || (filed !== "1" && filed !== "0")) throw data("Bad request", { status: 400 });
+      const written = await fileCard(folder, field("card"), isCheckKey(check) ? check : null, filed === "1");
       return written.ok ? { ok: true } : refused(written);
     }
 
@@ -296,11 +304,12 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, checks, clear, canCheck, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+  const { project, map, plan, selected, summary, cards, checks, pressed, clear, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
   const [writing, setWriting] = useState(false);
+  const navigate = useNavigate();
   // The action bar's New: counted, so the place's content can tell each
   // time it is asked for from the times before.
   const [newCardAsk, setNewCardAsk] = useState(0);
@@ -382,9 +391,30 @@ export default function ProjectN03() {
                     canEdit={canEdit}
                     newCardAsk={newCardAsk}
                     onWriting={setWriting}
+                    looking={pressed}
+                    // A card written while one check is looked at is under
+                    // none: back to all the cards, where it is.
+                    onAdded={pressed && camp ? () => navigate(`${base}?camp=${camp.id}`, { replace: true, preventScrollReset: true }) : undefined}
+                    strip={
+                      checks && camp && !sideQuest ? (
+                        <CampChecks
+                          checks={checks}
+                          pressed={pressed}
+                          held={writing}
+                          to={(key) => `${base}?camp=${camp.id}${key ? `&check=${key}` : ""}`}
+                        />
+                      ) : undefined
+                    }
                   >
-                    {checks && camp && !sideQuest && (
-                      <CampChecks key={`checks-${camp.id}`} campId={camp.id} checks={checks.list} cards={checks.cards} canSet={canCheck} />
+                    {checks && camp && !sideQuest && pressed && (
+                      <CheckLine
+                        key={`line-${camp.id}-${pressed}`}
+                        campId={camp.id}
+                        check={checks.find((check) => check.key === pressed)!}
+                        canCall={canEdit}
+                        held={writing}
+                        all={`${base}?camp=${camp.id}`}
+                      />
                     )}
                   </PlaceContent>
                   {next && (

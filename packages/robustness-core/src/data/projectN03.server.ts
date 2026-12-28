@@ -60,6 +60,9 @@ import {
   withCheck,
   withFields,
   type CampMove,
+  cardFiling,
+  withFiling,
+  routeText,
   type CheckKey,
   type CheckPosition,
   type Person,
@@ -307,46 +310,45 @@ export async function saveSummary(projectFolder: VaultFolder, placeId: string, b
 // ─── Checks ──────────────────────────────────────────────────────────────────
 //
 // A camp's five checks (`projectN03.ts`), kept in its `camp.md`. A person
-// sets each one; nothing here works one out. Setting them is a Guide's,
-// which is the route's to decide, as for every write here, and is not a
-// lock: the Vault takes the same change to a `camp.md` from anyone who
-// writes the project.
+// calls each one; nothing here works one out. Who may is the route's to
+// decide, as for every write here, and is not a lock: the Vault takes the
+// same change to a `camp.md` from anyone who writes the project.
+//
+// Each write here reads the file again and changes only its own part, so
+// two people who each opened the page before the other wrote both keep
+// what they did: two checks of one camp, a check and a card filed. That
+// is about pages gone stale, and is all it is: nothing is locked, so two
+// writes to one file that overlap on the server (within the one read and
+// write) keep the later one.
 
-/** The camp `campId`, for a check to be written on: the cards a check
- * of it may point at (its own and its side-quests'), and `write`, which
- * changes its `camp.md`, making one first for a camp put there by hand
- * that has none. Null if the project has no such camp. A side-quest is
- * not a camp, and has no checks. */
-async function campForCheck(
+/** Changes the `camp.md` of the camp `campId`, making one first for a
+ * camp put there by hand that has none. Null if the project has no such
+ * camp. A side-quest is not a camp, and has no checks. */
+async function writeCamp(
   projectFolder: VaultFolder,
   campId: string,
-): Promise<{ cards: Set<string>; write: (change: (markdown: string) => string) => Promise<boolean> } | null> {
+  change: (markdown: string) => string,
+): Promise<boolean | null> {
   const { project } = await loadProjectN03(projectFolder);
   const camp = project.camps.find((c) => c.id === campId);
   if (!camp) return null;
-  const cards = [...camp.cards, ...camp.sideQuests.flatMap((sideQuest) => sideQuest.cards)].map((card) => card.id);
-  return {
-    cards: new Set(cards),
-    write: async (change) => {
-      const file = camp.about
-        ? await getFileRefById(camp.about)
-        : await createFileRef({
-            human_id: projectFolder.human_id,
-            name: CAMP_FILE,
-            content: campFile({ title: camp.title }),
-            content_type: "text/markdown",
-            folder_id: camp.id,
-          });
-      return !!file && writeContent(file, change(file.content ?? ""));
-    },
-  };
+  const file = camp.about
+    ? await getFileRefById(camp.about)
+    : await createFileRef({
+        human_id: projectFolder.human_id,
+        name: CAMP_FILE,
+        content: campFile({ title: camp.title }),
+        content_type: "text/markdown",
+        folder_id: camp.id,
+      });
+  return !!file && writeContent(file, change(file.content ?? ""));
 }
 
 /**
  * Sets the check `key` of the camp `campId` to `position`, any of the
  * three, not looked at included, and writes down who set it and when in
- * place of whoever did last, also when it already stood there. The
- * cards it points at stay.
+ * place of whoever did last, also when it already stood there. No card
+ * is changed by it.
  */
 export async function setCheck(
   projectFolder: VaultFolder,
@@ -356,31 +358,36 @@ export async function setCheck(
   by: Person,
   now: Date = new Date(),
 ): Promise<ProjectN03Write> {
-  const camp = await campForCheck(projectFolder, campId);
-  if (!camp) return GONE;
   const entry = { is: position, by: by.name, "by-id": by.id, at: now.toISOString() };
-  return (await camp.write((markdown) => withCheck(markdown, key, entry))) ? { ok: true } : SAVE_FAILED;
+  const written = await writeCamp(projectFolder, campId, (markdown) => withCheck(markdown, key, entry));
+  if (written === null) return GONE;
+  return written ? { ok: true } : SAVE_FAILED;
 }
 
 /**
- * Points the check `key` of the camp `campId` at `cardIds`, the cards
- * behind the call, in place of the ones it pointed at; none takes the
- * pointing away. Only at cards of that camp or its side-quests. Where
- * the check stands, and who set it, are not changed by this.
+ * Files the card `cardId` under the check `key` (`filed`), or takes it
+ * out from under it; with no `key`, takes it out from under all five.
+ * Any card of the project, whoever wrote it: a camp's own or one of its
+ * side-quests', under the checks of its camp. Only the card's file is
+ * written, and only what it is filed under: its words, who added it,
+ * every check and every dot stay as they were, and who filed it is not
+ * written down. Filing it where it already is writes nothing.
  */
-export async function pointCheck(
+export async function fileCard(
   projectFolder: VaultFolder,
-  campId: string,
-  key: CheckKey,
-  cardIds: string[],
+  cardId: string,
+  key: CheckKey | null,
+  filed: boolean,
 ): Promise<ProjectN03Write> {
-  const camp = await campForCheck(projectFolder, campId);
-  if (!camp) return GONE;
-  const cards = [...new Set(cardIds)];
-  // A card of another camp is refused like one that is gone, and before
-  // anything is written.
-  if (!cards.every((id) => camp.cards.has(id))) return GONE;
-  return (await camp.write((markdown) => withCheck(markdown, key, { cards: cards.length ? cards : null }))) ? { ok: true } : SAVE_FAILED;
+  const { project } = await loadProjectN03(projectFolder);
+  const file = findCard(project, cardId) ? await getFileRefById(cardId) : null;
+  if (!file) return GONE;
+  const content = file.content ?? "";
+  const under = cardFiling(content);
+  const next = key === null ? [] : filed ? [...under, key] : under.filter((k) => k !== key);
+  const changed = withFiling(content, next);
+  if (cardFiling(changed).join() === under.join()) return { ok: true };
+  return (await writeContent(file, changed)) ? { ok: true } : SAVE_FAILED;
 }
 
 // ─── Changing the map ────────────────────────────────────────────────────────
@@ -399,8 +406,12 @@ export function planRevision(project: ProjectN03, content: Map<string, string>):
   const hash = createHash("sha256").update(JSON.stringify(project));
   for (const camp of project.camps) {
     for (const place of [camp, ...camp.sideQuests]) {
-      if (place.about) hash.update(JSON.stringify(content.get(place.about) ?? ""));
-      for (const card of place.cards) hash.update(JSON.stringify(content.get(card.id) ?? ""));
+      // Not where a check stands or what a card is filed under (`routeText`):
+      // a draft is not refused over either, and so does not guard them. A
+      // draft that removes a camp still ahead removes with it any check
+      // called on that camp since the draft was opened.
+      if (place.about) hash.update(routeText(content.get(place.about) ?? ""));
+      for (const card of place.cards) hash.update(routeText(content.get(card.id) ?? ""));
     }
   }
   return hash.digest("hex");

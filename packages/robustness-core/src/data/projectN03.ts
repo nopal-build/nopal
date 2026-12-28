@@ -401,18 +401,6 @@ export function documentBody(content: string | null): string {
   return splitFrontmatter(content ?? "").body;
 }
 
-/** How a document starts, for naming it in a line: its whole first line
- * that says anything, without the mark of a heading, a list or a quote
- * in front. A mark is one followed by a space: `#4 rebar` and `3.5 inch`
- * are words, and stay. */
-export function firstLine(body: string): string {
-  for (const line of body.split(/\r?\n/)) {
-    const words = line.replace(/^\s*(?:#+|[-*+>]|\d+[.)])\s+/, "").trim();
-    if (words) return words;
-  }
-  return "";
-}
-
 /** Every card in the project: its camps' and their side-quests'. */
 function allCards(project: ProjectN03): Card[] {
   return project.camps.flatMap((camp) => [...camp.cards, ...camp.sideQuests.flatMap((sideQuest) => sideQuest.cards)]);
@@ -463,10 +451,14 @@ export function cardAuthor(content: string | null): string | null {
 //     client-decisions:
 //       is: open                  (or clear, or not-looked-at)
 //       by: Austin Trautman       who last set where it stands, as they
-//                                 were called then (not who pointed it)
+//                                 were called then
 //       by-id: humans:abc
 //       at: 2026-12-24T18:00:00.000Z
-//       cards: [<file id>, ...]   the cards behind the call
+//
+// The first build of this also kept `cards` under a check, the cards it
+// pointed at. Nothing reads that list now (a card says what it is filed
+// under itself, `CARD_FILED_FIELD`), and a file that still has one opens
+// as if it didn't.
 //
 // A check nobody has set has no entry, and a camp nobody has set one on
 // has no `checks` at all: both read as not looked at.
@@ -514,8 +506,6 @@ export type CampCheck = {
    * wrote, not proof: the file can be edited in the Vault. */
   by: Person | null;
   at: string | null;
-  /** The ids of the cards it points at, as written: one may be gone. */
-  cards: string[];
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -537,7 +527,6 @@ export function campChecks(content: string | null): CampCheck[] {
       position: is && isCheckPosition(is) ? is : "not-looked-at",
       by: name ? { id: id ?? "", name } : null,
       at: time(entry.at),
-      cards: Array.isArray(entry.cards) ? entry.cards.filter((card): card is string => typeof card === "string") : [],
     };
   });
 }
@@ -565,6 +554,65 @@ export function withCheck(markdown: string, key: CheckKey, changes: Record<strin
   if (Object.keys(entry).length) checks[key] = entry;
   else delete checks[key];
   return withFields(markdown, { [CHECKS_FIELD]: Object.keys(checks).length ? checks : null });
+}
+
+// ─── Filing a card under a check ─────────────────────────────────────────────
+//
+// Saying that a card bears on one of its camp's checks, done afterwards
+// by whoever works the camp, never while the card is written. A card
+// sits under none, one or several, and says so itself, by the checks'
+// keys, so it goes wherever the card goes and an edit to the card's
+// words leaves it alone:
+//
+//   filed-under: [client-decisions, materials]
+//
+// A card under none has no such field, so a card nobody has filed is
+// stored as it was. Filing is not a call: it moves no check, and a check
+// called moves no card.
+
+export const CARD_FILED_FIELD = "filed-under";
+
+/** The checks the card whose file says `content` is filed under, in the
+ * checks' order, each once. A key that isn't a check is passed over. */
+export function cardFiling(content: string | null): CheckKey[] {
+  const written = readDocument(content).meta[CARD_FILED_FIELD];
+  const keys = new Set(Array.isArray(written) ? written : typeof written === "string" ? [written] : []);
+  return CHECKS.map((check) => check.key).filter((key) => keys.has(key));
+}
+
+/** A card's file filed under `keys` and nothing else, its words and its
+ * other fields as they were. Under none, the field goes. */
+export function withFiling(markdown: string, keys: readonly CheckKey[]): string {
+  const filed = CHECKS.map((check) => check.key).filter((key) => keys.includes(key));
+  return withFields(markdown, { [CARD_FILED_FIELD]: filed.length ? filed : null });
+}
+
+/**
+ * What a Plan route draft cares about in a camp's or a card's file, as
+ * one line to compare: its fields other than where its checks stand
+ * (`CHECKS_FIELD`) and what it is filed under (`CARD_FILED_FIELD`), then
+ * its words. Neither of those two is the route's, and the route's save
+ * writes over neither, so a call or a filing made while a draft is open
+ * leaves the draft good to save (`planRevision`). The fields are read
+ * and written out again here, not cut out of the text, so a file whose
+ * front matter was written by hand reads the same before and after the
+ * app first rewrites it. Front matter that can't be read is taken as it
+ * is, with the rest of the file.
+ */
+export function routeText(content: string): string {
+  const { frontmatter } = splitFrontmatter(content);
+  // No fields at all: the same as none left once the two are set aside,
+  // so a card with no front matter reads the same once it is filed.
+  if (frontmatter === null) return JSON.stringify([{}, content]);
+  let meta: unknown;
+  try {
+    meta = parseYaml(frontmatter);
+  } catch {
+    return JSON.stringify([null, content]);
+  }
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return JSON.stringify([null, content]);
+  const { [CHECKS_FIELD]: _checks, [CARD_FILED_FIELD]: _filed, ...fields } = meta as Record<string, unknown>;
+  return JSON.stringify([fields, documentBody(content)]);
 }
 
 // ─── Changing the map ────────────────────────────────────────────────────────

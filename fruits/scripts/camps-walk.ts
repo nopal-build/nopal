@@ -9,16 +9,28 @@
 // own (Crawlspace repair), so a fork is on the route.
 //
 // The checks row (2026-12-24) adds two things, to a walk already there
-// too, each only where it is missing, so nothing set by hand is undone:
-//   - Checks, set as a Guide sets them (`setCheck`, `pointCheck`), each
-//     only where nobody has set or pointed that check. Rough-in, in focus, has four clear
-//     and Client decisions open, pointed at a card. Of the camps ahead,
-//     Insulation and drywall has nothing looked at; Tile and cabinets has
-//     two clear that aren't neighbours, one open and two not looked at;
-//     Closeout has all five clear. Demo, reached, has one left open, to
-//     show its tick doesn't change.
+// too, each only where it is missing, so no check called by hand and no
+// author is undone (filing, below, is the one thing a run can redo):
+//   - Checks, called as a Guide calls them (`setCheck`), each only where
+//     nobody has called that check. Rough-in, in focus, has four clear
+//     and Client decisions open. Of the camps ahead, Insulation and
+//     drywall has nothing looked at; Tile and cabinets has two clear that
+//     aren't neighbours, two open and one not looked at; Closeout has all
+//     five clear. Demo, reached, has one left open, to show its tick
+//     doesn't change.
 //   - Who added each card: Austin, or the Crafter for the ones a trade
 //     would write. A card of this file's that has no author is given one.
+//
+// The second pass (2026-12-26) files a few cards under checks
+// (`fileCard`, `FILED`), each only while it is filed under nothing: one
+// under two checks, one of a side-quest under its camp's check, the
+// three the first pass's checks pointed at. Most cards stay unfiled, so
+// a walk has filing to do, and Trades and sequence on Tile and cabinets
+// is open with no card under it. A sample card taken out from under
+// everything by hand is filed again by the next run: a card keeps no
+// trace of having been filed. The lists of cards the first pass wrote
+// under a check in a `camp.md` are left where they are; nothing reads
+// them.
 //
 // Everything is made by the steps a person goes through, with the
 // server's own functions: the project is started (`startProject`), its
@@ -64,6 +76,7 @@ import {
   CHECKS,
   campChecks,
   cardAuthor,
+  cardFiling,
   documentBody,
   withFields,
   type CheckKey,
@@ -72,7 +85,7 @@ import {
   type ProjectN03,
   type RouteCamp,
 } from "robustness-core/data/projectN03";
-import { addCard, loadProjectN03, moveFocus, planRevision, pointCheck, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
+import { addCard, fileCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
 import { writeProjectSharing } from "robustness-core/data/projectSharing.server";
 import { deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
@@ -96,10 +109,20 @@ type SampleCamp = {
   sideQuest?: { title: string; cards: string[] };
   /** The title of the side-quest this camp came out of (a fork). */
   from?: string;
-  /** Where its checks stand; one left out is not looked at. `card` is how
-   * a card of this camp starts: the one the check points at. */
-  checks?: Partial<Record<CheckKey, { is: CheckPosition; card?: string }>>;
+  /** Where its checks stand; one left out is not looked at. */
+  checks?: Partial<Record<CheckKey, { is: CheckPosition }>>;
 };
+
+// The cards that are filed, by how each starts, and the checks each is
+// filed under. Every other card is under none.
+const FILED: [string, CheckKey[]][] = [
+  ["Kitchen is out.", ["existing-conditions"]],
+  // A side-quest's card, under a check of the side-quest's camp.
+  ["The tub drain has been leaking", ["existing-conditions"]],
+  // One card under two.
+  ["Plumber has the bath", ["client-decisions", "materials"]],
+  ["Cabinets are due", ["materials"]],
+];
 
 const CLEAR = { is: "clear" } as const;
 const ALL_CLEAR = Object.fromEntries(CHECKS.map((check) => [check.key, CLEAR])) as NonNullable<SampleCamp["checks"]>;
@@ -179,7 +202,7 @@ const ROUTE: SampleCamp[] = [
     phase: "Construction",
     daysAgo: 37,
     summary: "Take out the kitchen, the hall bath and the wall between the kitchen and dining room.",
-    checks: { ...ALL_CLEAR, "existing-conditions": { is: "open", card: "Kitchen is out." } },
+    checks: { ...ALL_CLEAR, "existing-conditions": { is: "open" } },
     cards: [
       "Kitchen is out. Found a second layer of flooring under the vinyl. It tested clean.",
       "Temporary wall is up and the kitchen wall is out. The beam goes in during framing.",
@@ -203,7 +226,7 @@ const ROUTE: SampleCamp[] = [
     title: "Rough-in",
     daysAgo: 16,
     summary: "Framing for the beam, then plumbing, electrical and mechanical before the walls close.",
-    checks: { ...ALL_CLEAR, "client-decisions": { is: "open", card: "Plumber has the bath" } },
+    checks: { ...ALL_CLEAR, "client-decisions": { is: "open" } },
     cards: [
       "Beam is in and the temporary wall is down. The engineer has seen photos.",
       "Plumber has the bath roughed in. He needs the kitchen faucet model before he sets the kitchen.",
@@ -224,7 +247,7 @@ const ROUTE: SampleCamp[] = [
   {
     title: "Tile and cabinets",
     summary: "Bath tile, kitchen cabinets and counters.",
-    checks: { information: CLEAR, "client-decisions": CLEAR, materials: { is: "open", card: "Cabinets are due" } },
+    checks: { information: CLEAR, "client-decisions": CLEAR, materials: { is: "open" }, "trades-and-sequence": { is: "open" } },
     cards: ["Cabinets are due in about four weeks."],
   },
   {
@@ -342,8 +365,8 @@ async function seedAuthors(folder: VaultFolder, people: People): Promise<number>
 }
 
 /** Sets the sample's checks, as the Guide, each only where nobody has
- * set or pointed that check: one touched by hand on a walk, set back to
- * not looked at included, is left as it is. Comes back with how many it
+ * called that check: one touched by hand on a walk, set back to not
+ * looked at included, is left as it is. Comes back with how many it
  * set. */
 async function seedChecks(folder: VaultFolder, guide: Person): Promise<number> {
   const { project, content } = await loadProjectN03(folder);
@@ -352,21 +375,38 @@ async function seedChecks(folder: VaultFolder, guide: Person): Promise<number> {
     const camp = project.camps.find((c) => c.title === sample.title);
     if (!camp) continue; // Renamed or removed by hand.
     const now = campChecks(camp.about ? (content.get(camp.about) ?? null) : null);
-    for (const [key, check] of Object.entries(sample.checks ?? {}) as [CheckKey, { is: CheckPosition; card?: string }][]) {
+    for (const [key, check] of Object.entries(sample.checks ?? {}) as [CheckKey, { is: CheckPosition }][]) {
       const has = now.find((c) => c.key === key)!;
-      if (has.by || has.at || has.cards.length || has.position !== "not-looked-at") continue;
+      if (has.by || has.at || has.position !== "not-looked-at") continue;
       // Looked at a few days into the camp, or a few days ago for one still ahead.
       const done = await setCheck(folder, camp.id, key, check.is, guide, day(Math.max(1, (sample.daysAgo ?? 6) - 3)));
       if (!done.ok) throw new Error(`${sample.title}: ${key} didn't set: ${done.error}`);
       set++;
-      if (!check.card) continue;
-      const card = camp.cards.find((c) => documentBody(content.get(c.id) ?? "").startsWith(check.card!));
-      if (!card) continue; // Reworded or deleted by hand.
-      const pointed = await pointCheck(folder, camp.id, key, [card.id]);
-      if (!pointed.ok) throw new Error(`${sample.title}: ${key} didn't point: ${pointed.error}`);
     }
   }
   return set;
+}
+
+/** Files the sample's cards (`FILED`), as someone working a camp does,
+ * each only while it is filed under nothing, so a card filed by hand on
+ * a walk keeps where it was put. Comes back with how many it filed. */
+async function seedFiling(folder: VaultFolder): Promise<number> {
+  const { project, content } = await loadProjectN03(folder);
+  let filed = 0;
+  for (const camp of project.camps) {
+    for (const card of [...camp.cards, ...camp.sideQuests.flatMap((quest) => quest.cards)]) {
+      const was = content.get(card.id) ?? "";
+      const under = FILED.find(([starts]) => documentBody(was).startsWith(starts))?.[1];
+      // Reworded by hand, not one of the sample's, or filed already.
+      if (!under || cardFiling(was).length) continue;
+      for (const key of under) {
+        const done = await fileCard(folder, card.id, key, true);
+        if (!done.ok) throw new Error(`Card ${card.number}: ${key} didn't file: ${done.error}`);
+      }
+      filed++;
+    }
+  }
+  return filed;
 }
 
 async function main() {
@@ -429,10 +469,11 @@ async function main() {
   // The checks row's two additions, on a walk from before it as well.
   const authored = await seedAuthors(folder, people);
   const checked = await seedChecks(folder, people.guide);
+  const filed = await seedFiling(folder);
   console.log(
     `${authored ? `Wrote who added ${authored} card${authored === 1 ? "" : "s"}.` : "Every sample card already says who added it."} ${
       checked ? `Set ${checked} of the sample's checks; any set by hand were left as they are.` : "The sample's checks are already set, or were set by hand, and were left as they are."
-    }\n`,
+    } ${filed ? `Filed ${filed} card${filed === 1 ? "" : "s"} under checks.` : "The sample's filed cards are already filed."}\n`,
   );
 
   console.log(`Camps walk ready: ${APP}/project-n03/${folder._id}
@@ -444,8 +485,10 @@ ${PEOPLE.map((p) => `    ${`${p.role}:`.padEnd(20)} ${p.email}`).join("\n")}
   What is on it: ${ROUTE.length} camps. ${ROUTE.filter((c) => c.daysAgo !== undefined).length - 1} are behind the focus, ${ROUTE.filter((c) => c.daysAgo !== undefined).at(-1)!.title} has it, ${ROUTE.filter((c) => c.daysAgo === undefined).length} are ahead.
   Crawlspace moisture is a side-quest of Existing conditions that led to the camp Crawlspace repair.
   Checks: Rough-in has four clear and one open; ahead, Insulation and drywall has none looked at,
-  Tile and cabinets has two clear and one open, Closeout has all five clear. Demo, reached, has one left open.
-  The Crafter stands in for the GC. The Client opens the page and can't write on it.`);
+  Tile and cabinets has two clear and two open (one with no card under it), Closeout has all five clear.
+  Demo, reached, has one left open.
+  Filed: four cards, one of them under two checks and one a side-quest's. The rest are yours to file.
+  The Crafter stands in for the GC and can file and call. The Client opens the page and can't write on it.`);
   process.exit(0);
 }
 
