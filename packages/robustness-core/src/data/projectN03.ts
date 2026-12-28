@@ -466,13 +466,23 @@ export function cardAuthor(content: string | null): string | null {
 export const CHECKS_FIELD = "checks";
 
 /** The five checks. `covers` says what the name takes in, for a reader
- * who hasn't met it. The words are Austin's to change; the keys stay. */
+ * who hasn't met it. `short` is the name in one word, for where the five
+ * stand side by side on a card: the part of it that matters most, enough
+ * to tie it to the name on the camp's strip, which is in the same order
+ * (Austin, 2026-12-28: "Client" since that's the key part, "Sequencing"
+ * since it's more about timing than outside trades). The words are Austin's to
+ * change; the keys stay. */
 export const CHECKS = [
-  { key: "information", name: "Information", covers: "drawings, specs, design" },
-  { key: "existing-conditions", name: "Existing conditions", covers: "" },
-  { key: "client-decisions", name: "Client decisions", covers: "" },
-  { key: "materials", name: "Materials", covers: "in hand, or lead time known" },
-  { key: "trades-and-sequence", name: "Trades and sequence", covers: "who is on site, what has to come first, permits and inspections" },
+  { key: "information", name: "Information", short: "Information", covers: "drawings, specs, design" },
+  { key: "existing-conditions", name: "Existing conditions", short: "Conditions", covers: "" },
+  { key: "client-decisions", name: "Client decisions", short: "Client", covers: "" },
+  { key: "materials", name: "Materials", short: "Materials", covers: "in hand, or lead time known" },
+  {
+    key: "trades-and-sequence",
+    name: "Trades and sequence",
+    short: "Sequencing",
+    covers: "who is on site, what has to come first, permits and inspections",
+  },
 ] as const;
 
 export type CheckKey = (typeof CHECKS)[number]["key"];

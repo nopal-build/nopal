@@ -10,7 +10,7 @@
   padding: 0 var(--ox-grid, 41px) 4px;
 }
 
-.n03-sheet > p, .n03-sheet__actions, .n03-sheet__rows { padding: 0 var(--ox-grid, 41px); }
+.n03-sheet > p, .n03-sheet__actions { padding: 0 var(--ox-grid, 41px); }
 .n03-sheet__quiet { color: var(--color-text-subtle); }
 .n03-sheet__error { color: var(--color-text-danger); }
 

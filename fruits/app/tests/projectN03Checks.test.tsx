@@ -65,7 +65,7 @@ const { splitFrontmatter } = await import("robustness-core/data/project.types");
 const vault = await import("robustness-core/data/vault.server");
 const { CampStateIcon } = await import("../components/project-n03/PlaceTools");
 const { CampChecks, CheckLine } = await import("../components/project-n03/CampChecks");
-const { PlaceContent, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
+const { PlaceContent, FilingKeys, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
 const { ProjectMap } = await import("../components/project-n03/ProjectMap");
 const page = await import("../routes/project-n03.$folderId");
 
@@ -515,12 +515,34 @@ describe("the strip, the line and a card, as drawn", () => {
     }
   });
 
-  it("someone who can file gets one menu on a card's head and no Edit or Delete beside it; someone who can't gets nothing there", () => {
+  it("someone who writes gets Edit and Delete in plain words on each card's head, Delete in red, and no menu; a reader gets nothing to press", () => {
     const head = (html: string) => html.split('data-n03-card="c7"')[1].split('data-n03-card="c9"')[0];
-    expect(head(place(true)).match(/aria-haspopup="menu"/g)).toHaveLength(1);
-    expect(head(place(true))).not.toMatch(/>Edit<|>Delete</);
-    expect(head(place(false))).not.toContain("<button");
+    const said = [...head(place(true)).matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]);
+    expect(said).toEqual(["Edit", "Delete"]);
+    expect(head(place(true))).toMatch(/<button[^>]*style="color:[^"]*danger[^"]*"[^>]*>Delete</);
+    expect(head(place(true))).not.toMatch(/<button[^>]*style="color:[^>]*>Edit</);
+    expect(place(true)).not.toContain('aria-haspopup="menu"');
     expect(place(false)).not.toContain("<button");
+  });
+
+  // Which card is the current one is the page's to hold, and a browser's
+  // to show: no card is current on a page nobody has pressed.
+  it("until a card is chosen the page has no filing keys on it, whoever looks", () => {
+    for (const html of [place(true), place(false)]) expect(html).not.toContain("data-n03-filing");
+  });
+
+  it("the current card's filing keys: the five checks in order, each in one word with its key, the ones it is under pressed in", () => {
+    const html = renderToStaticMarkup(<FilingKeys filed={["client-decisions", "materials"]} onFile={() => {}} />);
+    const keys = [...html.matchAll(/role="button"[^>]*aria-pressed="(true|false)"[^>]*>(.*?)<\/span><\/span>/g)].map((m) => [m[2].replace(/<[^>]+>/g, ""), m[1]]);
+    expect(keys).toEqual([
+      ["Information 1", "false"],
+      ["Conditions 2", "false"],
+      ["Client 3", "true"],
+      ["Materials 4", "true"],
+      ["Sequencing 5", "false"],
+    ]);
+    // One word each. Which word is Austin's: not always one of the name's own.
+    for (const check of CHECKS) expect(check.short).toMatch(/^[A-Z][a-z]+$/);
   });
 
   it("the summary is the camp's own words: no sheet under it and no name over it", () => {
@@ -552,6 +574,9 @@ describe("the keys on a card", () => {
     expect(press("ArrowLeft")).toEqual({ move: -1 });
     expect(press("j")).toEqual({ move: 1 });
     expect(press("k")).toEqual({ move: -1 });
+    // With Caps Lock on too.
+    expect(press("J")).toEqual({ move: 1 });
+    expect(press("K")).toEqual({ move: -1 });
     // Up and down are the page's, to scroll; with Shift an arrow selects text.
     for (const key of ["ArrowUp", "ArrowDown"]) expect(press(key)).toBeNull();
     expect(press("ArrowRight", { shiftKey: true })).toBeNull();
@@ -585,7 +610,9 @@ describe("the keys on a card", () => {
   it("a digit typed while writing is a digit: in a field or an editor a key asks nothing", () => {
     expect(isTyping({ isContentEditable: true, tagName: "DIV" })).toBe(true);
     for (const tagName of ["INPUT", "TEXTAREA", "SELECT"]) expect(isTyping({ isContentEditable: false, tagName })).toBe(true);
-    expect(isTyping({ isContentEditable: false, tagName: "BODY" })).toBe(false);
+    // A player's arrows are its own; a link or a button is not typing.
+    for (const tagName of ["VIDEO", "AUDIO"]) expect(isTyping({ isContentEditable: false, tagName })).toBe(true);
+    for (const tagName of ["BODY", "A", "BUTTON", "SPAN"]) expect(isTyping({ isContentEditable: false, tagName })).toBe(false);
     expect(isTyping(null)).toBe(false);
   });
 });

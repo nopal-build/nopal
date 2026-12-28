@@ -3,9 +3,8 @@ import OxEditor from "../OxEditor";
 import OxRenderer from "../OxRenderer";
 import { NOPAL_DIRECTIVES } from "../../oxmarkdown/nopalDirectives";
 import { CHECKS, type CheckKey } from "robustness-core/data/projectN03";
+import { Chip } from "stamps/Chip";
 import { Cluster } from "stamps/Cluster";
-import { MoreIcon, MoreMenu, type MoreMenuItem } from "stamps/MoreMenu";
-import { CircleButton } from "stamps/CircleButton";
 import { Stack } from "stamps/Stack";
 import { Surface } from "stamps/Surface";
 import { button } from "stamps/button.css";
@@ -57,18 +56,21 @@ export function cardKeyFor(
 ): CardKey | null {
   if (press.defaultPrevented || press.metaKey || press.ctrlKey || press.altKey) return null;
   if (press.key === "ArrowRight" || press.key === "ArrowLeft") return press.shiftKey ? null : { move: press.key === "ArrowRight" ? 1 : -1 };
-  if (press.key === "j") return { move: 1 };
-  if (press.key === "k") return { move: -1 };
+  if (press.key.toLowerCase() === "j") return { move: 1 };
+  if (press.key.toLowerCase() === "k") return { move: -1 };
   if (press.key === "0") return { none: true };
   const check = /^[1-9]$/.test(press.key) ? CHECKS[Number(press.key) - 1] : undefined;
   return check ? { check: check.key } : null;
 }
 
 /** Whether the keyboard is somewhere a key is text to type: a field, or
- * an editor. A digit pressed there is a digit, and files nothing. */
+ * an editor. A digit pressed there is a digit, and files nothing. A
+ * player counts too: its arrows are its own. From anywhere else on the
+ * page (a link, a button, the backpack) the keys act on the cards. The
+ * action bar has a rule of its own for `n` (`ActionBar.tsx`). */
 export function isTyping(target: unknown): boolean {
   const at = target as { isContentEditable?: boolean; tagName?: string } | null;
-  return !!at && (at.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName ?? ""));
+  return !!at && (at.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT", "VIDEO", "AUDIO"].includes(at.tagName ?? ""));
 }
 
 /** One filing asked for: the card, and under which check (null: none). */
@@ -79,7 +81,7 @@ export type Filing = { card: string; check: CheckKey | null; filed: boolean };
  * landed, given what the page last read (`filed`). `asks` are the ones
  * not yet shown on the page, in the order made: the one on its way and
  * the ones waiting behind it. A press toggles from this, so two presses
- * of one key, however fast, leave the card as it was.
+ * of one key, however fast, ask for the card to be as it was.
  */
 export function filedAfter(filed: readonly CheckKey[], asks: readonly Filing[], card: string, check: CheckKey): boolean {
   let under = filed.includes(check);
@@ -114,24 +116,36 @@ export function savesSheet(press: KeyPress): boolean {
  * One card is the current one: the one last pressed, or reached with
  * the left and right arrows (or `j` and `k`). Filing a card under a
  * check is done to a card that is already there, never while one is
- * written: from the one menu on a card's head, which also holds Edit and
- * Delete and says each filing's key, or from the keyboard. With a card
- * current, `1` to `5` file it under that check or take it out, and `0`
- * takes it out from under all, with no question asked (`cardKeyFor`).
- * The page's action bar stays for what is always there to do (New): a
- * card's eight actions were tried in it on 2026-12-27 and were too many.
+ * written, and to the current card only: for someone who can file, its
+ * foot holds the five checks side by side, each in one word with its
+ * key, the ones it is under pressed in (`FilingKeys`). Pressing one
+ * files the card under it or takes it out, and so does its key, `1` to
+ * `5`; `0` takes the card out from under all, with no question asked
+ * (`cardKeyFor`). Every other card, and every card for a reader, says
+ * what it is filed under in plain words at its foot. So the page is as
+ * quiet as its cards until one is chosen, `1` to `5` are said where they
+ * are used (`0`, the arrows, `j` and `k` are said nowhere on the page),
+ * and a phone has something to press. Edit and Delete are
+ * plain words on every card's head, Delete in red; there is no menu
+ * (Austin, 2026-12-28).
+ *
  * The keys do nothing where a key is text or while a dialog is open; the
  * digits do nothing for someone who can't file, or on a card whose words
- * are being edited (the arrows still move for everyone). What a card is
- * filed under is said in plain words at its foot, to everyone.
+ * are being edited (the arrows still move for everyone). The page's
+ * action bar stays for what is always there to do (New): a card's
+ * actions were tried in it on 2026-12-27 and were too many, and a line
+ * saying the keys over the cards (2026-12-28) said nothing of which key
+ * is which.
  *
  * While one check is being looked at (`looking`) the cards given are the
  * ones filed under it, which is the route's doing; here it changes only
  * the words of an empty list. Whenever the current card is no longer
  * among the cards (taken out from under the check looked at, deleted)
  * the card that took its place is current, so filing goes on down the
- * list. Going to another check, or back to all the cards, leaves no card
- * current: none is filed that the person didn't choose. A card written
+ * list (a card the person didn't press: the price of filing down a list
+ * without reaching for the mouse). Going to another check, or back to
+ * all the cards, leaves no card current, and so does a filing that
+ * fails: the next key then files nothing. A card written
  * while a check is looked at is filed under nothing and so isn't among
  * those cards: `onAdded` is for the route to go back to all of them.
  *
@@ -207,27 +221,47 @@ export function PlaceContent({
   // one at a time: `sending` is the one on its way, and the next is sent
   // only when that one has been answered and the page has read the
   // project again. It is held in state set together with `waiting`, not
-  // read off the fetcher, whose own state is committed later.
+  // read off the fetcher, whose own state is committed later. An ask for
+  // the card whose words are being edited waits, and those behind it,
+  // until it is saved or cancelled: taking it out from under the check
+  // looked at would take its editor away with what was typed. Asks still
+  // waiting when the person goes to another place are not sent.
   const filing = usePlaceWrite();
   const [waiting, setWaiting] = useState<Filing[]>([]);
   const [sending, setSending] = useState<Filing | null>(null);
   const [fileError, setFileError] = useState<{ card: string; error: string } | null>(null);
+  // `flying` says the same as `sending`, at once: a key press is rendered
+  // ahead of what this effect sets, so the effect can run again, on the
+  // press's render, before `sending` is there to stop it. Without it the
+  // first ask went twice and the press behind it was lost (driven,
+  // 2026-12-28).
+  const flying = useRef(false);
   useEffect(() => {
-    if (sending || !waiting.length) return;
-    const [next, ...rest] = waiting;
-    setWaiting(rest);
+    const next = waiting[0];
+    if (flying.current || sending || !next || next.card === editingCard) return;
+    flying.current = true;
+    setWaiting((asks) => asks.slice(1));
     setSending(next);
-    setFileError((was) => (was?.card === next.card ? null : was));
     filing.post({ intent: "file-card", card: next.card, check: next.check ?? "", filed: next.filed ? "1" : "0" });
-  }, [sending, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sending, waiting, editingCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The answer is watched here and not by `usePlaceWrite`'s `onDone`,
+  // which is only told of a write that worked. One that didn't is said
+  // on its card until a filing of that card works, the asks behind it
+  // are dropped, and no card is left current.
   const answer = filing.fetcher.data;
   const answered = useRef(answer);
   useEffect(() => {
     if (!sending || filing.busy || !answer || answered.current === answer) return;
     answered.current = answer;
-    if (!answer.ok) setFileError({ card: sending.card, error: answer.error });
+    if (answer.ok) setFileError((was) => (was?.card === sending.card ? null : was));
+    else {
+      setFileError({ card: sending.card, error: answer.error });
+      setWaiting([]);
+      setCurrent(null);
+    }
+    flying.current = false;
     setSending(null);
-  }, [sending, filing.busy, answer]);
+  }, [sending, filing.busy, answer]); // eslint-disable-line react-hooks/exhaustive-deps
   // Under `check`, or out from under it, whichever it isn't (`filedAfter`);
   // with no check, out from under all. Not a card whose words are being
   // edited: taking it out from under the check looked at would take its
@@ -236,8 +270,13 @@ export function PlaceContent({
     const { cards, waiting, sending, editingCard } = latest.current;
     const card = cards.find((c) => c.id === cardId);
     if (!card || editingCard === cardId) return;
-    if (check === null) return setWaiting((asks) => [...asks, { card: cardId, check: null, filed: false }]);
-    const filed = filedAfter(card.filed ?? [], [...(sending ? [sending] : []), ...waiting], cardId, check);
+    const asks = [...(sending ? [sending] : []), ...waiting];
+    if (check === null) {
+      // Under nothing already: nothing to ask.
+      if (!CHECKS.some((each) => filedAfter(card.filed ?? [], asks, cardId, each.key))) return;
+      return setWaiting((asks) => [...asks, { card: cardId, check: null, filed: false }]);
+    }
+    const filed = filedAfter(card.filed ?? [], asks, cardId, check);
     setWaiting((asks) => [...asks, { card: cardId, check, filed: !filed }]);
   };
 
@@ -293,6 +332,11 @@ export function PlaceContent({
     if (canEdit) setAdding(true);
   }, [newCardAsk, canEdit]);
 
+  // What the current card will be filed under once the asks not yet shown
+  // on the page have landed: its keys answer a press at once.
+  const asks = [...(sending ? [sending] : []), ...waiting];
+  const filedSoon = (card: CardDocument) => CHECKS.filter((check) => filedAfter(card.filed ?? [], asks, card.id, check.key)).map((check) => check.key);
+
   return (
     <Stack gap={4} data-n03-content={placeId}>
       <Sheet
@@ -313,6 +357,13 @@ export function PlaceContent({
       {strip}
       {children}
 
+      {/* A filing that failed on a card no longer among these. */}
+      {fileError && !cards.some((card) => card.id === fileError.card) && (
+        <p className={`${textSize.xs} ${sprinkles({ m: 0 })} n03-sheet__error`} role="alert">
+          {fileError.error}
+        </p>
+      )}
+
       {cards.length === 0 ? (
         !adding && (
           <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
@@ -332,7 +383,8 @@ export function PlaceContent({
               canEdit={canEdit}
               editing={editingCard === card.id}
               busy={busy}
-              error={wrote === "sheet" && editingCard === card.id ? error : filingError}
+              // Being edited, only its own save's; otherwise a filing's.
+              error={editingCard === card.id ? (wrote === "sheet" ? error : null) : filingError}
               onEdit={() => setEditing({ card: card.id })}
               onCancel={() => setEditing(null)}
               onSave={(body) => save("sheet", { intent: "save-card", card: card.id, body })}
@@ -341,7 +393,7 @@ export function PlaceContent({
               }}
               current={current === card.id}
               onCurrent={() => setCurrent(card.id)}
-              filed={filed}
+              filed={current === card.id ? filedSoon(card) : filed}
               onFile={(check) => toggle(card.id, check)}
               data-n03-card={card.id}
             />
@@ -367,7 +419,8 @@ export function PlaceContent({
   );
 }
 
-/** One document on a sheet: read as it is rendered, or, while it is being
+/** One document: the place's summary (`plain`, which has no sheet and
+ * none of a card's parts), a card, or a card being written. Read as it is rendered, or, while it is being
  * edited, written in the editor with Save and Cancel under it. */
 function Sheet({
   label,
@@ -395,12 +448,13 @@ function Sheet({
   /** The current card: the one the filing keys act on. */
   current?: boolean;
   onCurrent?: () => void;
-  /** A card's: the checks it is filed under, said at its foot. */
+  /** A card's: the checks it is filed under, said at its foot. For the
+   * current card it is what it will be under once the asks not yet shown
+   * have landed. */
   filed?: CheckKey[];
   /** A card's, for someone who can file it: under `check` or out from
-   * under it, whichever it isn't, or with null out from under all. Then
-   * filing, Edit and Delete are one menu. */
-  onFile?: (check: CheckKey | null) => void;
+   * under it, whichever it isn't. */
+  onFile?: (check: CheckKey) => void;
   label: string;
   body: string;
   /** What the sheet says when the document says nothing. */
@@ -443,22 +497,7 @@ function Sheet({
     );
   }
 
-  // One menu on a card's head: where it is filed, then Edit and Delete.
-  // Each check says its key; Edit and Delete have none. The menu only
-  // shows a key: the page listens for it (`cardKeyFor`), and acts on the
-  // current card, which pressing anywhere on this card, its menu
-  // included, makes this one.
-  const menu: MoreMenuItem[] = [];
-  if (canEdit && onFile) {
-    CHECKS.forEach((check, index) => {
-      const on = (filed ?? []).includes(check.key);
-      menu.push({ label: check.name, checked: on, hint: String(index + 1), heading: index === 0 ? "File under" : undefined, onClick: () => onFile(check.key) });
-    });
-    // An action, not a state: it has no tick of its own.
-    menu.push({ label: "None", hint: "0", disabled: !filed?.length, onClick: () => onFile(null) });
-    if (onEdit) menu.push({ label: "Edit", onClick: onEdit, ruleBefore: true });
-    if (onDelete) menu.push({ label: "Delete", onClick: onDelete, danger: true });
-  }
+  const files = canEdit && !!onFile && current && !editing;
 
   // The margins keep a card reached by key clear of the action bar when
   // it is brought into view.
@@ -470,23 +509,32 @@ function Sheet({
       aria-current={current ? "true" : undefined}
       style={{ scrollMarginTop: 16, scrollMarginBottom: 120, boxShadow: current ? `inset 3px 0 0 ${semanticColors.textPrimary}` : undefined }}
     >
-      <div className="n03-sheet__head" style={{ alignItems: "center", flexWrap: "nowrap" }}>
-        <span className={`${textSize.xs} n03-sheet__quiet`} style={{ minWidth: 0 }}>
-          {label}
-        </span>
-        {canEdit && !editing && menu.length > 0 && (
-          <MoreMenu
-            items={menu}
-            trigger={({ open, toggle }) => (
-              <CircleButton size={24} active={open} onClick={toggle} disabled={busy} aria-label={`${label}: file, edit or delete`} aria-haspopup="menu" aria-expanded={open}>
-                <MoreIcon size={14} />
-              </CircleButton>
+      {/* Plain words, so they don't compete with the filing keys. */}
+      <div className="n03-sheet__head">
+        <span className={`${textSize.xs} n03-sheet__quiet`}>{label}</span>
+        {canEdit && !editing && onEdit && (
+          <Cluster gap={3}>
+            <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onEdit} disabled={busy} aria-label={`Edit ${label}`}>
+              Edit
+            </button>
+            {onDelete && (
+              <button
+                type="button"
+                className={`${button({ variant: "quiet" })} ${textSize.xs}`}
+                style={{ color: semanticColors.textDanger }}
+                onClick={onDelete}
+                disabled={busy}
+                aria-label={`Delete ${label}`}
+              >
+                Delete
+              </button>
             )}
-          />
+          </Cluster>
         )}
       </div>
       {content}
-      {!!filed?.length && (
+      {files && <FilingKeys filed={filed ?? []} onFile={onFile} />}
+      {!files && !!filed?.length && (
         <p className={`${textSize.xs} ${sprinkles({ m: 0, mt: 2 })} n03-sheet__quiet`} data-n03-filed>
           {CHECKS.filter((check) => filed.includes(check.key))
             .map((check) => check.name)
@@ -499,6 +547,27 @@ function Sheet({
         </p>
       )}
     </Surface>
+  );
+}
+
+/**
+ * The five checks at the foot of the current card, for someone who can
+ * file it: each in one word (`short`) with its key, in the checks' order,
+ * which is the order of the camp's strip. One the card is filed under is
+ * pressed in. Pressing one files the card under it or takes it out; the
+ * key does the same and is listened for by the page (`cardKeyFor`).
+ */
+export function FilingKeys({ filed, onFile }: { filed: readonly CheckKey[]; onFile: (check: CheckKey) => void }) {
+  return (
+    <div className={sprinkles({ mt: 2 })} style={{ padding: "0 var(--ox-grid, 41px)" }} role="group" aria-label="File under" data-n03-filing>
+      <Cluster gap={2} align="center">
+        {CHECKS.map((check, index) => (
+          <Chip key={check.key} active={filed.includes(check.key)} onClick={() => onFile(check.key)}>
+            {check.short} <span style={{ opacity: 0.6 }}>{index + 1}</span>
+          </Chip>
+        ))}
+      </Cluster>
+    </div>
   );
 }
 

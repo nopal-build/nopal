@@ -389,7 +389,8 @@ async function seedChecks(folder: VaultFolder, guide: Person): Promise<number> {
 
 /** Files the sample's cards (`FILED`), as someone working a camp does,
  * each only while it is filed under nothing, so a card filed by hand on
- * a walk keeps where it was put. Comes back with how many it filed. */
+ * a walk keeps where it was put (and one of these unfiled by hand is
+ * filed again). Comes back with how many it filed. */
 async function seedFiling(folder: VaultFolder): Promise<number> {
   const { project, content } = await loadProjectN03(folder);
   let filed = 0;

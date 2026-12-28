@@ -25,7 +25,10 @@ export function Chip({ children, onClick, active = false, className = "" }: Chip
       onKeyDown={
         isInteractive
           ? (e) => {
-              if (e.key === "Enter" || e.key === " ") onClick();
+              if (e.key !== "Enter" && e.key !== " ") return;
+              // Space would scroll the page; a key held down asks once.
+              e.preventDefault();
+              if (!e.repeat) onClick();
             }
           : undefined
       }

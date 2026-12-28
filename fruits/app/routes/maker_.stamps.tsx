@@ -2191,28 +2191,6 @@ function MoreMenuDemo() {
   );
 }
 
-/** Items that are on or off, each with the key that does the same. */
-function MoreMenuTicksDemo() {
-  const [on, setOn] = useState<string[]>(["Materials"]);
-  const flip = (label: string) => setOn((now) => (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]));
-  return (
-    <MoreMenu
-      label="File and edit"
-      items={[
-        ...["Information", "Materials"].map((label, index) => ({
-          label,
-          checked: on.includes(label),
-          hint: String(index + 1),
-          heading: index === 0 ? "File under" : undefined,
-          onClick: () => flip(label),
-        })),
-        { label: "Edit", onClick: () => {}, ruleBefore: true },
-        { label: "Delete", onClick: () => {}, danger: true },
-      ]}
-    />
-  );
-}
-
 function StatusStripDemo() {
   return (
     <StatusStrip
@@ -2240,11 +2218,6 @@ function MenusSection() {
           all handled for you; you only supply <Code>items</Code>.
         </p>
         <MoreMenuDemo />
-        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
-          An item can be on or off (<Code>checked</Code>), show the key that does the same from the page (<Code>hint</Code>: the menu
-          only shows it, the page listens), start a named group (<Code>heading</Code>) or sit under a rule (<Code>ruleBefore</Code>).
-        </p>
-        <MoreMenuTicksDemo />
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>StatusStrip</Code> from <Code>stamps/StatusStrip</Code>: a fixed few things and where each stands. A name, a word of
           status and a rule over it (<Code>full</Code>, <Code>dashed</Code>, <Code>faint</Code>). No counts. Its labels can be links

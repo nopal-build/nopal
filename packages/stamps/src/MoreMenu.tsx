@@ -1,6 +1,5 @@
 // packages/stamps/src/MoreMenu.tsx
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { CircleButton } from "./CircleButton";
-import { menuHeading, menuHint, menuItem, menuRule, menuTick } from "./menuItem.css";
+import { menuItem } from "./menuItem.css";
 import { panel as panelClass, root as rootClass, triggerWrapper } from "./moreMenu.css";
 import { Surface } from "./Surface";
 
@@ -41,18 +40,6 @@ export type MoreMenuItem = {
   /** Styles the item's text red — use for destructive actions (Delete, Revoke, etc). */
   danger?: boolean;
   disabled?: boolean;
-  /** For an item that is on or off (a place a thing can be filed, a
-   * setting): whether it is on. Every item of a menu that has one keeps
-   * room for the tick, so the labels line up. Pressing it still closes
-   * the menu. */
-  checked?: boolean;
-  /** A few quiet characters at the item's far end: the key that does the
-   * same from the page. The menu only shows it; the page listens. */
-  hint?: string;
-  /** A quiet line over this item, naming the group that starts here. */
-  heading?: string;
-  /** A rule over this item, parting it from the ones before. */
-  ruleBefore?: boolean;
 };
 
 type MoreMenuTriggerProps = {
@@ -138,8 +125,6 @@ export function MoreMenu({
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const toggle = () => setOpen((o) => !o);
-  // Any item that is on or off: then every item keeps room for the tick.
-  const ticks = items.some((item) => item.checked !== undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -253,34 +238,19 @@ export function MoreMenu({
           {children
             ? children({ close: () => setOpen(false) })
             : items.map((item) => (
-                <Fragment key={item.label}>
-                  {item.ruleBefore && <div role="separator" className={menuRule} />}
-                  {item.heading && <div className={menuHeading}>{item.heading}</div>}
-                  <button
-                    type="button"
-                    role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-                    aria-checked={item.checked}
-                    aria-keyshortcuts={item.hint}
-                    disabled={item.disabled}
-                    onClick={() => {
-                      setOpen(false);
-                      item.onClick();
-                    }}
-                    className={menuItem({ danger: item.danger, split: ticks || !!item.hint })}
-                  >
-                    {ticks && (
-                      <span className={menuTick} aria-hidden="true">
-                        {item.checked ? "✓" : ""}
-                      </span>
-                    )}
-                    <span>{item.label}</span>
-                    {item.hint && (
-                      <span className={menuHint} aria-hidden="true">
-                        {item.hint}
-                      </span>
-                    )}
-                  </button>
-                </Fragment>
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    item.onClick();
+                  }}
+                  className={menuItem({ danger: item.danger })}
+                >
+                  {item.label}
+                </button>
               ))}
         </Surface>
       )}
