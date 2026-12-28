@@ -44,7 +44,10 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     const sync = await readFile(new URL("../../../db/migrations/0019_calendar_sync.surql", import.meta.url), "utf8");
     await db.query(sync);
     await db.query(sync);
-    await db.query("DEFINE TABLE organizations SCHEMALESS");
+    await db.query("DEFINE TABLE organizations SCHEMALESS; DEFINE TABLE humans SCHEMALESS;");
+    const timezone = await readFile(new URL("../../../db/migrations/0020_calendar_timezone.surql", import.meta.url), "utf8");
+    await db.query(timezone);
+    await db.query(timezone);
   }, 12_000);
   afterEach(async () => {
     vi.useRealTimers();
@@ -252,6 +255,23 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     expect(await check("2026-12-28T23:45Z")).toBe(false);
     vi.setSystemTime(+from + CALENDAR_STALE_MS);
     expect(await check("2026-12-28T10:00Z")).toBe(false);
+  });
+
+  it("invalidates old all-day coverage and in-flight reads only for the owner changing zones", async () => {
+    await db.query("CREATE humans:traveler SET timezone = 'America/Chicago'");
+    const id = await connect("traveler");
+    await connect("other");
+    await refreshCalendar("traveler", id, fixture, from, until);
+    await db.query("UPDATE humans:traveler SET timezone = 'America/Chicago'");
+    expect((await listCalendarBusy(["traveler"], from, until)).get("traveler")?.complete).toBe(true);
+    const delayed = { ...fixture, readBusy: async () => {
+      await db.query("UPDATE humans:traveler SET timezone = 'Europe/Paris'");
+      return [];
+    } };
+    await expect(refreshCalendar("traveler", id, delayed, from, until)).rejects.toThrow(/changed/);
+    expect((await listCalendarConnections("traveler"))[0]).toMatchObject({ timezone: "Europe/Paris", status: "pending" });
+    expect((await listCalendarBusy(["traveler"], from, until)).get("traveler")).toMatchObject({ complete: false, busy: [] });
+    expect((await listCalendarConnections("other"))[0].timezone).toBe("America/Chicago");
   });
 
   it("a late read cannot recreate a disconnected calendar", async () => {

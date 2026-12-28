@@ -18,7 +18,8 @@ async function readWeek(date) {
   }
 }
 
-export async function cliBusy(from, until, load = readWeek, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+/** @param {{recordCli(id: unknown): void}} [diagnostics] */
+export async function cliBusy(from, until, load = readWeek, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone, diagnostics) {
   const { start, end } = probeRange(from, until);
   const busy = busyCollector(start, end, timezone);
   // The CLI returns an event array without week bounds. Sample every seven days
@@ -28,7 +29,9 @@ export async function cliBusy(from, until, load = readWeek, timezone = Intl.Date
     if (result?.ok !== true || !Array.isArray(result.data) || result.notice) {
       throw new ProbeError("Incomplete HEY CLI week. No availability returned.");
     }
-    for (const event of result.data) busy.add(event);
+    for (const event of result.data) {
+      if (busy.add(event)) diagnostics?.recordCli(event.calendar_id ?? event.calendar?.id);
+    }
     if (cursor === end) break;
   }
   return busy.result();

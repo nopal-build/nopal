@@ -1,10 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { action as disconnect } from "../routes/api.calendar.disconnect";
+import { loader as preview } from "../routes/api.calendar.availability";
 import { action as tick } from "../routes/api.calendar.sync";
 import { action as refresh } from "../routes/api.calendar.refresh";
 import { heyCalendar } from "robustness-core/data/heyCalendar.server";
 
 const { user, sync, manual } = vi.hoisted(() => ({ user: vi.fn(), sync: vi.fn(), manual: vi.fn() }));
-vi.mock("../modules/auth/auth.server", () => ({ getUserFromRequest: user }));
+const { remove, availability } = vi.hoisted(() => ({ remove: vi.fn(), availability: vi.fn() }));
+const impersonating = vi.hoisted(() => vi.fn());
+vi.mock("../modules/auth/auth.server", () => ({ getUserFromRequest: user, getUser: user, isImpersonating: impersonating }));
+vi.mock("../data/schedulerBooking.server", () => ({ availabilityPreview: availability }));
+vi.mock("robustness-core/data/calendarConnections.server", () => ({ disconnectCalendar: remove }));
 vi.mock("robustness-core/data/calendarSync.server", async importOriginal => ({
   ...await importOriginal<typeof import("robustness-core/data/calendarSync.server")>(),
   syncDueCalendars: sync, syncCalendarNow: manual,
@@ -17,6 +23,42 @@ const args = (headers: Record<string, string>) => ({
     method: "POST", headers, body: JSON.stringify({ humanId: "ignored", connectionId }),
   }),
 } as Parameters<typeof tick>[0]);
+
+it("withholds private calendar actions and previews while viewing another account", async () => {
+  vi.stubEnv("CALENDAR_SYNC_ENABLED", "true");
+  vi.stubEnv("CALENDAR_ENCRYPTION_KEY", "a".repeat(64));
+  user.mockResolvedValue({ _id: "owner" });
+  impersonating.mockResolvedValue(true);
+  const origin = { Origin: "https://app.example" };
+  expect((await disconnect(args(origin))).status).toBe(403);
+  expect((await refresh(args(origin))).status).toBe(403);
+  expect((await preview(args(origin))).init?.status).toBe(403);
+  expect(availability).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(manual).not.toHaveBeenCalled();
+});
+
+it("only disconnects the signed-in owner's connection, even with polling off", async () => {
+  const origin = { Origin: "https://app.example" };
+  expect((await disconnect(args({}))).status).toBe(403);
+  expect((await disconnect(args(origin))).status).toBe(401);
+  user.mockResolvedValue({ _id: "owner" });
+  remove.mockResolvedValue(true);
+  expect(await (await disconnect(args(origin))).json()).toEqual({ disconnected: true });
+  expect(remove).toHaveBeenCalledWith("owner", connectionId);
+});
+
+it("never takes a preview owner from the URL or exposes underlying errors", async () => {
+  const request = new Request("https://app.example/api/calendar/availability?humanId=other&scheduler=work");
+  const load = () => preview({ request } as Parameters<typeof preview>[0]);
+  expect((await load()).init?.status).toBe(401);
+  user.mockResolvedValue({ _id: "owner" });
+  availability.mockRejectedValue(new Error("private"));
+  const result = await load();
+  expect(availability).toHaveBeenCalledWith("owner", "work");
+  expect(result.init?.status).toBe(503);
+  expect(JSON.stringify(result.data)).not.toContain("private");
+});
 
 it("requires cron authorization, explicit opt-in and a configured encryption key", async () => {
   vi.stubEnv("CRON_SECRET", "test");

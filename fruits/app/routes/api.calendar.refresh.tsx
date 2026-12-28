@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { calendarSyncEnabled, syncCalendarNow } from "robustness-core/data/calendarSync.server";
 import { heyCalendar } from "robustness-core/data/heyCalendar.server";
-import { getUserFromRequest } from "../modules/auth/auth.server";
+import { getUserFromRequest, isImpersonating } from "../modules/auth/auth.server";
 
 /** Manual refresh for the signed-in owner. Do not expose another owner's connection state. */
 export async function action({ request }: ActionFunctionArgs) {
@@ -10,6 +10,7 @@ export async function action({ request }: ActionFunctionArgs) {
   if (!calendarSyncEnabled()) return new Response(null, { status: 503 });
   const user = await getUserFromRequest(request);
   if (!user) return new Response(null, { status: 401 });
+  if (await isImpersonating(request)) return new Response(null, { status: 403 });
   const body = await request.json().catch(() => null);
   if (typeof body?.connectionId !== "string" || !/^[a-z0-9]{20}$/.test(body.connectionId)) {
     return new Response(null, { status: 400 });

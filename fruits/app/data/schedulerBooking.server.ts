@@ -27,6 +27,8 @@ import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
   getOrganizations,
+  getOrganization,
+  getOrganizationsForHuman,
   getOrganizationRolesForHumans,
   isOrganizationHoliday,
   type MeetingScheduler,
@@ -75,6 +77,15 @@ export async function schedulerOffer(found: FoundScheduler, now = Date.now()): P
   ]);
   const guides = humans.filter((h): h is Human => !!h && !h.suspendedAt && roles.get(h._id) === "Guide");
 
+  const { earliest, latest, slotsFor } = await offerWindow(organization, settings, guides, now);
+  return {
+    ...found, earliest, latest,
+    guides: guides.map(human => ({ human, name: displayName(human), slots: slotsFor(human) ?? [] })),
+  };
+}
+
+/** Keep missing coverage distinct from a fully booked window for the owner's preview. */
+async function offerWindow(organization: Pick<Organization, "holidays">, settings: SchedulerSettings, guides: Human[], now: number) {
   // Both ends are counted from this moment, in 24-hour days.
   const earliest = new Date(now + settings.minNoticeDays * DAY_MS);
   const latest = new Date(now + settings.maxDaysAhead * DAY_MS);
@@ -88,19 +99,45 @@ export async function schedulerOffer(found: FoundScheduler, now = Date.now()): P
   ]);
 
   return {
-    ...found,
     earliest,
     latest,
-    guides: guides.map((human) => {
+    slotsFor(human: Human) {
       const calendar = calendars.get(human._id);
-      const slots = calendarUsable(calendar) ? availableSlots(human, {
+      return calendarUsable(calendar) ? availableSlots(human, {
         earliest,
         latest,
         minMinutes: settings.durations[0],
         isClosed: (date) => isOrganizationHoliday(organization, date),
         busy: [...(bookings.get(human._id) ?? []), ...(calendar?.busy ?? [])],
-      }) : [];
-      return { human, name: displayName(human), slots };
+      }) : null;
+    },
+  };
+}
+
+/** A private view of saved hours, never a pooled offer or a list of conflicts. */
+export async function availabilityPreview(owner: string, requested: string | null, now = Date.now()) {
+  const [human, memberships] = await Promise.all([getHumanById(owner), getOrganizationsForHuman(owner)]);
+  if (!human || human.suspendedAt) throw new Error("Unavailable account");
+  if (!human.timezone || !human.availability?.length) return { message: "Save your timezone and office hours to see available times." };
+
+  const organizations = await Promise.all(memberships.map(m => getOrganization(m.organization_id)));
+  if (organizations.some(org => !org)) throw new Error("Unavailable organization");
+  const choices = organizations.flatMap((org, i) => !org || memberships[i].role !== "Guide" ? [] :
+    (org.schedulers ?? []).filter(s => s.humanIds.includes(owner)).map(scheduler => ({ org, scheduler })));
+  const choice = choices.find(c => c.scheduler.id === requested) ?? choices[0];
+  const settings = schedulerSettings(choice?.scheduler ?? {});
+  const window = await offerWindow(choice?.org ?? organizations[0] ?? {}, settings, [human], now);
+  const slots = window.slotsFor(human);
+  return {
+    timezone: human.timezone,
+    schedulers: choices.map(({ scheduler }) => ({ value: scheduler.id, label: scheduler.name })),
+    selected: choice?.scheduler.id ?? null,
+    minNoticeDays: settings.minNoticeDays,
+    maxDaysAhead: settings.maxDaysAhead,
+    blocked: slots === null,
+    durations: settings.durations.map(minutes => {
+      const matching = slots?.filter(slot => slot.minutes >= minutes) ?? [];
+      return { minutes, starts: matching.slice(0, 40).map(slot => slot.start), more: matching.length > 40 };
     }),
   };
 }

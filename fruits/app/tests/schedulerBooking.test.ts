@@ -13,6 +13,8 @@ const db = vi.hoisted(() => ({
   listBusy: vi.fn(),
   listCalendarBusy: vi.fn().mockResolvedValue(new Map()),
   getOrganizationRolesForHumans: vi.fn(),
+  getOrganization: vi.fn(),
+  getOrganizationsForHuman: vi.fn(),
   createBooking: vi.fn(),
   listUpcomingBookings: vi.fn(),
   getHumanByEmail: vi.fn(),
@@ -31,6 +33,8 @@ vi.mock("robustness-core/data/calendarConnections.server", async importOriginal 
 vi.mock("robustness-core/data/organizations.server", async importOriginal => ({
   ...await importOriginal<typeof import("robustness-core/data/organizations.server")>(),
   getOrganizationRolesForHumans: db.getOrganizationRolesForHumans,
+  getOrganization: db.getOrganization,
+  getOrganizationsForHuman: db.getOrganizationsForHuman,
 }));
 vi.mock("robustness-core/data/projectSharing.server", () => ({ listProjectsFor: vi.fn() }));
 vi.mock("robustness-core/data/vault.server", () => ({ getFoldersByIds: db.getFoldersByIds }));
@@ -52,7 +56,7 @@ vi.mock("robustness-core/data/humans.server", async (importOriginal) => ({
 import type { Booking } from "robustness-core/data/bookings.server";
 import type { Human } from "robustness-core/data/humans.server";
 import { combinedSlots } from "robustness-core/data/schedulerSlots";
-import { allowAttempt, bookPrivateMeeting, bookPublicMeeting, knownTimeZone, moveMeeting, schedulerOffer, type FoundScheduler, type SchedulerOffer } from "../data/schedulerBooking.server";
+import { availabilityPreview, allowAttempt, bookPrivateMeeting, bookPublicMeeting, knownTimeZone, moveMeeting, schedulerOffer, type FoundScheduler, type SchedulerOffer } from "../data/schedulerBooking.server";
 
 const MINUTE = 60 * 1000;
 
@@ -74,6 +78,31 @@ describe("schedulerOffer with calendar snapshots", () => {
       availability: ["Mon", "Tue"].map(day => ({ day, start: "17:00", end: "19:00" })),
     }));
     db.listBusy.mockResolvedValue(new Map());
+  });
+
+  it("previews only the owner's scheduler starts, honoring duration, holidays and conflicts", async () => {
+    db.getOrganizationsForHuman.mockResolvedValue([{ role: "Guide", organization_id: "org" }]);
+    db.getOrganization.mockResolvedValue({ ...found.organization, schedulers: [
+      { ...found.scheduler, ...found.settings, name: "Leads" },
+      { id: "hidden", name: "Other", humanIds: ["zoe"] },
+    ] });
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", conflict]]));
+    const preview = await availabilityPreview("ana", "hidden", now);
+    expect(preview.schedulers).toEqual([{ value: "leads", label: "Leads" }]);
+    expect(preview.durations).toEqual([
+      { minutes: 30, starts: ["2026-12-07T18:00:00.000Z", "2026-12-07T18:30:00.000Z"], more: false },
+      { minutes: 60, starts: ["2026-12-07T18:00:00.000Z"], more: false },
+    ]);
+    expect(db.listCalendarBusy).toHaveBeenCalledWith(["ana"], new Date("2026-12-07"), new Date("2026-12-10"));
+    expect(JSON.stringify(preview)).not.toMatch(/zoe|busy|17:15|hidden/);
+  });
+
+  it("uses personal defaults outside a Guide scheduler and distinguishes missing coverage from missing hours", async () => {
+    db.getOrganizationsForHuman.mockResolvedValue([]);
+    db.listCalendarBusy.mockResolvedValueOnce(new Map([["ana", { ...calendar, stale: true }]]));
+    expect(await availabilityPreview("ana", null, now)).toMatchObject({ blocked: true, selected: null, durations: [{ minutes: 30, starts: [] }] });
+    db.getHumanById.mockResolvedValueOnce({ _id: "ana" });
+    expect((await availabilityPreview("ana", null, now)).message).toMatch(/office hours/);
   });
 
   it("combines bookings, a still-fresh failed sync and holidays without leaking calendar state", async () => {

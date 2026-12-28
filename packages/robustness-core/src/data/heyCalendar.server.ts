@@ -145,7 +145,7 @@ export function busyCollector(start: number, end: number, timezone = Intl.DateTi
   function add(row: unknown) {
     const event = object(row);
     check(event.type === "Calendar::Event" || event.type === "CalendarEvent");
-    if (event.attendance_status === "declined") return;
+    if (event.attendance_status === "declined") return false;
     let a = instant(event.starts_at);
     let b = instant(event.ends_at);
     if (event.all_day === true) {
@@ -157,7 +157,9 @@ export function busyCollector(start: number, end: number, timezone = Intl.DateTi
       }
     }
     check(b > a);
-    if (a < end && b > start) intervals.push({ startsAt: iso(a), endsAt: iso(b) });
+    if (a >= end || b <= start) return false;
+    intervals.push({ startsAt: iso(a), endsAt: iso(b) });
+    return true;
   }
 
   return { add, result: () => normalizeBusy(intervals, { start, end }) };
