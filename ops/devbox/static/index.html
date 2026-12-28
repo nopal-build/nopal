@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Nopal · Devbox</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Nopal <span class="product">Devbox</span></div>
+    <div class="controls">
+      <a id="logs" hidden target="_blank" rel="noopener" title="Shared Dozzle logs">Logs</a>
+      <span id="connection" role="status">Connecting</span>
+    </div>
+  </div></header>
+  <main class="wrap">
+    <div class="intro">
+      <h1>Instances <span id="count"></span></h1>
+      <form id="launch">
+        <label for="branch">Git branch</label>
+        <div class="controls">
+          <input id="branch" name="branch" placeholder="e.g. main" required autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button class="primary" disabled>Start instance</button>
+        </div>
+      </form>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <p id="job" role="status" hidden></p>
+    <section class="panel" aria-label="Instances">
+      <div class="row headings" aria-hidden="true"><span>Instance / branch</span><span>Containers</span><span>Services</span><span>Actions</span></div>
+      <div id="instances"><p class="empty">Loading instances…</p></div>
+      <aside>
+        <div><h2>Bookmark links</h2><p id="selection">Set focus on an instance to use these bookmarks.</p></div>
+        <nav aria-label="Bookmark links"><a href="/go/app">/go/app</a><a href="/go/www">/go/www</a><a href="/go/mail">/go/mail</a></nav>
+      </aside>
+    </section>
+
+  </main>
+</body>
+</html>

@@ -28,6 +28,8 @@ services:
     ports: !reset []
     volumes: ["devbox_pnpm_store:/pnpm-store"]
     environment:
+      # Preserve the Nopal Web ID even on worktrees with an older, blank .env.
+      WEBSITE_PROJECT_FOLDER_ID: ${WEBSITE_PROJECT_FOLDER_ID:-iln8y982xu1t3bzp7kmt}
       S3_PUBLIC_HOSTNAME: s3-${INSTANCE}.${DEVBOX_DOMAIN}
       APP_BASE_URL: https://${INSTANCE}.${DEVBOX_DOMAIN}
       DEV_ALLOWED_HOST: .${DEVBOX_DOMAIN}

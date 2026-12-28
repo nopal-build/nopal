@@ -480,10 +480,11 @@ ln -s ~/code/nopal/bin/devbox ~/.local/bin/devbox
 | `devbox up <branch>` | Create the worktree if needed (from the local branch, else `origin/<branch>`, else a new branch off the freshly fetched `origin/main`), start its stack, seed it if its database is new, print the URLs. |
 | `devbox down <name>` | Stop the stack; keep its data and worktree. |
 | `devbox rm <name>` | Delete the stack, its data and its worktree. Uses `--force`: **push first**, uncommitted and unpushed work is lost. |
-| `devbox ls` | List instances and their URLs. |
+| `devbox ls` | List instances and their URLs. `--tsv` prints name, running container count and Git branch for the dashboard. |
 | `devbox sh <name>` | tmux session in the worktree, with the instance's Compose environment set, so plain `docker compose ps` and `make migrate` work inside it. Detach with `Ctrl-b d`; `devbox sh <name>` reattaches. An existing session keeps the environment it was created with (`tmux kill-session -t <name>` to recreate it). |
 | `devbox logs <name> [service...]` | Follow the instance's logs (default: all services). Plain `docker compose logs` in a worktree finds nothing, because Compose guesses the project from the folder name (`main`), not `nopal-main`. |
 | `devbox migrate <name>` | Apply pending migrations to a running stack. `up` only migrates a brand-new database. |
+| `devbox sync-website <name> [--dry-run]` | Pull production `projects/Nopal Web` into a running dev stack. See [website sync](ops/devbox/README.md#website-sync) for setup and conflict handling. |
 | `devbox update` | Move the hub to the latest `origin/main` (so `devbox` and `docker-compose.devbox.yml` are current) and fast-forward the `main` worktree. Never touches feature worktrees. Prints a hint if new migrations arrived. |
 
 **4. The hub checkout.** `~/code/nopal` is a hub, not a place to work. Git won't allow
@@ -497,6 +498,10 @@ cp .env-example .env && cp db/.env-example db/.env   # then fill in real values
 
 `devbox up` copies `.env` and `db/.env` into each new worktree, because they are
 gitignored.
+
+**5. Optional [Rust dashboard and API](ops/devbox/README.md).** Start or stop stacks, open services and choose which instance the permanent `/go/app`, `/go/www` and `/go/mail` bookmarks follow. Runs once on the host, not inside an instance. Use the SSH tunnel for a quick preview or the authenticated Caddy setup for `https://dev.nopal.green`.
+
+`devbox up` expects the original branch (e.g. `feat/onboarding`), not just its slug. It refuses to reuse a worktree checked out on a different branch, including collisions after truncation to 30 characters.
 
 ## Phase 5: Zed, Codex and tmux
 
