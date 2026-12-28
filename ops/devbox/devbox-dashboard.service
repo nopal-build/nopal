@@ -1,0 +1,15 @@
+[Unit]
+Description=Nopal devbox dashboard
+
+[Service]
+WorkingDirectory=%h/code/nopal
+Environment=DEVBOX_SOCKET=%h/.local/state/devbox/dashboard.sock
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/mkdir -p -m 700 %h/.local/state/devbox
+ExecStartPre=/usr/bin/rm -f %h/.local/state/devbox/dashboard.sock
+ExecStart=%h/.local/bin/devbox-dashboard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
