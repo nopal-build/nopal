@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { calendarWindow, normalizeBusy } from "robustness-core/data/calendarAvailability";
-import { heyCalendar } from "robustness-core/data/heyCalendar.server";
+import { directHeyProbe as heyCalendar } from "robustness-core/data/heyCalendar.server";
 
 const window = calendarWindow(new Date("2026-03-07"), new Date("2026-03-09T05:00:00Z"));
 const input = { ...window, timezone: "America/Chicago", calendarIds: ["42"], credentials: { accessToken: "fixture" } };

@@ -1,8 +1,17 @@
 export type BusyInterval = { startsAt: string; endsAt: string };
 export type CalendarWindow = { start: number; end: number };
-export type CalendarCredentials = { accessToken: string; refreshToken?: string; expiresAt?: string };
+export type CalendarCredentials = {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: string;
+  clientId?: string;
+  installId?: string;
+};
 export type CalendarProvider = {
   kind: "hey";
+  refresh?: (credentials: CalendarCredentials, signal?: AbortSignal) => Promise<CalendarCredentials>;
+  revoke?: (credentials: CalendarCredentials) => Promise<boolean>;
+  listCalendars?: (accessToken: string, signal?: AbortSignal) => Promise<{ id: string; name: string }[]>;
   /** Return the whole half-open window or throw. Never return a partial result. */
   readBusy(input: CalendarWindow & {
     timezone: string;

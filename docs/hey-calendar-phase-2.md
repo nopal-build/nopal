@@ -1,6 +1,6 @@
 # Calendar background synchronization
 
-**Off by default.** The [HEY access issue](hey-calendar-phase-0.md) remains open. Do not enable polling until the grant, renewal, revocation and quota have been confirmed. No CLI login is used by the server. The [scheduler](hey-calendar-phase-3.md) reads stored snapshots independently of this switch.
+**Off by default.** The [local HEY pilot](hey-calendar-phase-0.md) confirmed MCP access. See [Phase 5](hey-calendar-phase-5.md) for web deployment gates. Do not enable polling until the grant, renewal, revocation and quota have been confirmed. No CLI login is used by the server. The [scheduler](hey-calendar-phase-3.md) reads stored snapshots independently of this switch.
 
 ## Deployment prerequisites
 
@@ -10,9 +10,9 @@
 
 ## Initial and on-demand refresh
 
-The future OAuth callback should call `connectAndSyncCalendar` with the authenticated owner, trusted provider, timezone, calendar selection and approved credentials. It returns `{ connectionId, synced }`. A failed initial read leaves the same row queued; do not create a duplicate. Expired credentials are not used. Refresh-token exchange is not implemented.
+The OAuth callback calls `connectAndSyncCalendar` with the authenticated owner, trusted provider, timezone, calendar selection and approved credentials. It returns `{ connectionId, synced }`. A failed initial read leaves the same row queued; do not create a duplicate. Expired credentials are not used. See Phase 5 for renewal under the worker lease.
 
-`POST /api/calendar/refresh` accepts a same-origin signed-in request with JSON `{ "connectionId": "…" }`. The server derives the owner. `{ "synced": false }` deliberately does not distinguish a missing or foreign connection from an ongoing refresh or cooldown. A manual request may advance the regular five-minute schedule after one minute but cannot bypass error backoff. No UI yet.
+`POST /api/calendar/refresh` accepts a same-origin signed-in request with JSON `{ "connectionId": "…" }`. The server derives the owner. `{ "synced": false }` deliberately does not distinguish a missing or foreign connection from an ongoing refresh or cooldown. A manual request may advance the regular five-minute schedule after one minute but cannot bypass error backoff. Profile exposes this as Sync now.
 
 ## Scheduling and safety
 

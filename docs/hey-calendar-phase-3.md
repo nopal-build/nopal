@@ -20,4 +20,4 @@ The booking transaction still guards concurrent Nopal bookings. The external cal
 
 ## Validation
 
-Include `app/tests/schedulerBooking.test.ts` with the Phase 2 suites. Set `CALENDAR_TEST_SURREAL` to a SurrealDB 3.3.0 executable for snapshot revalidation against an ephemeral database with a synthetic provider. Live HEY OAuth validation remains blocked as described in [Phase 0](hey-calendar-phase-0.md).
+Include `app/tests/schedulerBooking.test.ts` with the Phase 2 suites. Set `CALENDAR_TEST_SURREAL` to a SurrealDB 3.3.0 executable for snapshot revalidation against an ephemeral database with a synthetic provider. The [Phase 0 MCP pilot](hey-calendar-phase-0.md) verified local access. See [Phase 5](hey-calendar-phase-5.md) for the remaining web rollout checks.

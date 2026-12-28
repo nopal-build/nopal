@@ -1,6 +1,6 @@
 # Calendar availability — Phase 1
 
-Server-side data foundation only. [Phase 0](hey-calendar-phase-0.md) describes the independent CLI pilot and unresolved HEY OAuth 401. No route, worker or scheduler invokes this yet. The CLI is never a fallback for a user's account.
+Server-side data foundation. [Phase 0](hey-calendar-phase-0.md) describes the independent CLI and MCP pilots. [Phase 5](hey-calendar-phase-5.md) wires the web integration. The CLI is never a fallback for a user's account.
 
 ## Before using the store
 
@@ -13,10 +13,10 @@ Server-side data foundation only. [Phase 0](hey-calendar-phase-0.md) describes t
 `robustness-core/data/calendarConnections.server`:
 
 - `connectCalendar` creates a pending connection for one Human. Use only a confirmed read grant. It seals tokens with AES-256-GCM bound to owner, connection and provider. `listCalendarConnections` projects metadata only. Multiple connections per person are allowed.
-- `refreshCalendar` is one explicit read, not a job. Pass `heyCalendar` from `robustness-core/data/heyCalendar.server` or a trusted test adapter. Providers must return a complete range or throw. A success replaces the **whole** snapshot, so request the full horizon, not a delta. On failure, only a fixed error category and attempt metadata change. An in-flight refresh loses its write if the connection was removed or already refreshed. No automatic token refresh yet.
+- `refreshCalendar` is one explicit read, not a job. Pass `heyCalendar` from `fruits/app/data/heyIntegration.server.ts` or a trusted test adapter. Providers must return a complete range or throw. A success replaces the **whole** snapshot, so request the full horizon, not a delta. On failure, only a fixed error category and attempt metadata change. An in-flight refresh loses its write if the connection was removed or already refreshed. Phase 5 adds automatic token renewal.
 - HEY weeks contain expanded occurrences on visible calendars. `calendar_ids: null` follows HEY's visible set, which can include personal calendars. An explicit nonempty list requires visible IDs and identifiable events, otherwise the refresh fails. This selection path is fixture-tested, not verified against a third-party HEY grant. Supply the person's IANA timezone for all-day labels; if the zone or selection changes, reconnect and refresh before trusting coverage.
 - `listCalendarBusy` returns a map keyed by Human. No entry means no connection. An entry with `complete: false` is **not free**: at least one connection lacks the requested coverage. `complete` describes coverage, not freshness: check `hasError` and `oldestSync` separately. An empty busy list with complete, fresh coverage means no conflicts. Intervals are clipped, merged UTC instants, start inclusive and end exclusive. See [Phase 3](hey-calendar-phase-3.md) for the scheduler's stale policy and merging with Nopal bookings.
-- `disconnectCalendar` removes the owner's local record including credential and snapshot. The future OAuth integration must also revoke the provider grant. No real credentials should be persisted until the provider access and revocation lifecycle are settled.
+- `disconnectCalendar` removes the owner's local record including credential and snapshot. The app uses `removeCalendar` with provider revocation when enabled. No real credentials should be persisted until the provider access and revocation lifecycle are settled.
 
 ## Tests
 

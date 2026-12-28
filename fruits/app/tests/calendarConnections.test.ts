@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import Surreal from "surrealdb";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { connectCalendar, disconnectCalendar, listCalendarBusy, listCalendarConnections, refreshCalendar } from "robustness-core/data/calendarConnections.server";
+import { calendarChoices, connectCalendar, disconnectCalendar, listCalendarBusy, listCalendarConnections, refreshCalendar, removeCalendar, selectCalendars } from "robustness-core/data/calendarConnections.server";
 import { CALENDAR_STALE_MS, CalendarRetryError, type CalendarProvider } from "robustness-core/data/calendarAvailability";
 import { calendarFreeForBooking, connectAndSyncCalendar, syncCalendarNow, syncDueCalendars } from "robustness-core/data/calendarSync.server";
 
@@ -93,6 +93,43 @@ describe.skipIf(!binary)("calendar connections on ephemeral SurrealDB", () => {
     expect(await read()).toMatchObject({ hasError: true, busy: [{ endsAt: "2026-12-28T13:00:00.000Z" }] });
     await refreshCalendar("three", b, { ...fixture, readBusy: async () => [] }, from, until);
     expect(await read()).toMatchObject({ complete: true, busy: [], hasError: false });
+  });
+
+  it("saves rotated credentials before a failed calendar read and revokes only the owner's latest grant", async () => {
+    const credentials = { accessToken: "old-secret", refreshToken: "prior-secret", installId: "installation", clientId: "client",
+      expiresAt: new Date(Date.now() - 1000).toISOString() };
+    const next = { ...credentials, accessToken: "new-secret", refreshToken: "rotated-secret", expiresAt: new Date(Date.now() + 3600000).toISOString() };
+    const id = await connectCalendar("alice", { provider: "hey", timezone: "UTC", calendar_ids: ["42"] }, credentials);
+    const refresh = vi.fn().mockResolvedValue(next);
+    const readBusy = vi.fn().mockRejectedValueOnce(new Error("private")).mockResolvedValueOnce([]);
+    const revoke = vi.fn().mockResolvedValue(false);
+    const provider = { ...fixture, refresh, readBusy, revoke };
+    await expect(refreshCalendar("alice", id, provider, from, until)).rejects.toThrow("Calendar read failed");
+    expect(refresh).toHaveBeenCalledWith(credentials, expect.any(AbortSignal));
+    await refreshCalendar("alice", id, provider, from, until);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(readBusy.mock.calls[1][0].credentials).toEqual(next);
+    expect(JSON.stringify(await db.query("SELECT * FROM calendar_connections"))).not.toMatch(/secret|installation/);
+    expect((await removeCalendar("bob", id, provider)).disconnected).toBe(false);
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await removeCalendar("alice", id, provider)).toEqual({ disconnected: true, revoked: false });
+    expect(revoke).toHaveBeenCalledWith(next);
+    expect(await listCalendarConnections("alice")).toEqual([]);
+  });
+
+  it("checks current calendar visibility and invalidates coverage when the owner changes selection", async () => {
+    const id = await connect("owner");
+    const listCalendars = vi.fn().mockResolvedValue([{ id: "42", name: "Private fixture" }, { id: "43", name: "Other" }]);
+    const provider = { ...fixture, listCalendars };
+    await refreshCalendar("owner", id, provider, from, until);
+    await expect(calendarChoices("stranger", id, provider)).rejects.toThrow();
+    expect(listCalendars).not.toHaveBeenCalled();
+    await expect(selectCalendars("owner", id, provider, ["missing"])).rejects.toThrow();
+    expect((await listCalendarBusy(["owner"], from, until)).get("owner")?.complete).toBe(true);
+    await selectCalendars("owner", id, provider, ["43"]);
+    expect((await listCalendarConnections("owner"))[0]).toMatchObject({ calendar_ids: ["43"], status: "pending" });
+    expect((await listCalendarBusy(["owner"], from, until)).get("owner")).toMatchObject({ complete: false, busy: [] });
+    expect(JSON.stringify(await db.query("SELECT * FROM calendar_connections"))).not.toContain("Private fixture");
   });
 
   it("never calls the provider with a credential that cannot be decrypted", async () => {

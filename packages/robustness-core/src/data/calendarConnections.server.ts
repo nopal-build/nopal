@@ -49,11 +49,11 @@ function context(humanId: string, id: string, provider: string) {
 }
 function seal(credentials: CalendarCredentials, aad: Buffer) {
   if (!credentials.accessToken?.trim()) throw new Error("Missing calendar access token");
-  const { accessToken, refreshToken, expiresAt } = credentials;
+  const { accessToken, refreshToken, expiresAt, clientId, installId } = credentials;
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(), nonce);
   cipher.setAAD(aad);
-  const data = Buffer.concat([cipher.update(JSON.stringify({ accessToken, refreshToken, expiresAt })), cipher.final()]);
+  const data = Buffer.concat([cipher.update(JSON.stringify({ accessToken, refreshToken, expiresAt, clientId, installId })), cipher.final()]);
   return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64");
 }
 function open(envelope: string, aad: Buffer): CalendarCredentials {
@@ -90,12 +90,51 @@ export async function listCalendarConnections(humanId: string): Promise<Calendar
   return connections.map(({ id, ...connection }) => ({ _id: String(id.id), ...connection }));
 }
 
-/** Local removal only. Provider-side revocation belongs to the OAuth adapter. */
 export async function disconnectCalendar(humanId: string, connectionId: string) {
-  const deleted = await rows("DELETE $id WHERE human_id = $humanId RETURN BEFORE", {
-    humanId, id: new RecordId(TABLE, connectionId),
+  return (await removeCalendar(humanId, connectionId)).disconnected;
+}
+
+/** Local removal must succeed even when HEY or the encryption key is unavailable. */
+export async function removeCalendar(humanId: string, connectionId: string, provider?: CalendarProvider) {
+  const [deleted] = await rows<{ provider: string; credential: string }>(
+    "DELETE $id WHERE human_id = $humanId AND ($kind = null OR provider = $kind) RETURN BEFORE",
+    { humanId, id: new RecordId(TABLE, connectionId), kind: provider?.kind ?? null },
+  );
+  if (!deleted) return { disconnected: false, revoked: false };
+  let revoked = false;
+  if (provider?.revoke) {
+    try {
+      revoked = await provider.revoke(open(deleted.credential, context(humanId, connectionId, deleted.provider)));
+    } catch { /* The owner can still revoke the app in HEY. */ }
+  }
+  return { disconnected: true, revoked };
+}
+
+/** Only the owner's on-demand picker needs names and IDs. Never persist names. */
+export async function calendarChoices(humanId: string, connectionId: string, provider: CalendarProvider) {
+  const [row] = await rows<Settings & { credential: string; revision: number }>(
+    "SELECT credential, calendar_ids, revision FROM $id WHERE human_id = $humanId AND provider = $kind",
+    { humanId, id: new RecordId(TABLE, connectionId), kind: provider.kind },
+  );
+  if (!row || !provider.listCalendars) throw new Error("Calendar unavailable");
+  const credentials = open(row.credential, context(humanId, connectionId, provider.kind));
+  if (credentials.expiresAt && !(Date.parse(credentials.expiresAt) > Date.now())) throw new Error("Refresh calendar first");
+  const calendars = await provider.listCalendars(credentials.accessToken, AbortSignal.timeout(15_000));
+  return { calendars, selected: row.calendar_ids, revision: row.revision };
+}
+
+/** Invalidate coverage and fence out a late worker in the same write as the selection. */
+export async function selectCalendars(humanId: string, connectionId: string, provider: CalendarProvider, ids: string[]) {
+  const { calendars, revision } = await calendarChoices(humanId, connectionId, provider);
+  const allowed = new Set(calendars.map(c => c.id));
+  if (!ids.length || !ids.every(id => allowed.has(id))) throw new Error("Invalid calendar selection");
+  const saved = await rows(`UPDATE $id SET calendar_ids = $ids, revision += 1, status = 'pending', snapshot = NONE,
+      last_synced_at = null, lease_until = null, next_sync_at = $now
+    WHERE human_id = $humanId AND provider = $kind AND revision = $revision RETURN id`, {
+    id: new RecordId(TABLE, connectionId), humanId, kind: provider.kind, revision,
+    ids: [...new Set(ids)], now: new Date().toISOString(),
   });
-  return deleted.length === 1;
+  if (!saved.length) throw new Error("Calendar changed during selection");
 }
 
 export async function dueCalendars(provider: CalendarProvider["kind"]) {
@@ -134,12 +173,31 @@ export async function refreshCalendar(
   let snapshot: Snapshot | undefined;
   let retryAt = 0;
   try {
-    const credentials = open(connection.credential, context(humanId, connectionId, connection.provider));
-    if (credentials.expiresAt && !(Date.parse(credentials.expiresAt) > now)) throw new Error("Expired credential");
-    failure = "read";
+    const aad = context(humanId, connectionId, connection.provider);
+    let credentials = open(connection.credential, aad);
     const timeout = AbortSignal.timeout(minute);
+    const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
+    if (provider.refresh && credentials.refreshToken && credentials.expiresAt && Date.parse(credentials.expiresAt) <= now + 5 * minute) {
+      // Do not start a rotating exchange under the short booking deadline. The worker
+      // owns renewal; an interrupted exchange can permanently lose the replacement.
+      if (!deadline) {
+        credentials = await provider.refresh(credentials, signal);
+        // Persist before reading weeks: a failed read must not lose a rotated token.
+        // Compare the envelope, not settings revision: a timezone edit can race renewal.
+        const saved = await rows("UPDATE $id SET credential = $next WHERE human_id = $humanId AND credential = $prior RETURN id", {
+          ...target, prior: connection.credential, next: seal(credentials, aad),
+        });
+        if (!saved.length) {
+          const remaining = await rows("SELECT id FROM $id WHERE human_id = $humanId", target);
+          if (!remaining.length) await provider.revoke?.(credentials);
+          throw new Error("Calendar changed during renewal");
+        }
+      }
+    }
+    if (credentials.expiresAt && !(Date.parse(credentials.expiresAt) > Date.now())) throw new Error("Expired credential");
+    failure = "read";
     const result = await provider.readBusy({ ...window, credentials, timezone: connection.timezone,
-      calendarIds: connection.calendar_ids, signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout });
+      calendarIds: connection.calendar_ids, signal });
     snapshot = { ...window, busy: normalizeBusy(result, window) };
   } catch (error) {
     // Never persist a raw provider error or clear the previous snapshot on failure.

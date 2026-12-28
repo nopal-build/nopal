@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs } from "react-router";
 import { calendarSyncEnabled, syncCalendarNow } from "robustness-core/data/calendarSync.server";
-import { heyCalendar } from "robustness-core/data/heyCalendar.server";
+import { heyCalendar } from "../data/heyIntegration.server";
 import { getUserFromRequest, isImpersonating } from "../modules/auth/auth.server";
 
 /** Manual refresh for the signed-in owner. Do not expose another owner's connection state. */

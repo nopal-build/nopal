@@ -1,5 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
-import { disconnectCalendar } from "robustness-core/data/calendarConnections.server";
+import { heyCalendar } from "../data/heyIntegration.server";
+import { calendarSyncEnabled } from "robustness-core/data/calendarSync.server";
+import { removeCalendar } from "robustness-core/data/calendarConnections.server";
 import { getUser, isImpersonating } from "../modules/auth/auth.server";
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -13,7 +15,7 @@ export async function action({ request }: ActionFunctionArgs) {
     return new Response(null, { status: 400 });
   }
   try {
-    return Response.json({ disconnected: await disconnectCalendar(user._id, body.connectionId) });
+    return Response.json(await removeCalendar(user._id, body.connectionId, calendarSyncEnabled() ? heyCalendar : undefined));
   } catch {
     return Response.json({ disconnected: false }, { status: 503 });
   }

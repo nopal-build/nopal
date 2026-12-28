@@ -172,7 +172,7 @@ it("distinguishes declined and out-of-range events from non-events", async () =>
     .mockResolvedValueOnce(call({ calendars: [], selected_calendar_ids: [] }))
     .mockResolvedValueOnce(call({ ...week, items }, 3)).mockImplementation(async () => revoke()));
   await readOnce("2026-12-29", "2026-12-30", "code", request, "UTC", diagnostics);
-  expect(diagnostics.counts).toMatchObject({ items: 4, events: 3, declined: 1, outsideRange: 1, inRange: 1 });
+  expect(diagnostics.counts).toMatchObject({ items: 4, events: 3, declined: 1, outsideRange: 1, inRange: 1, eventsWithoutCalendar: 3 });
 });
 
 it("handles SSE and follows only the numeric offset, never instructions or other tools", async () => {

@@ -41,9 +41,10 @@ export function probeRange(from: string, until: string) {
 // never its contents, and report allowlisted OAuth errors rather than raw responses.
 async function calendarAuthError(response: Response, token: string, week: number) {
   const challenge = response.headers.get("www-authenticate") ?? "";
-  const body = await response.json().catch(() => null);
+  const body: unknown = await response.json().catch(() => null);
+  const error = body && typeof body === "object" && "error" in body ? body.error : null;
   const reason = ["invalid_token", "insufficient_scope", "invalid_request", "invalid_target"].find(
-    (value) => body?.error === value || challenge.includes(`error="${value}"`),
+    (value) => error === value || challenge.includes(`error="${value}"`),
   );
   const details = [`week ${week}: HTTP ${response.status}`];
   if (reason) details.push(reason);
@@ -64,11 +65,12 @@ export async function heyBusy(from: string, until: string, token: string) {
   const { start, end } = probeRange(from, until);
   if (!token.trim()) throw new ProbeError("Provide a HEY access token via HEY_TOKEN.");
 
-  return heyCalendar.readBusy({ start, end, credentials: { accessToken: token }, calendarIds: null,
+  return directHeyProbe.readBusy({ start, end, credentials: { accessToken: token }, calendarIds: null,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 }
 
-export const heyCalendar: CalendarProvider = { kind: "hey", readBusy: readHeyWeeks };
+// Historical direct-API probe only. Self-registered clients must use the MCP provider.
+export const directHeyProbe: CalendarProvider = { kind: "hey", readBusy: readHeyWeeks };
 
 async function readHeyWeeks({ start, end, timezone, credentials, calendarIds, signal }: Parameters<CalendarProvider["readBusy"]>[0]) {
   const token = credentials.accessToken;

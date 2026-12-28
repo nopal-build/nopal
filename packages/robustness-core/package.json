@@ -79,6 +79,8 @@
     "./data/calendarSync.server": "./src/data/calendarSync.server.ts",
     "./data/calendarAvailability": "./src/data/calendarAvailability.ts",
     "./data/heyCalendar.server": "./src/data/heyCalendar.server.ts",
+    "./data/heyMcp.server": "./src/data/heyMcp.server.ts",
+    "./data/heyOAuth.server": "./src/data/heyOAuth.server.ts",
     "./data/steepReadings.server": "./src/data/steepReadings.server.ts",
     "./data/seed.server": "./src/data/seed.server.ts",
     "./data/sow.server": "./src/data/sow.server.ts",

@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs } from "react-router";
 import { calendarSyncEnabled, syncDueCalendars } from "robustness-core/data/calendarSync.server";
-import { heyCalendar } from "robustness-core/data/heyCalendar.server";
+import { heyCalendar } from "../data/heyIntegration.server";
 
 /** POST /api/calendar/sync — internal tick only; no owner IDs or provider details in cron logs. */
 export async function action({ request }: ActionFunctionArgs) {

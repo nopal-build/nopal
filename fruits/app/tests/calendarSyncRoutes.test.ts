@@ -3,14 +3,14 @@ import { action as disconnect } from "../routes/api.calendar.disconnect";
 import { loader as preview } from "../routes/api.calendar.availability";
 import { action as tick } from "../routes/api.calendar.sync";
 import { action as refresh } from "../routes/api.calendar.refresh";
-import { heyCalendar } from "robustness-core/data/heyCalendar.server";
+import { heyCalendar } from "../data/heyIntegration.server";
 
 const { user, sync, manual } = vi.hoisted(() => ({ user: vi.fn(), sync: vi.fn(), manual: vi.fn() }));
 const { remove, availability } = vi.hoisted(() => ({ remove: vi.fn(), availability: vi.fn() }));
 const impersonating = vi.hoisted(() => vi.fn());
 vi.mock("../modules/auth/auth.server", () => ({ getUserFromRequest: user, getUser: user, isImpersonating: impersonating }));
 vi.mock("../data/schedulerBooking.server", () => ({ availabilityPreview: availability }));
-vi.mock("robustness-core/data/calendarConnections.server", () => ({ disconnectCalendar: remove }));
+vi.mock("robustness-core/data/calendarConnections.server", () => ({ removeCalendar: remove }));
 vi.mock("robustness-core/data/calendarSync.server", async importOriginal => ({
   ...await importOriginal<typeof import("robustness-core/data/calendarSync.server")>(),
   syncDueCalendars: sync, syncCalendarNow: manual,
@@ -39,13 +39,18 @@ it("withholds private calendar actions and previews while viewing another accoun
 });
 
 it("only disconnects the signed-in owner's connection, even with polling off", async () => {
+  vi.stubEnv("CALENDAR_SYNC_ENABLED", "false");
   const origin = { Origin: "https://app.example" };
   expect((await disconnect(args({}))).status).toBe(403);
   expect((await disconnect(args(origin))).status).toBe(401);
   user.mockResolvedValue({ _id: "owner" });
-  remove.mockResolvedValue(true);
-  expect(await (await disconnect(args(origin))).json()).toEqual({ disconnected: true });
-  expect(remove).toHaveBeenCalledWith("owner", connectionId);
+  remove.mockResolvedValue({ disconnected: true, revoked: false });
+  expect(await (await disconnect(args(origin))).json()).toEqual({ disconnected: true, revoked: false });
+  expect(remove).toHaveBeenCalledWith("owner", connectionId, undefined);
+  vi.stubEnv("CALENDAR_SYNC_ENABLED", "true");
+  vi.stubEnv("CALENDAR_ENCRYPTION_KEY", "a".repeat(64));
+  await disconnect(args(origin));
+  expect(remove).toHaveBeenLastCalledWith("owner", connectionId, heyCalendar);
 });
 
 it("never takes a preview owner from the URL or exposes underlying errors", async () => {

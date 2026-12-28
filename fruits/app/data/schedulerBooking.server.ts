@@ -22,7 +22,7 @@
 import { cancelBooking, createBooking, listUpcomingBookings, listBusy, type Booking } from "robustness-core/data/bookings.server";
 import { calendarUsable, listCalendarBusy } from "robustness-core/data/calendarConnections.server";
 import { calendarFreeForBooking } from "robustness-core/data/calendarSync.server";
-import { heyCalendar } from "robustness-core/data/heyCalendar.server";
+import { heyCalendar } from "./heyIntegration.server";
 import { displayName } from "robustness-core/data/humanNames";
 import { createUnverifiedHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
