@@ -23,6 +23,8 @@ import {
 } from "react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getUser } from "../modules/auth/auth.server";
+import { VaultPdf } from "../components/VaultPdf";
+import { isPdf } from "../util/pdfSigning";
 // Types + shared utils live in a server-free file — safe on client and server.
 import {
   canViewFolder,
@@ -3660,6 +3662,16 @@ export default function VaultV2Page() {
               </div>
             ) : isCsvFile(current.file) && current.file.content != null ? (
               <CsvTableView content={current.file.content} />
+            ) : current.file.s3_key && isPdf(current.file) ? (
+              <VaultPdf
+                key={current.file._id + current.file.s3_key}
+                file={current.file}
+                writable={canWriteCurrentFile && !fileLocked && !!current.file.folder_id}
+                onSaved={(id) => {
+                  invalidateAndRevalidate([current.file.folder_id]);
+                  go({ file: id });
+                }}
+              />
             ) : current.file.content_type.startsWith("image/") ? (
               <img
                 className="vault-v2-media"
