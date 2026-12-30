@@ -21,7 +21,7 @@ const db: { folders: Folder[]; files: File[] } = { folders: [], files: [] };
 let made = 0;
 const raw = <T extends { _id: string }>(tb: string, record: T) => ({ ...record, id: { tb, id: record._id } });
 /** Who is signed in, and what they are on the project, for the page. */
-const session = { user: { _id: "humans:gia", name: "Gia Guide", email: "gia@example.com", role: "Human" }, role: { isOwner: true, guiding: true } };
+const session = { user: { _id: "humans:gia", name: "Gia Guide", email: "gia@example.com", role: "Human" }, role: { isOwner: true, guiding: true, features: ["edit", "people", "campCards"] } as { isOwner: boolean; guiding: boolean; features: string[] } };
 
 vi.mock("robustness-core/data/generic.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("robustness-core/data/generic.server")>()),
@@ -65,7 +65,7 @@ const { splitFrontmatter } = await import("robustness-core/data/project.types");
 const vault = await import("robustness-core/data/vault.server");
 const { CampStateIcon } = await import("../components/project-n03/PlaceTools");
 const { CampChecks, CheckLine } = await import("../components/project-n03/CampChecks");
-const { PlaceContent, FilingKeys, actsOnCards, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
+const { PlaceContent, FilingKeys, Sheet, actsOnCards, cardKeyFor, filedAfter, isTyping } = await import("../components/project-n03/PlaceContent");
 const { askToSend } = await import("../components/project-n03/useFilingQueue");
 const { ProjectMap } = await import("../components/project-n03/ProjectMap");
 const page = await import("../routes/project-n03.$folderId");
@@ -87,7 +87,7 @@ const BUILD = "---\ntitle: Build\n---\n";
 
 beforeEach(() => {
   session.user = { _id: "humans:gia", name: "Gia Guide", email: "gia@example.com", role: "Human" };
-  session.role = { isOwner: true, guiding: true };
+  session.role = { isOwner: true, guiding: true, features: ["edit", "people", "campCards"] };
   vi.mocked(vault.updateFileRef).mockClear();
   db.folders = [
     { _id: "orient", name: "0-orient", parent_folder_id: "proj" },
@@ -331,7 +331,7 @@ describe("two people at once, each on a page read before the other wrote", () =>
   it("two different checks called from two pages both land", async () => {
     expect(await act({ intent: "set-check", camp: "design", check: "materials", position: "clear" })).toEqual({ ok: true });
     session.user = { _id: "humans:cal", name: "Cal Crafter", email: "cal@example.com", role: "Human" };
-    session.role = { isOwner: true, guiding: false };
+    session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
     expect(await act({ intent: "set-check", camp: "design", check: "information", position: "open" })).toEqual({ ok: true });
     expect(positions("design-camp")).toEqual(["open", "not-looked-at", "not-looked-at", "clear", "not-looked-at"]);
     expect(campChecks(stored("design-camp"))[3].by).toEqual(GIA);
@@ -401,7 +401,7 @@ describe("who calls a check and who files a card", () => {
     expect(await act(fileIt)).toEqual({ ok: true });
     expect(campChecks(stored("design-camp"))[3]).toMatchObject({ position: "clear", by: GIA });
     session.user = { _id: "humans:cal", name: "Cal Crafter", email: "cal@example.com", role: "Human" };
-    session.role = { isOwner: true, guiding: false };
+    session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
     expect(await act({ ...set, position: "open" })).toEqual({ ok: true });
     expect(await act({ ...fileIt, card: "c8", check: "information" })).toEqual({ ok: true });
     expect(await act({ ...fileIt, check: "", filed: "0" })).toEqual({ ok: true });
@@ -411,7 +411,7 @@ describe("who calls a check and who files a card", () => {
   });
 
   it("anyone else is refused both by the action, and nothing is written", async () => {
-    session.role = { isOwner: false, guiding: false };
+    session.role = { isOwner: false, guiding: false, features: [] };
     await expect(act(set)).rejects.toMatchObject({ init: { status: 403 } });
     await expect(act(fileIt)).rejects.toMatchObject({ init: { status: 403 } });
     await expect(act({ ...fileIt, check: "", filed: "0" })).rejects.toMatchObject({ init: { status: 403 } });
@@ -433,18 +433,19 @@ describe("who calls a check and who files a card", () => {
   it("the page offers both to whoever writes the project, and tells everyone the checks and the filing", async () => {
     await setCheck(PROJECT, "design", "materials", "clear", GUS);
     await fileCard(PROJECT, "c7", "materials", true);
-    session.role = { isOwner: true, guiding: false };
+    session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
     const crafter = await open("?camp=design");
     expect(crafter.canEdit).toBe(true);
     expect(JSON.stringify(crafter)).not.toContain("Gus Guide");
-    session.role = { isOwner: false, guiding: false };
-    const client = await open("?camp=design");
-    expect(client.canEdit).toBe(false);
-    expect(client.checks!.map((check) => check.position)).toEqual(["not-looked-at", "not-looked-at", "not-looked-at", "clear", "not-looked-at"]);
-    expect(client.cards[0].filed).toEqual(["materials"]);
-    expect(client.clear.design).toEqual([false, false, false, true, false]);
+    session.role = { isOwner: false, guiding: false, features: [] };
+    // Someone with nothing on a No.3 project: an Observer. (A Client writes cards since 2026-12-29.)
+    const reader = await open("?camp=design");
+    expect(reader.canEdit).toBe(false);
+    expect(reader.checks!.map((check) => check.position)).toEqual(["not-looked-at", "not-looked-at", "not-looked-at", "clear", "not-looked-at"]);
+    expect(reader.cards[0].filed).toEqual(["materials"]);
+    expect(reader.clear.design).toEqual([false, false, false, true, false]);
     // Who called it is kept, and told to nobody yet.
-    expect(JSON.stringify(client)).not.toContain("Gus Guide");
+    expect(JSON.stringify(reader)).not.toContain("Gus Guide");
     // A side-quest has none to tell.
     expect((await open("?quest=soils")).checks).toBeNull();
   });
@@ -516,14 +517,21 @@ describe("the strip, the line and a card, as drawn", () => {
     }
   });
 
-  it("someone who writes gets Edit and Delete in plain words on each card's head, Delete in red, and no menu; a reader gets nothing to press", () => {
+  // These cards say nothing about themselves. A waiting need at rest has Answer: `projectN03Needs.test.tsx`.
+  it("an ordinary card at rest has nothing to press, whoever looks, and there is no menu; a reader gets nothing to press anywhere", () => {
     const head = (html: string) => html.split('data-n03-card="c7"')[1].split('data-n03-card="c9"')[0];
-    const said = [...head(place(true)).matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]);
-    expect(said).toEqual(["Edit", "Delete"]);
-    expect(head(place(true))).toMatch(/<button[^>]*style="color:[^"]*danger[^"]*"[^>]*>Delete</);
-    expect(head(place(true))).not.toMatch(/<button[^>]*style="color:[^>]*>Edit</);
+    expect(head(place(true))).not.toContain("<button");
     expect(place(true)).not.toContain('aria-haspopup="menu"');
     expect(place(false)).not.toContain("<button");
+  });
+
+  it("the current card gives someone who writes Edit and Delete in plain words on its head, Delete in red", () => {
+    const html = renderToStaticMarkup(
+      <Sheet label="Card 7" body="Words." canEdit editing={false} busy={false} error={null} current onEdit={() => {}} onCancel={() => {}} onSave={() => {}} onDelete={() => {}} />,
+    );
+    expect([...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1])).toEqual(["Edit", "Delete"]);
+    expect(html).toMatch(/<button[^>]*style="color:[^"]*danger[^"]*"[^>]*>Delete</);
+    expect(html).not.toMatch(/<button[^>]*style="color:[^>]*>Edit</);
   });
 
   it("a card can hold the keyboard and says which card it is, whoever looks", () => {
@@ -705,7 +713,7 @@ describe("the dot", () => {
 describe("who added a card", () => {
   it("a card added in the app carries the person who added it, and says just what was written", async () => {
     session.user = { _id: "humans:cal", name: "Cal Crafter", email: "cal@example.com", role: "Human" };
-    session.role = { isOwner: true, guiding: false };
+    session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
     const answer = (await act({ intent: "add-card", place: "design", body: "Duct can't go straight up." })) as { cardId: string };
     expect(meta(stored(answer.cardId))).toEqual({ "added-by": "Cal Crafter", "added-by-id": "humans:cal" });
     expect(splitFrontmatter(stored(answer.cardId)).body).toBe("Duct can't go straight up.");

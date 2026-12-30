@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import OxEditor from "../OxEditor";
 import OxRenderer from "../OxRenderer";
 import { NOPAL_DIRECTIVES } from "../../oxmarkdown/nopalDirectives";
-import { CHECKS, type CheckKey } from "robustness-core/data/projectN03";
+import { CARD_KINDS, CHECKS, type CardKind, type CardSaying, type CheckKey } from "robustness-core/data/projectN03";
+import { Badge } from "stamps/Badge";
+import { Input } from "stamps/Input";
 import { Chip } from "stamps/Chip";
 import { Cluster } from "stamps/Cluster";
 import { Stack } from "stamps/Stack";
@@ -28,6 +30,13 @@ export type CardDocument = {
   author?: string | null;
   /** The checks it is filed under, in the checks' order. */
   filed?: CheckKey[];
+  /** What it is said to be (`cardSaying`): the chip pressed, where a
+   * need stands, and the latest answer. */
+  kind?: CardSaying["kind"];
+  need?: CardSaying["need"];
+  answer?: CardSaying["answer"];
+  /** Whether whoever is looking added it. */
+  mine?: boolean;
   /** The side-quest it is kept in, when it is shown among its camp's
    * cards (looking at one check). */
   where?: string | null;
@@ -102,13 +111,29 @@ export function savesSheet(press: KeyPress): boolean {
   return press.metaKey || press.ctrlKey;
 }
 
+/** Whether a key pressed in a new card's sheet presses *I need* and
+ * saves, in one: Command or Control with Shift and Enter. Tab never
+ * leaves the editor (it indents), so the chips can't be reached from the
+ * keyboard while writing (Save and Cancel neither, which is why Command+Enter
+ * saves); this is how a need is said without the pointer. */
+export function savesAsNeed(press: KeyPress): boolean {
+  if (press.key !== "Enter" || press.isComposing || press.altKey || !press.shiftKey) return false;
+  return press.metaKey || press.ctrlKey;
+}
+
 /**
  * What a camp or side-quest holds, under the map: its summary (its
  * `camp.md` or `quest.md`) as the place's own words, with no sheet; a
- * camp's checks (`strip`); then its cards in the order they were made,
+ * camp's checks (`strip`); then its cards in the order given (the route
+ * puts the needs waiting first, then number order),
  * each once, each on a sheet. Someone who writes the project (`canEdit`)
- * can edit the summary and a card where it is, add a card, and delete
- * one. Every write is a post to the page's own action; the page then
+ * can edit the summary and any card where it is, delete a card, file it
+ * and answer a need. Someone who writes cards here (`canWrite`, which a
+ * Client has too) can add a card, say what it is with a chip as they
+ * write it (`kinds`), and on a card of their own (`mine`) reword it,
+ * say it is a need or take that off from the chip on the current card, and
+ * answer their own need. What a card says it is, a need and its answer:
+ * `projectN03.ts`, "What a card is said to be". Every write is a post to the page's own action; the page then
  * reads the project again, so what is shown is what was saved.
  *
  * One card is the current one: the one last pressed, or reached with
@@ -132,8 +157,9 @@ export function savesSheet(press: KeyPress): boolean {
  * being current are two things, drawn as two: the ring, and the left
  * edge. What a filing asks for is said to a screen reader as it is
  * asked. Edit and Delete are
- * plain words on every card's head, Delete in red; there is no menu
- * (Austin, 2026-12-28).
+ * plain words on the current card's head, Delete in red; there is no
+ * menu (Austin, 2026-12-28; on the current card only since 2026-12-30:
+ * on every card they were most of what the page said).
  *
  * The keys do nothing where a key is text, in a sheet being written on,
  * in the backpack (`actsOnCards`) or while a dialog is open; the
@@ -161,7 +187,8 @@ export function savesSheet(press: KeyPress): boolean {
  * sheet after the last card, brought into view with the keyboard in it.
  * The card only comes to exist when what was written is saved (Save, or
  * Command+Enter: `savesSheet`), so Cancel leaves nothing behind. Saved, it is the newest card, and so is
- * where it was written: last. A sheet that was already being edited
+ * where it was written: last, unless it was said to be *I need*, which
+ * goes to the top with the other needs waiting. A sheet that was already being edited
  * stays open beside it, with its words.
  *
  * Give it the place's id as its `key`: a different place starts fresh.
@@ -171,6 +198,7 @@ export function PlaceContent({
   summary,
   cards,
   canEdit,
+  canWrite = canEdit,
   newCardAsk = 0,
   onWriting,
   looking = null,
@@ -198,17 +226,54 @@ export function PlaceContent({
    * nothing, or isn't there. */
   summary: string;
   cards: CardDocument[];
+  /** Whoever writes the project: the summary, any card, filing. */
   canEdit: boolean;
+  /** Whoever writes cards here: a new card, and their own (`mine`). */
+  canWrite?: boolean;
   /** How many times a new card has been asked for on this page. */
   newCardAsk?: number;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [adding, setAdding] = useState(false);
-  // Planning replaces this pane; don't discard a sheet still being written.
+  // Saying a card is a need, and answering one, have writes of their
+  // own, so neither closes a sheet. `told` is the card last asked to say
+  // what it is, and `sent` the card an answer was last sent for: where an
+  // error is said. `answering` is the card whose answer is being written.
+  const [told, setTold] = useState<string | null>(null);
+  // Said or taken off, a need moves its card: to the top, or back to
+  // where its number puts it. Once the page has read that, the card
+  // pressed is brought back into view.
+  const kindWrite = usePlaceWrite(() => told && document.querySelector<HTMLElement>(`[data-n03-card="${told}"]`)?.scrollIntoView({ block: "nearest" }));
+  const [answering, setAnswering] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+  // An answer that landed closes its box here, without waiting to read
+  // that the need stopped waiting (it may have been raised again by
+  // then). Only the box it came from: another card's may have been
+  // opened while this one was on its way.
+  const answerWrite = usePlaceWrite(() => {
+    setAnswering((now) => (now === sent ? null : now));
+    setSent(null);
+  });
+  // A box opened or cancelled starts clean: what an earlier answer was
+  // refused for is not this one's to show. (Not while one is on its way:
+  // its refusal still has to be said.)
+  const openAnswer = (cardId: string | null) => {
+    if (!answerWrite.busy) setSent(null);
+    setAnswering(cardId);
+  };
+  // Planning replaces this pane; don't discard a sheet still being
+  // written. An answer being written is writing too: Plan route and the
+  // strip wait for it.
   useEffect(() => {
-    onWriting?.(adding || editing !== null);
+    onWriting?.(adding || editing !== null || answering !== null);
     return () => onWriting?.(false);
-  }, [adding, editing, onWriting]);
+  }, [adding, editing, answering, onWriting]);
+  // A card whose need is no longer waiting (answered from another page,
+  // taken off, deleted) has no answer to write: its box is closed, so it
+  // can't come back by itself if the need is raised again.
+  useEffect(() => {
+    if (answering && cards.find((card) => card.id === answering)?.need !== "waiting") setAnswering(null);
+  }, [cards, answering]);
   // Which of the two the last write came from: it is the one to close
   // once the write is done, and the one an error is about.
   const [wrote, setWrote] = useState<"sheet" | "new">("sheet");
@@ -266,9 +331,11 @@ export function PlaceContent({
   // with no check, out from under all. Not a card whose words are being
   // edited.
   const toggle = (cardId: string, check: CheckKey | null) => {
-    const { cards, asks, editingCard } = latest.current;
+    const { cards, asks, editingCard, answering } = latest.current;
     const card = cards.find((c) => c.id === cardId);
-    if (!card || editingCard === cardId) return;
+    // Nor one whose answer is being written: filed out from under the
+    // check looked at, it would leave with the words in its box.
+    if (!card || editingCard === cardId || answering === cardId) return;
     if (check === null) {
       // Under nothing already: nothing to ask.
       if (!CHECKS.some((each) => filedAfter(card.filed ?? [], asks, cardId, each.key))) return;
@@ -325,8 +392,8 @@ export function PlaceContent({
     tookPlace.current = false;
     if (current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-n03-card="${current}"]`)?.focus({ preventScroll: true });
   }, [current]);
-  const latest = useRef({ cards, current, canEdit, asks: queue.asks, editingCard });
-  latest.current = { cards, current, canEdit, asks: queue.asks, editingCard };
+  const latest = useRef({ cards, current, canEdit, asks: queue.asks, editingCard, answering });
+  latest.current = { cards, current, canEdit, asks: queue.asks, editingCard, answering };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const asks = cardKeyFor(event);
@@ -351,8 +418,8 @@ export function PlaceContent({
   useEffect(() => {
     if (newCardAsk === asked.current) return;
     asked.current = newCardAsk;
-    if (canEdit) setAdding(true);
-  }, [newCardAsk, canEdit]);
+    if (canWrite) setAdding(true);
+  }, [newCardAsk, canWrite]);
 
   // What the current card will be filed under once the asks not yet shown
   // on the page have landed: its keys answer a press at once.
@@ -399,48 +466,89 @@ export function PlaceContent({
           const filed = card.filed ?? [];
           const filingError = fileError?.card === card.id ? fileError.error : null;
           const removeError = removed === card.id && !removing.busy ? removing.error : null;
+          const kindError = told === card.id && !kindWrite.busy ? kindWrite.error : null;
+          // Why the answer last sent for this card wasn't taken. In its
+          // box while the box is open. On the card only when the need
+          // stopped waiting meanwhile (answered from another page), which
+          // closed the box; gone once the need waits again.
+          const answerError = sent === card.id && !answerWrite.busy ? answerWrite.error : null;
+          const mine = canWrite && !!card.mine;
+          const mayAnswer = card.need === "waiting" && (canEdit || mine);
           return (
             <Sheet
               key={card.id}
               label={`Card ${card.number}${card.author ? ` · ${card.author}` : ""}${card.where ? ` · in ${card.where}` : ""}`}
               body={card.body}
               empty="Nothing written on this card yet."
-              canEdit={canEdit}
+              canEdit={canEdit || mine}
               editing={editingCard === card.id}
               busy={busy}
               locked={removing.busy}
-              // Being edited, only its own save's; otherwise a delete's or a filing's.
-              error={editingCard === card.id ? (wrote === "sheet" ? error : null) : (removeError ?? filingError)}
+              // Being edited, only its own save's; otherwise a delete's, a filing's, the chip's or a refused answer's.
+              error={editingCard === card.id ? (wrote === "sheet" ? error : null) : (removeError ?? filingError ?? kindError ?? (answering !== card.id && card.need !== "waiting" ? answerError : null))}
               onEdit={() => setEditing({ card: card.id })}
               onCancel={() => setEditing(null)}
               onSave={(body) => save("sheet", { intent: "save-card", card: card.id, body })}
-              onDelete={() => {
-                if (!window.confirm(CARD_DELETE_ASK)) return;
-                setRemoved(card.id);
-                queue.forget(card.id);
-                removing.post({ intent: "delete-card", card: card.id });
-              }}
+              onDelete={
+                canEdit
+                  ? () => {
+                      if (!window.confirm(CARD_DELETE_ASK)) return;
+                      setRemoved(card.id);
+                      queue.forget(card.id);
+                      removing.post({ intent: "delete-card", card: card.id });
+                    }
+                  : undefined
+              }
               current={current === card.id}
               onCurrent={() => setCurrent(card.id)}
               filed={current === card.id ? filedSoon(card) : filed}
-              onFile={(check) => toggle(card.id, check)}
+              onFile={canEdit ? (check) => toggle(card.id, check) : undefined}
+              saying={{ kind: card.kind ?? null, need: card.need ?? null, answer: card.answer ?? null }}
+              // The chip pressed again takes it off.
+              // Not while its answer is being written: the box would go
+              // with the need, and the words in it.
+              onKind={
+                mine && answering !== card.id
+                  ? (kind) => {
+                      const off = kind === card.kind;
+                      const name = CARD_KINDS.find((each) => each.key === kind)!.name;
+                      setTold(card.id);
+                      setSaid(off ? `Card ${card.number}: no longer ${name}` : `Card ${card.number}: ${name}`);
+                      kindWrite.post({ intent: "set-kind", card: card.id, kind: off ? "" : kind });
+                    }
+                  : undefined
+              }
+              kindBusy={kindWrite.busy}
+              answering={answering === card.id}
+              onAnswering={mayAnswer ? (open) => openAnswer(open ? card.id : null) : undefined}
+              onAnswer={(words) => {
+                setSent(card.id);
+                answerWrite.post({ intent: "answer-card", card: card.id, answer: words });
+              }}
+              answerBusy={answerWrite.busy}
+              answerError={answerError}
+              // What the card says it is, for a script driving the page
+              // to read (`camps-walk-needs.cjs`): nothing is styled by them.
+              data-n03-kind={card.kind ?? ""}
+              data-n03-need={card.need ?? ""}
               data-n03-card={card.id}
             />
           );
         })
       )}
 
-      {canEdit && adding && (
+      {canWrite && adding && (
         <Sheet
           label="New card"
           body=""
           canEdit
           editing
+          kinds
           writeHere={newCardAsk}
           busy={busy}
           error={wrote === "new" ? error : null}
           onCancel={() => setAdding(false)}
-          onSave={(body) => save("new", { intent: "add-card", place: placeId, body })}
+          onSave={(body, kind) => save("new", { intent: "add-card", place: placeId, body, ...(kind ? { kind } : {}) })}
           data-n03-new-card
         />
       )}
@@ -450,8 +558,13 @@ export function PlaceContent({
 
 /** One document: the place's summary (`plain`, which has no sheet and
  * none of a card's parts), a card, or a card being written. Read as it is rendered, or, while it is being
- * edited, written in the editor with Save and Cancel under it. */
-function Sheet({
+ * edited, written in the editor with Save and Cancel under it. Exported
+ * for the tests, which can't press a card to make it the current one:
+ * they see how a current card is drawn from what it is given, not what
+ * the page gives it (who is offered the chip, what a press sends). That
+ * is `camps-walk-needs.cjs`'s, which nothing runs for you: after a change
+ * to who is offered what here, run it. */
+export function Sheet({
   label,
   body,
   empty = "",
@@ -470,8 +583,32 @@ function Sheet({
   filed,
   onFile,
   locked = false,
+  kinds = false,
+  saying,
+  onKind,
+  kindBusy = false,
+  answering = false,
+  onAnswering,
+  onAnswer,
+  answerBusy = false,
+  answerError = null,
   ...rest
 }: {
+  /** A card being written: the chips that say what it is, over Save. */
+  kinds?: boolean;
+  /** A card's: what it is said to be. */
+  saying?: CardSaying;
+  /** A card's, for whoever added it: says it is `kind`. The chips are
+   * shown on the current card. */
+  onKind?: (kind: CardKind) => void;
+  kindBusy?: boolean;
+  /** A card's, for whoever may answer the need waiting on it: opens the
+   * box the answer is written in, or closes it. */
+  onAnswering?: (open: boolean) => void;
+  answering?: boolean;
+  onAnswer?: (words: string) => void;
+  answerBusy?: boolean;
+  answerError?: string | null;
   /** The place's own words, not a card: no sheet under it and no name
    * over it. */
   plain?: boolean;
@@ -503,11 +640,12 @@ function Sheet({
   /** Left out for a sheet that is only ever being written on. */
   onEdit?: () => void;
   onCancel: () => void;
-  onSave: (body: string) => void;
+  /** `kind` is only ever given by a sheet with `kinds`. */
+  onSave: (body: string, kind?: CardKind | null) => void;
   onDelete?: () => void;
 } & Record<`data-${string}`, string | boolean>) {
   let content: ReactNode;
-  if (editing) content = <SheetEditor body={body} writeHere={writeHere} busy={busy} error={error} onSave={onSave} onCancel={onCancel} />;
+  if (editing) content = <SheetEditor body={body} writeHere={writeHere} busy={busy} error={error} onSave={onSave} onCancel={onCancel} kinds={kinds} />;
   else if (body.trim()) content = <OxRenderer markdown={body} directives={NOPAL_DIRECTIVES} />;
   else content = <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`}>{empty}</p>;
 
@@ -530,7 +668,18 @@ function Sheet({
     );
   }
 
-  const files = canEdit && !!onFile && current && !editing;
+  const files = !!onFile && current && !editing && !answering;
+  // What the card is said to be, over its name. At rest, a tag. On the
+  // current card, for whoever added it, the tag is the chip it was
+  // written with (Austin, 2026-12-30), there on a card that says nothing too. The one thing a waiting need
+  // asks for, Answer, is on the same line for whoever may give it, at
+  // rest too: a need is there to be answered right away, without first
+  // choosing its card (Edit and Delete wait for that).
+  const chips = !!onKind && current && !editing;
+  const name = CARD_KINDS.find((kind) => kind.key === saying?.kind)?.name;
+  const answerable = !!onAnswering && !answering && !editing;
+  const quietButton = `${button({ variant: "quiet" })} ${textSize.xs}`;
+  const inset = { padding: "0 var(--ox-grid, 41px)" };
 
   // The margins keep a card reached by key clear of the action bar when
   // it is brought into view.
@@ -557,10 +706,35 @@ function Sheet({
       aria-current={current ? "true" : undefined}
       style={{ scrollMarginTop: 16, scrollMarginBottom: 120, boxShadow: current ? `inset 3px 0 0 ${semanticColors.textPrimary}` : undefined }}
     >
-      {/* Plain words, so they don't compete with the filing keys. */}
+      {(chips || name || answerable) && (
+        <div style={inset} className={sprinkles({ mb: 1 })} data-n03-saying>
+          <Cluster gap={2} align="center" style={{ justifyContent: "space-between" }}>
+            {chips ? (
+              <Cluster gap={2} align="center" role="group" aria-label="This card is" data-n03-kinds>
+                {CARD_KINDS.map((kind) => (
+                  <Chip key={kind.key} active={saying?.kind === kind.key} tone="warning" onClick={kindBusy ? () => {} : () => onKind(kind.key)}>
+                    {kind.name}
+                  </Chip>
+                ))}
+              </Cluster>
+            ) : (
+              name && <Badge variant="warning">{name}</Badge>
+            )}
+            {answerable && (
+              <button type="button" className={quietButton} style={{ marginLeft: "auto" }} onClick={() => onAnswering(true)} aria-label={`Answer ${label}`} data-n03-answer>
+                Answer
+              </button>
+            )}
+          </Cluster>
+        </div>
+      )}
+      {/* Plain words, so they don't compete with the filing keys. Edit and
+          Delete are on the current card only (Austin, 2026-12-30: on every
+          card they were most of what the page said), and not while its
+          answer is being written: one thing is written at a time. */}
       <div className="n03-sheet__head">
         <span className={`${textSize.xs} n03-sheet__quiet`}>{label}</span>
-        {canEdit && !editing && onEdit && (
+        {canEdit && current && !editing && !answering && onEdit && (
           <Cluster gap={3}>
             <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onEdit} disabled={busy || locked} aria-label={`Edit ${label}`}>
               Edit
@@ -581,6 +755,17 @@ function Sheet({
         )}
       </div>
       {content}
+      {saying?.answer && (
+        <div className={sprinkles({ mt: 2, pt: 2 })} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}` }} data-n03-reply>
+          <div style={inset}>
+            <span className={`${textSize.xs} n03-sheet__quiet`}>{saying.need === "waiting" ? "Last answer" : "I need · answered"}</span>
+          </div>
+          <OxRenderer markdown={saying.answer} directives={NOPAL_DIRECTIVES} />
+        </div>
+      )}
+      {answering && onAnswer && onAnswering && (
+        <AnswerBox busy={answerBusy} error={answerError} onSave={onAnswer} onCancel={() => onAnswering(false)} />
+      )}
       {files && <FilingKeys filed={filed ?? []} onFile={onFile} />}
       {!files && !!filed?.length && (
         <p className={`${textSize.xs} ${sprinkles({ m: 0, mt: 2 })} n03-sheet__quiet`} data-n03-filed>
@@ -627,6 +812,48 @@ export function FilingKeys({ filed, onFile }: { filed: readonly CheckKey[]; onFi
   );
 }
 
+/** Where the answer to a need is written: a plain box on the card, not
+ * the editor, with the keyboard in it. (Plain to type in; once saved it
+ * is drawn as markdown, like a card's words.) An answer is its words, so
+ * nothing is sent while it says nothing. Command+Enter saves, as in a
+ * sheet. */
+function AnswerBox({ busy, error, onSave, onCancel }: { busy: boolean; error: string | null; onSave: (words: string) => void; onCancel: () => void }) {
+  const [words, setWords] = useState("");
+  const send = () => {
+    if (!busy && words.trim()) onSave(words);
+  };
+  return (
+    <div
+      className={sprinkles({ mt: 2 })}
+      style={{ padding: "0 var(--ox-grid, 41px)" }}
+      onKeyDownCapture={(event) => {
+        if (!savesSheet(event.nativeEvent)) return;
+        event.preventDefault();
+        if (!event.repeat) send();
+      }}
+      data-n03-writing
+      data-n03-answering
+    >
+      <Stack gap={2}>
+        <Input type="textarea" name="answer" label="The answer" hideLabel autoFocus value={words} onChange={(event) => setWords(event.target.value)} />
+        <Cluster gap={3} align="center">
+          <button type="button" className={button({ variant: "secondary", size: "compact" })} onClick={send} disabled={busy || !words.trim()} aria-keyshortcuts="Meta+Enter Control+Enter">
+            {busy ? "Saving…" : "Save answer"}
+          </button>
+          <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          {error && (
+            <span className={`${textSize.xs} n03-sheet__error`} role="alert">
+              {error}
+            </span>
+          )}
+        </Cluster>
+      </Stack>
+    </div>
+  );
+}
+
 /** The editor for one sheet. It holds the words being written until they
  * are saved, by Save or by Command+Enter from anywhere in it
  * (`savesSheet`); Cancel leaves the document as it was. Mounted only
@@ -639,16 +866,23 @@ function SheetEditor({
   error,
   onSave,
   onCancel,
+  kinds = false,
 }: {
   body: string;
   /** See `Sheet`'s. */
   writeHere?: number;
   busy: boolean;
   error: string | null;
-  onSave: (body: string) => void;
+  onSave: (body: string, kind?: CardKind | null) => void;
   onCancel: () => void;
+  /** A card being written: the chips that say what it is. One press
+   * picks, the same press again un-picks, and Save sends it with the
+   * words. Not pressed is an ordinary card, with nothing more to do than before. */
+  kinds?: boolean;
 }) {
   const [draft, setDraft] = useState(body);
+  const [kind, setKind] = useState<CardKind | null>(null);
+  const send = (as: CardKind | null = kind) => (kinds ? onSave(draft, as) : onSave(draft));
   const editor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (writeHere === undefined) return;
@@ -659,22 +893,36 @@ function SheetEditor({
   // Taken on the way down, before the editor gets it: there Enter is a
   // new line, which would be written under the words just saved.
   const onKeyDownCapture = (event: ReactKeyboardEvent) => {
-    if (!savesSheet(event.nativeEvent)) return;
+    const asNeed = kinds && savesAsNeed(event.nativeEvent);
+    if (!asNeed && !savesSheet(event.nativeEvent)) return;
     event.preventDefault();
     event.stopPropagation();
     // Held down it asks once, and not again while a save is on its way.
-    if (!busy && !event.repeat) onSave(draft);
+    if (busy || event.repeat) return;
+    if (asNeed) setKind("need");
+    send(asNeed ? "need" : kind);
   };
   return (
     <Stack gap={3} ref={editor} onKeyDownCapture={onKeyDownCapture} data-n03-writing>
       <OxEditor mode="editing" markdown={draft} onChange={setDraft} directives={NOPAL_DIRECTIVES} />
+      {kinds && (
+        <div style={{ padding: "0 var(--ox-grid, 41px)" }}>
+          <Cluster gap={2} align="center" role="group" aria-label="This card is" data-n03-kinds>
+            {CARD_KINDS.map((each) => (
+              <Chip key={each.key} active={kind === each.key} tone="warning" onClick={() => setKind(kind === each.key ? null : each.key)}>
+                {each.name}
+              </Chip>
+            ))}
+          </Cluster>
+        </div>
+      )}
       <Cluster gap={3} align="center" className="n03-sheet__actions">
         <button
           type="button"
           className={button({ variant: "secondary", size: "compact" })}
-          onClick={() => onSave(draft)}
+          onClick={() => send()}
           disabled={busy}
-          aria-keyshortcuts="Meta+Enter Control+Enter"
+          aria-keyshortcuts={kinds ? "Meta+Enter Control+Enter Meta+Shift+Enter Control+Shift+Enter" : "Meta+Enter Control+Enter"}
         >
           {busy ? "Saving…" : "Save"}
         </button>

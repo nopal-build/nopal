@@ -6,6 +6,8 @@ type ChipProps = {
   children: ReactNode;
   onClick?: () => void;
   active?: boolean;
+  /** What it says by its colour while pressed (`chip.css.ts`). */
+  tone?: "plain" | "warning";
   className?: string;
 };
 
@@ -13,7 +15,7 @@ type ChipProps = {
  * whether it is pressed). Pass `onClick` to make it
  * interactive (adds the pointer cursor + keyboard support); omit it for a
  * plain read-only tag. See `Badge` instead for a semantic status pill. */
-export function Chip({ children, onClick, active = false, className = "" }: ChipProps) {
+export function Chip({ children, onClick, active = false, tone = "plain", className = "" }: ChipProps) {
   const isInteractive = typeof onClick === "function";
 
   return (
@@ -32,7 +34,7 @@ export function Chip({ children, onClick, active = false, className = "" }: Chip
             }
           : undefined
       }
-      className={`${chip({ active, interactive: isInteractive })} ${className}`.trim()}
+      className={`${chip({ active, interactive: isInteractive, tone })} ${className}`.trim()}
     >
       {children}
     </span>

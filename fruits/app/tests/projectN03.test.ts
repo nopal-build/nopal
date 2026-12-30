@@ -119,10 +119,11 @@ describe("camp folder and file names", () => {
 
 describe("what a group gets on a project-n03", () => {
   it("only what the project has so far; every other kind of project keeps the whole list", () => {
-    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["edit", "people"]);
-    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["edit"]);
+    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["edit", "people", "campCards"]);
+    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["edit", "campCards"]);
     expect(featuresForProject(featuresOf("Observer"), "project-n03")).toEqual([]);
-    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual([]);
+    // A Client writes cards in a camp and nothing else (2026-12-29).
+    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual(["campCards"]);
     for (const type of ["project-n02", "website", null, undefined]) {
       expect(featuresForProject(featuresOf("Client"), type)).toEqual(featuresOf("Client"));
     }

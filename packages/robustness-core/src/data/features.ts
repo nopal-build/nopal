@@ -77,6 +77,15 @@ export const FEATURE_NAMES = [
    * 2026-10-01). A Guide (`people`) prints any time. See
    * `effortsPrint.server.ts`, ADR-030. */
   "print",
+  /** Writing a card in a camp or a side-quest of a `project-n03`, saying
+   * it is an *I need*, rewording a card of
+   * your own and answering your own need (Austin, 2026-12-29: "Clients
+   * should be able to raise needs"). Everything else there is `edit`:
+   * the summary, any card's words, deleting, filing, calling a check,
+   * answering someone else's need, the route. An Observer doesn't have
+   * it. Nothing but a `project-n03`'s page looks at it
+   * (`project-n03.$folderId.tsx`): on any other project it does nothing. */
+  "campCards",
 ] as const;
 export type Feature = (typeof FEATURE_NAMES)[number];
 
@@ -92,18 +101,18 @@ const READING: Feature[] = ["efforts", "letters", "photos", "files", "costs", "l
  * added 2026-11-03: "they need access to that tab", without costs; the
  * Budget to read, 2026-12-02, still without `costs`). */
 export const GROUP_FEATURES: Record<Group, readonly Feature[]> = {
-  Guide: [...READING, "marks", "steepTap", "steepReadings", "dailyLog", "edit", "people", "feeds", "suggestions", "budgetSheet", "budget", "print"],
-  Crafter: [...READING, "marks", "steepTap", "dailyLog", "edit", "feeds", "budgetSheet", "print"],
+  Guide: [...READING, "marks", "steepTap", "steepReadings", "dailyLog", "edit", "people", "feeds", "suggestions", "budgetSheet", "budget", "print", "campCards"],
+  Crafter: [...READING, "marks", "steepTap", "dailyLog", "edit", "feeds", "budgetSheet", "print", "campCards"],
   Observer: [...READING, "marks", "steepTap", "dailyLog", "budgetSheet", "print"],
-  Client: ["efforts", "letters", "photos", "files", "marks", "steepTap", "dailyLog", "feeds", "budgetSheet", "print"],
+  Client: ["efforts", "letters", "photos", "files", "marks", "steepTap", "dailyLog", "feeds", "budgetSheet", "print", "campCards"],
 };
 
-/** What a `project-n03` project has so far: its content to write and its
- * people to run. It has the same four groups, but none of the tabs and
+/** What a `project-n03` project has so far: its content to write, its
+ * people to run, and cards to write in its camps. It has the same four groups, but none of the tabs and
  * tools above exist on it yet, so a group's features there are cut down
  * to this list (`featuresForProject`) and every check that reads a
  * feature refuses the rest. Bringing a feature over is adding it here. */
-export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people"];
+export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people", "campCards"];
 
 /** A group's features on a project of this folder type: all of them,
  * except on a `project-n03`, which keeps only what it has so far. */

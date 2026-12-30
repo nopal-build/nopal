@@ -597,13 +597,116 @@ export function withFiling(markdown: string, keys: readonly CheckKey[]): string 
   return withFields(markdown, { [CARD_FILED_FIELD]: filed.length ? filed : null });
 }
 
+// ─── What a card is said to be: a need ───────────────────────────────────────
+//
+// Whoever writes a card can say it is an *I need*, with a chip, as they
+// write it or later on their own card (Austin, 2026-12-30). It is the one
+// thing a card can be said to be. *I found* and *Progress* were built
+// beside it and cut the same day: a tag nobody acts on was clutter. They
+// are the architect's to bring back or not, and the list below
+// (`CARD_KINDS`) is where one would go.
+//
+//   need: waiting                 *I need*: it wants an answer. Loud: the
+//                                 card is first among its place's cards
+//                                 and its place's row on the route shows it.
+//
+// A need that has been answered keeps the answer on the card, and is
+// quiet for everyone:
+//
+//   need: answered
+//   need-answer: Sheet 3 has it.  the latest answer. Typed in a plain box
+//                                 and drawn as markdown, as a card's
+//                                 words are. Who
+//                                 gave it is not written down (Austin,
+//                                 2026-12-29: we need the answer, not who
+//                                 said it).
+//
+// Pressing *I need* again on an answered card makes it wait again, with
+// the answer that didn't solve it still on the card until a new one takes
+// its place. Taking a waiting need off (pressing its chip again) makes an
+// ordinary card of one that was never answered,
+// and puts one that was back to answered, with its answer: the chip is a
+// toggle, so a second press has to undo the first, and an answer is
+// somebody else's words (the first build dropped it there; the cold read
+// of 2026-12-30 found that two presses lost a Guide's answer). An answer
+// only ever goes by a new one taking its place, or with the card. The
+// new one may be the writer's own: raised again and answered by them,
+// the earlier answer is gone from the card (the file's versions keep it).
+//
+// A card that says nothing has none of these fields, so a card nobody
+// said anything about is stored as it always was. None of this is read
+// from the card's words: "I need the faucet model" typed on a card says
+// nothing here.
+
+export const CARD_NEED_FIELD = "need";
+export const CARD_ANSWER_FIELD = "need-answer";
+
+/** What a card can be said to be, in the order of the chips: one thing,
+ * so one chip. The words are Austin's to change, the `key` is what the
+ * code goes by. `need` is stored as `need: waiting`, and reads back as
+ * the kind `need` only while it waits (`cardSaying`). */
+export const CARD_KINDS = [{ key: "need", name: "I need" }] as const;
+export type CardKind = (typeof CARD_KINDS)[number]["key"];
+
+export function isCardKind(value: string): value is CardKind {
+  return CARD_KINDS.some((kind) => kind.key === value);
+}
+
+/** What a card says it is. `kind` is the chip that is pressed: `need`
+ * only while the need is waiting. `need` is where a need stands, if the
+ * card is or was one, and `answer` the latest answer written on it. */
+export type CardSaying = { kind: CardKind | null; need: "waiting" | "answered" | null; answer: string | null };
+
+/** What the card whose file says `content` says it is. A value that
+ * isn't one of the ones above reads as nothing said. */
+export function cardSaying(content: string | null): CardSaying {
+  const meta = readDocument(content).meta;
+  const written = meta[CARD_NEED_FIELD];
+  const need = written === "waiting" || written === "answered" ? written : null;
+  return { kind: need === "waiting" ? "need" : null, need, answer: need ? said(meta[CARD_ANSWER_FIELD]) : null };
+}
+
+/** A card's file said to be `kind`, or to be nothing (null); its words
+ * and its other fields as they were. See the top of this section for
+ * what happens to a need and its answer. */
+export function withKind(markdown: string, kind: CardKind | null): string {
+  const was = cardSaying(markdown);
+  if (kind === "need") return withFields(markdown, { [CARD_NEED_FIELD]: "waiting" });
+  // Not waiting: nothing to take off. Waiting: back to answered if it
+  // has an answer, else never a need.
+  if (was.need !== "waiting") return markdown;
+  return withFields(markdown, { [CARD_NEED_FIELD]: was.answer ? "answered" : null });
+}
+
+/** A card's file with its need answered by `answer`, in place of any
+ * answer before it. */
+export function withAnswer(markdown: string, answer: string): string {
+  return withFields(markdown, { [CARD_NEED_FIELD]: "answered", [CARD_ANSWER_FIELD]: answer });
+}
+
+/** The id of whoever added the card whose file says `content`; null for
+ * a card that doesn't say. */
+export function cardAuthorId(content: string | null): string | null {
+  return said(readDocument(content).meta[CARD_AUTHOR_ID_FIELD]);
+}
+
+/** `cards` with the ones whose need is waiting first, each group in the
+ * order it came in (number order: `readCards`). The order on the page,
+ * not in the project as read, which a Plan route draft compares
+ * (`planRevision`). */
+export function waitingFirst<T extends { need?: string | null }>(cards: readonly T[]): T[] {
+  return [...cards.filter((card) => card.need === "waiting"), ...cards.filter((card) => card.need !== "waiting")];
+}
+
 /**
  * What a Plan route draft cares about in a camp's or a card's file, as
  * one line to compare: its fields other than where its checks stand
- * (`CHECKS_FIELD`) and what it is filed under (`CARD_FILED_FIELD`), then
- * its words. Neither of those two is the route's, and the route's save
- * writes over neither, so a call or a filing made while a draft is open
- * leaves the draft good to save (`planRevision`). The fields are read
+ * (`CHECKS_FIELD`), what it is filed under (`CARD_FILED_FIELD`) and what
+ * a card is said to be (`CARD_NEED_FIELD`,
+ * `CARD_ANSWER_FIELD`), then its words. None of those is the route's,
+ * and the route's save writes over none of them, so a call, a filing, a
+ * chip pressed or an answer given while a draft is open leaves the draft
+ * good to save (`planRevision`). The fields are read
  * and written out again here, not cut out of the text, so a file whose
  * front matter was written by hand reads the same before and after the
  * app first rewrites it. Front matter that can't be read is taken as it
@@ -611,7 +714,7 @@ export function withFiling(markdown: string, keys: readonly CheckKey[]): string 
  */
 export function routeText(content: string): string {
   const { frontmatter } = splitFrontmatter(content);
-  // No fields at all: the same as none left once the two are set aside,
+  // No fields at all: the same as none left once those are set aside,
   // so a card with no front matter reads the same once it is filed.
   if (frontmatter === null) return JSON.stringify([{}, content]);
   let meta: unknown;
@@ -621,7 +724,13 @@ export function routeText(content: string): string {
     return JSON.stringify([null, content]);
   }
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return JSON.stringify([null, content]);
-  const { [CHECKS_FIELD]: _checks, [CARD_FILED_FIELD]: _filed, ...fields } = meta as Record<string, unknown>;
+  const {
+    [CHECKS_FIELD]: _checks,
+    [CARD_FILED_FIELD]: _filed,
+    [CARD_NEED_FIELD]: _need,
+    [CARD_ANSWER_FIELD]: _answer,
+    ...fields
+  } = meta as Record<string, unknown>;
   return JSON.stringify([fields, documentBody(content)]);
 }
 

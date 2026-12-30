@@ -2083,11 +2083,11 @@ const BADGE_VARIANTS: Array<{ variant: NonNullable<BadgeVariants>["variant"]; la
 
 /** Self-contained — owns its own active state so it can drop into this
  * page without wiring anything up, same idea as `HamburgerNeqDemo`. */
-function ChipDemo() {
+function ChipDemo({ tone }: { tone?: "warning" }) {
   const [active, setActive] = useState(false);
   return (
-    <Chip active={active} onClick={() => setActive((a) => !a)}>
-      {active ? "Active filter" : "Click to activate"}
+    <Chip active={active} tone={tone} onClick={() => setActive((a) => !a)}>
+      {tone ? (active ? "Asking (warning)" : "Click to ask") : active ? "Active filter" : "Click to activate"}
     </Chip>
   );
 }
@@ -2121,11 +2121,15 @@ function BadgesSection() {
             chip is outlined — not filled — while unselected, so it never
             gets mistaken for the plain read-only tag at rest (cursor
             alone isn't enough: it's invisible without a mouse, and
-            doesn't exist at all on touch).
+            doesn't exist at all on touch). <Code>tone="warning"</Code>{" "}
+            makes a pressed chip yellow, for a choice that asks something
+            of other people while it is on (No.3's "I need"); it changes
+            nothing on a chip that isn't pressed.
           </p>
           <Cluster gap={3} align="center">
             <Chip>Read-only tag</Chip>
             <ChipDemo />
+            <ChipDemo tone="warning" />
           </Cluster>
         </Stack>
       </Stack>

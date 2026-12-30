@@ -32,6 +32,23 @@
 // under a check in a `camp.md` are left where they are; nothing reads
 // them.
 //
+// The "I need" row (2026-12-29) adds, to a walk already there too:
+//   - An Observer among its people, who reads and is offered nothing.
+//   - Cards that say what they are (`SAID`), each added only while no
+//     card in the project says the same words: a need waiting on a camp
+//     ahead (Insulation and drywall), one answered (Tile and cabinets),
+//     one waiting in the side-quest, one still waiting on a camp already
+//     reached (Demo). None is on Rough-in,
+//     so the first cards of the camp in focus are the ones they were.
+//     One of these answered or taken off by hand stays as it was left.
+//     One deleted or reworded by hand is added again by the next run
+//     (it is found by its words), the reworded one staying beside it.
+//
+// `--copy` does all of the above to a second project, "Camps walk
+// (driven)", for a script to drive and spend (`camps-walk-needs.cjs`),
+// so the walk a person judges is as seeded. `--copy --remove` takes the
+// copy away.
+//
 // Everything is made by the steps a person goes through, with the
 // server's own functions: the project is started (`startProject`), its
 // people are written by the writer the invite flow ends in
@@ -49,7 +66,7 @@
 //
 // austin@seed.local (local admin_1) is the Guide. The Crafter stands in
 // for the GC (there is no GC group; a GC is a Crafter). The Client reads
-// the page and writes nothing on it. The Crafter and the Client are the
+// the page and writes cards of their own (2026-12-29); the Observer reads. The Crafter and the Client are the
 // Letters walk's people, made here if they aren't there, and they stay.
 //
 // Run again, it finds the project and changes nothing: what has been set
@@ -67,7 +84,7 @@
 // Local only: it refuses a database that is not on this machine.
 //
 // From fruits/, with the dev stack up:
-//   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/camps-walk.ts [--remove]
+//   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/camps-walk.ts [--copy] [--remove]
 import { createHash } from "node:crypto";
 import { createHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
@@ -79,24 +96,43 @@ import {
   cardFiling,
   documentBody,
   withFields,
+  type CardKind,
   type CheckKey,
   type CheckPosition,
   type Person,
   type ProjectN03,
   type RouteCamp,
 } from "robustness-core/data/projectN03";
-import { addCard, fileCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
-import { writeProjectSharing } from "robustness-core/data/projectSharing.server";
+import { addCard, answerCard, fileCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
+import { getProjectSharing, writeProjectSharing } from "robustness-core/data/projectSharing.server";
 import { deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
 import { startProject } from "../app/data/startProject.server";
 
-const NAME = "Camps walk";
+const COPY = process.argv.includes("--copy");
+const NAME = COPY ? "Camps walk (driven)" : "Camps walk";
 const APP = "http://localhost:3001";
 const PEOPLE = [
   { email: "walk-crafter@example.com", name: "Cal Crafter", role: "Crafter" },
   { email: "walk-client-a@example.com", name: "Ana Client", role: "Client" },
+  { email: "walk-observer@example.com", name: "Obi Observer", role: "Observer" },
 ] as const;
+
+// The cards that say what they are, where each is written (a camp's
+// title, or the side-quest's), who writes it, and the answer to the one
+// that has been answered.
+const SAID: { in: string; by: "guide" | "crafter"; kind: CardKind; body: string; answer?: string }[] = [
+  { in: "Insulation and drywall", by: "crafter", kind: "need", body: "Does the hall bath ceiling get insulated? The drawings don't say and I'm ordering Friday." },
+  {
+    in: "Tile and cabinets",
+    by: "crafter",
+    kind: "need",
+    body: "Need the tile layout before we set the pan.",
+    answer: "Sheet 3 of the bath drawings has it. Start full tile at the window wall and cut at the door.",
+  },
+  { in: "Crawlspace moisture", by: "guide", kind: "need", body: "Who pulls the old vapor barrier, us or the crawlspace crew?" },
+  { in: "Demo", by: "crafter", kind: "need", body: "Where does the old range go? It is still in the garage." },
+];
 
 type SampleCamp = {
   title: string;
@@ -410,6 +446,30 @@ async function seedFiling(folder: VaultFolder): Promise<number> {
   return filed;
 }
 
+/** Adds the cards that say what they are (`SAID`), as their writers do,
+ * each only while no card in the project says the same words, and
+ * answers the one that has an answer, as the Guide. Comes back with how
+ * many it added. */
+async function seedSaid(folder: VaultFolder, people: People): Promise<number> {
+  const { project, content } = await loadProjectN03(folder);
+  const places = project.camps.flatMap((camp) => [camp, ...camp.sideQuests]);
+  const there = new Set(places.flatMap((place) => place.cards.map((card) => documentBody(content.get(card.id) ?? "").trim())));
+  let added = 0;
+  for (const said of SAID) {
+    const place = places.find((p) => p.title === said.in);
+    // Renamed or removed by hand, or the card is there already.
+    if (!place || there.has(said.body)) continue;
+    const card = await addCard(folder, place.id, `${said.body}\n`, people[said.by], said.kind);
+    if (!card.ok) throw new Error(`${said.in}: a card didn't save: ${card.error}`);
+    if (said.answer) {
+      const answered = await answerCard(folder, card.cardId, said.answer, people.guide.id, true);
+      if (!answered.ok) throw new Error(`${said.in}: the answer didn't save: ${answered.error}`);
+    }
+    added++;
+  }
+  return added;
+}
+
 async function main() {
   // A fake job with fake people: never anywhere but a database on this
   // machine.
@@ -433,7 +493,7 @@ async function main() {
 
   if (process.argv.includes("--remove")) {
     if (existing) await deleteVaultFolderCascade(existing._id);
-    console.log(existing ? "Removed the camps walk. Its people stay." : "There was no camps walk to remove.");
+    console.log(existing ? `Removed ${NAME}. Its people stay.` : `There was no ${NAME} to remove.`);
     process.exit(0);
   }
 
@@ -448,7 +508,12 @@ async function main() {
 
   let folder = existing;
   if (folder) {
-    console.log("The camps walk is already there; its route and what its cards say were not changed, so what was set on it by hand is kept.\nRun with --remove, then again, for a fresh one.\n");
+    // The people it was made with, and anyone this file has gained since
+    // (the Observer): added, nobody taken off or changed.
+    const sharing = await getProjectSharing(folder);
+    const missing = humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role as string })).filter((p) => !sharing.some((e) => e.human === p.human));
+    if (missing.length) await writeProjectSharing(folder, [...sharing, ...missing]);
+    console.log(`${NAME} is already there; its route and the cards it had were not changed, so what was set on it by hand is kept.\nRun with --remove, then again, for a fresh one.\n`);
   } else {
     const started = await startProject(austin, NAME, "project-n03");
     if (!started.ok) {
@@ -471,13 +536,15 @@ async function main() {
   const authored = await seedAuthors(folder, people);
   const checked = await seedChecks(folder, people.guide);
   const filed = await seedFiling(folder);
+  const said = await seedSaid(folder, people);
+  console.log(said ? `Added ${said} card${said === 1 ? "" : "s"} that say what they are.` : "The cards that say what they are were already there.");
   console.log(
     `${authored ? `Wrote who added ${authored} card${authored === 1 ? "" : "s"}.` : "Every sample card already says who added it."} ${
       checked ? `Set ${checked} of the sample's checks; any set by hand were left as they are.` : "The sample's checks are already set, or were set by hand, and were left as they are."
     } ${filed ? `Filed ${filed} card${filed === 1 ? "" : "s"} under checks.` : "The sample's filed cards are already filed."}\n`,
   );
 
-  console.log(`Camps walk ready: ${APP}/project-n03/${folder._id}
+  console.log(`${NAME} ready: ${APP}/project-n03/${folder._id}
 
   Sign in as each in its own private window; the code is in Mailpit (http://localhost:8025).
     Guide, staff (you):  ${austin.email}
@@ -489,7 +556,10 @@ ${PEOPLE.map((p) => `    ${`${p.role}:`.padEnd(20)} ${p.email}`).join("\n")}
   Tile and cabinets has two clear and two open (one with no card under it), Closeout has all five clear.
   Demo, reached, has one left open.
   Filed: four cards, one of them under two checks and one a side-quest's. The rest are yours to file.
-  The Crafter stands in for the GC and can file and call. The Client opens the page and can't write on it.`);
+  Said: a need waiting on Insulation and drywall, in Crawlspace moisture and on Demo (reached); one answered on
+  Tile and cabinets. None on Rough-in.
+  The Crafter stands in for the GC and can file and call. The Client writes cards and needs of their own.
+  The Observer reads.`);
   process.exit(0);
 }
 

@@ -46,8 +46,21 @@ export const chip = recipe({
     interactive: {
       true: { cursor: "pointer" },
     },
+    // What a pressed chip says by its colour. `warning` is for a choice
+    // that asks something of other people while it is on (No.3's *I
+    // need*): the same yellow on purple as `Badge`'s `warning`, which
+    // reads in both schemes. It changes nothing on a chip that isn't
+    // pressed.
+    tone: {
+      plain: {},
+      warning: {},
+    },
   },
   compoundVariants: [
+    {
+      variants: { active: true, tone: "warning" },
+      style: { background: colors.yellow, border: `1px solid ${colors.purple}`, color: colors.purple, fontWeight: 700 },
+    },
     // A read-only tag and an interactive-but-unselected chip used to be
     // pixel-identical — `cursor` was the only difference, which is
     // invisible until you hover (and doesn't exist at all on touch).
@@ -63,6 +76,7 @@ export const chip = recipe({
   ],
   defaultVariants: {
     active: false,
+    tone: "plain",
   },
 });
 

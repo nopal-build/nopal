@@ -3,13 +3,17 @@
 // under it what the place being looked at holds, its summary and then
 // its cards; and the backpack, floating at the bottom right, the same
 // wherever on the map one is (`Backpack.tsx`). Beside the
-// backpack, for someone who writes the project, is the action bar
+// backpack, for someone who writes cards here (`canWrite`), is the action bar
 // (`ActionBar.tsx`): the things to do on the place looked at. Anyone
 // with a group on the project opens it; anyone else gets the same 404 as
 // a project that doesn't exist, and so does a project of another kind.
 //
-// Whoever writes the project's content (`edit`: a Guide or a Crafter)
-// edits the summary and adds, edits and deletes cards here, files a card
+// Whoever writes cards here (`campCards`: a Guide, a Crafter or a
+// Client) adds a card, says it is an *I need*,
+// rewords a card of their own and answers their own need. Whoever writes
+// the project's content (`edit`: a Guide or a Crafter) does that and the
+// rest: edits the summary, edits and deletes any card, answers anyone's
+// need, files a card
 // under the camp's checks (`PlaceContent.tsx`) and calls a check
 // (`CheckLine` in `CampChecks.tsx`; the strip there, `CampChecks`, calls
 // nothing), and adds a side-quest to the camp looked at. Changing the path itself (adding,
@@ -45,6 +49,8 @@ import {
   addSideQuest,
   deleteCard,
   fileCard,
+  answerCard,
+  setCardKind,
   deletePlace,
   editCamp,
   editSideQuest,
@@ -62,7 +68,11 @@ import {
 import {
   campChecks,
   cardAuthor,
+  cardAuthorId,
   cardFiling,
+  cardSaying,
+  isCardKind,
+  waitingFirst,
   clearChecks,
   documentBody,
   findPlace,
@@ -122,8 +132,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     body: documentBody(content.get(card.id) ?? null),
     author: cardAuthor(content.get(card.id) ?? null),
     filed: cardFiling(content.get(card.id) ?? null),
+    ...cardSaying(content.get(card.id) ?? null),
+    // The page is told only whether a card is the viewer's, not whose it is.
+    mine: cardAuthorId(content.get(card.id) ?? null) === user._id,
     where,
   });
+  const waits = (cards: { id: string }[]) => cards.some((card) => cardSaying(content.get(card.id) ?? null).need === "waiting");
   // The place's own cards, each once. With a check pressed: the ones
   // filed under it, the camp's and then each side-quest's.
   const cards: CardDocument[] =
@@ -132,7 +146,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           ...place.camp.cards.map((card) => onPage(card, null)),
           ...place.camp.sideQuests.flatMap((quest) => quest.cards.map((card) => onPage(card, quest.title))),
         ].filter((card) => card.filed?.includes(pressed))
-      : (at?.cards ?? []).map((card) => onPage(card, null));
+      : // A place's own cards: the needs waiting first (Austin, 2026-12-29:
+        // "We don't want them buried in the stack").
+        waitingFirst((at?.cards ?? []).map((card) => onPage(card, null)));
 
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
@@ -151,7 +167,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
           summaries: Object.fromEntries(map.camps.map((c) => [c.id, c.about ? documentBody(content.get(c.about) ?? null) : ""])),
         }
       : null,
+    // The places where a need is waiting, by folder id: what a row of
+    // the route shows. A side-quest's is its own, not its camp's.
+    waiting: map.camps.flatMap((c) => [c, ...c.sideQuests]).filter((p) => waits(p.cards)).map((p) => p.id),
     canEdit: role.isOwner,
+    canWrite: role.isOwner || role.features.includes("campCards"),
     canFocus: role.isOwner && role.guiding,
     // A Guide sets up the backpack; everyone else reads it.
     canConfigureBackpack: role.guiding,
@@ -165,13 +185,18 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
   const user = await getUser(request);
   if (!user) return redirect("/login");
   const { folder, role } = await openProjectN03(params.folderId, user._id);
-  if (!role.isOwner) throw data("Forbidden", { status: 403 });
 
   const form = await request.formData();
   const field = (name: string) => {
     const value = form.get(name);
     return typeof value === "string" ? value : "";
   };
+  // Who may ask for what. Everything is for whoever writes the project
+  // (`edit`). Four things are also for whoever writes cards here
+  // (`campCards`, which a Client has): a new card, and three things
+  // then held to a card of their own below. Anyone else, an Observer among them, is refused everything.
+  const CARD_WRITERS = ["add-card", "save-card", "set-kind", "answer-card"];
+  if (!role.isOwner && !(role.features.includes("campCards") && CARD_WRITERS.includes(field("intent")))) throw data("Forbidden", { status: 403 });
   const base = projectN03Path(folder._id);
   const refused = (written: { error: string }): PlaceWriteResult => ({ ok: false, error: written.error });
   // For writes that stay on this page, the loader only
@@ -189,11 +214,28 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<P
     }
     // ── The place being looked at: its summary and its cards.
     case "add-card": {
-      const written = await addCard(folder, field("place"), field("body"), person);
+      const kind = field("kind");
+      if (kind && !isCardKind(kind)) throw data("Bad request", { status: 400 });
+      const written = await addCard(folder, field("place"), field("body"), person, isCardKind(kind) ? kind : null);
       return written.ok ? { ok: true, cardId: written.cardId } : refused(written);
     }
+    // Any card for whoever writes the project; otherwise only your own.
     case "save-card": {
-      const written = await saveCard(folder, field("card"), field("body"));
+      const written = await saveCard(folder, field("card"), field("body"), role.isOwner ? undefined : user._id);
+      return written.ok ? { ok: true } : refused(written);
+    }
+    // What a card is said to be: its writer's alone, a Guide's no more
+    // than a Client's. `kind` empty says nothing.
+    case "set-kind": {
+      const kind = field("kind");
+      if (kind && !isCardKind(kind)) throw data("Bad request", { status: 400 });
+      const written = await setCardKind(folder, field("card"), isCardKind(kind) ? kind : null, user._id);
+      return written.ok ? { ok: true } : refused(written);
+    }
+    // Any waiting need for whoever writes the project; otherwise only
+    // your own (Austin, 2026-12-30: a writer can answer their own).
+    case "answer-card": {
+      const written = await answerCard(folder, field("card"), field("answer"), user._id, role.isOwner);
       return written.ok ? { ok: true } : refused(written);
     }
     case "delete-card": {
@@ -305,7 +347,7 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, checks, pressed, clear, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+  const { project, map, plan, selected, summary, cards, checks, pressed, clear, waiting, canEdit, canWrite, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
@@ -325,8 +367,8 @@ export default function ProjectN03() {
   const ledTo = sideQuest?.ledTo ? (map.camps.find((c) => c.id === sideQuest.ledTo)?.number ?? null) : null;
   const placeId = sideQuest?.id ?? camp?.id ?? null;
   const next = camp && !sideQuest ? map.camps[map.camps.indexOf(camp) + 1] : null;
-  // The action bar is for a place and someone who can write on it.
-  const hasActions = !planning && canEdit && placeId !== null;
+  // The action bar is for a place and someone who can write a card on it.
+  const hasActions = !planning && canWrite && placeId !== null;
   // The page reads the project again once it is added, and the way to
   // add it gives place to the link.
   const gardenWrite = usePlaceWrite();
@@ -370,6 +412,7 @@ export default function ProjectN03() {
                   project={map}
                   selectedId={selected ? (selected.sideQuestId ?? selected.campId) : null}
                   clear={clear}
+                  waiting={waiting}
                   campTo={(c) => `${base}?camp=${c.id}`}
                   sideQuestTo={(id) => `${base}?quest=${id}`}
                 />
@@ -393,6 +436,7 @@ export default function ProjectN03() {
                     summary={summary}
                     cards={cards}
                     canEdit={canEdit}
+                    canWrite={canWrite}
                     newCardAsk={newCardAsk}
                     filing={filing}
                     onWriting={setWriting}

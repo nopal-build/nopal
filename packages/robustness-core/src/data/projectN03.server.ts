@@ -62,7 +62,12 @@ import {
   type CampMove,
   cardFiling,
   withFiling,
+  cardAuthorId,
+  cardSaying,
+  withAnswer,
+  withKind,
   routeText,
+  type CardKind,
   type CheckKey,
   type CheckPosition,
   type Person,
@@ -185,11 +190,15 @@ export async function findKanbanGarden(projectFolder: VaultFolder): Promise<Vaul
 // Each of these reads the project again first and acts only on a place or
 // a card that is in it, so an id from an old page, or from another
 // project, changes nothing. Who may call them is the route's to decide
-// (`edit`, on the viewer's role).
+// (`edit` or `campCards`, on the viewer's role), except where a write is
+// held to whoever added the card, which is decided here because it is
+// read from the card: `saveCard` with `onlyBy`, `setCardKind`, and
+// `answerCard` without `anyCard`.
 
-export type ProjectN03Write<T = unknown> = ({ ok: true } & T) | { ok: false; status: 400 | 404 | 409 | 500; error: string };
+export type ProjectN03Write<T = unknown> = ({ ok: true } & T) | { ok: false; status: 400 | 403 | 404 | 409 | 500; error: string };
 
 const GONE: ProjectN03Write<never> = { ok: false, status: 404, error: "That isn't in this project anymore." };
+const SAVE_FAILED: ProjectN03Write<never> = { ok: false, status: 500, error: "That didn't save. Try again." };
 
 /** Saves a markdown file's new content. Yesterday's words go into its
  * versions, as with any markdown file saved in the Vault
@@ -247,12 +256,16 @@ async function writeFields(
  * `by` is who added it, written onto the card then (a Vault file has no
  * author of its own, and a version carries only a date). Saving the
  * card's words later keeps it, whoever saves (`saveCard`).
+ *
+ * `kind` is what its writer said it is as they wrote it (`CARD_KINDS`):
+ * a need starts out waiting. Nothing said stores nothing.
  */
 export async function addCard(
   projectFolder: VaultFolder,
   placeId: string,
   body: string,
   by?: Person,
+  kind: CardKind | null = null,
 ): Promise<ProjectN03Write<{ cardId: string }>> {
   if (!body.trim()) return { ok: false, status: 400, error: "Write something on the card first." };
   const { project } = await loadProjectN03(projectFolder);
@@ -261,7 +274,7 @@ export async function addCard(
   const created = await createFileRef({
     human_id: projectFolder.human_id,
     name: cardFileName(nextCardNumber(project)),
-    content: (by ? withFields("", { [CARD_AUTHOR_FIELD]: by.name, [CARD_AUTHOR_ID_FIELD]: by.id }) : "") + body.replace(/^(?:[ \t]*\r?\n)+/, ""),
+    content: withKind(by ? withFields("", { [CARD_AUTHOR_FIELD]: by.name, [CARD_AUTHOR_ID_FIELD]: by.id }) : "", kind) + body.replace(/^(?:[ \t]*\r?\n)+/, ""),
     content_type: "text/markdown",
     folder_id: place.sideQuest?.id ?? place.camp.id,
   });
@@ -269,11 +282,60 @@ export async function addCard(
   return { ok: true, cardId: created._id };
 }
 
-/** Saves what the card `cardId` says. */
-export async function saveCard(projectFolder: VaultFolder, cardId: string, body: string): Promise<ProjectN03Write> {
+const NOT_YOURS: ProjectN03Write<never> = { ok: false, status: 403, error: "That card isn't yours to change." };
+
+/** Saves what the card `cardId` says. With `onlyBy`, only if that is who
+ * added it: for someone who writes cards here and doesn't write the
+ * project (a Client), whose own cards are the ones they may reword. */
+export async function saveCard(projectFolder: VaultFolder, cardId: string, body: string, onlyBy?: string): Promise<ProjectN03Write> {
+  const { project, content } = await loadProjectN03(projectFolder);
+  if (!findCard(project, cardId)) return GONE;
+  if (onlyBy !== undefined && cardAuthorId(content.get(cardId) ?? null) !== onlyBy) return NOT_YOURS;
+  return (await writeBody(cardId, body)) ? { ok: true } : GONE;
+}
+
+/**
+ * Says what the card `cardId` is (`withKind`): a kind, or nothing (null).
+ * Only whoever added it says so, whatever else they may do here: it is
+ * the one thing about a card that only its writer knows. Only the card's
+ * file is written, and only those fields, on the file as it is now, so
+ * its words, its filing and any answer on it stay (an answer is never
+ * taken off by this).
+ * Saying what it already says writes nothing.
+ */
+export async function setCardKind(projectFolder: VaultFolder, cardId: string, kind: CardKind | null, by: string): Promise<ProjectN03Write> {
   const { project } = await loadProjectN03(projectFolder);
-  if (!findCard(project, cardId) || !(await writeBody(cardId, body))) return GONE;
-  return { ok: true };
+  const file = findCard(project, cardId) ? await getFileRefById(cardId) : null;
+  if (!file) return GONE;
+  const content = file.content ?? "";
+  if (cardAuthorId(content) !== by) return NOT_YOURS;
+  const changed = withKind(content, kind);
+  // Compared as read, not as text: front matter written by hand in
+  // another style would otherwise be rewritten by a press that changes nothing.
+  if (JSON.stringify(cardSaying(changed)) === JSON.stringify(cardSaying(content))) return { ok: true };
+  return (await writeContent(file, changed)) ? { ok: true } : SAVE_FAILED;
+}
+
+/**
+ * Answers the need waiting on the card `cardId` by writing `answer` on
+ * it, in place of any answer before. A need is not quieted with nothing
+ * said: an empty answer is refused. So is one for a card whose need is
+ * not waiting (answered already from another page, taken off, or never
+ * one). `anyCard` is whether `by` may answer a card they didn't add
+ * (whoever writes the project); without it only their own, which is
+ * all `by` is for: who answered is not written down. Only the need's fields are written, on the file
+ * as it is now.
+ */
+export async function answerCard(projectFolder: VaultFolder, cardId: string, answer: string, by: string, anyCard: boolean): Promise<ProjectN03Write> {
+  const said = answer.trim();
+  if (!said) return { ok: false, status: 400, error: "Write the answer first." };
+  const { project } = await loadProjectN03(projectFolder);
+  const file = findCard(project, cardId) ? await getFileRefById(cardId) : null;
+  if (!file) return GONE;
+  const content = file.content ?? "";
+  if (!anyCard && cardAuthorId(content) !== by) return NOT_YOURS;
+  if (cardSaying(content).need !== "waiting") return { ok: false, status: 409, error: "This isn't waiting on an answer anymore." };
+  return (await writeContent(file, withAnswer(content, said))) ? { ok: true } : SAVE_FAILED;
 }
 
 /** Removes the card `cardId`, for good. */
@@ -399,15 +461,14 @@ export async function fileCard(
 // after another; the reader makes sense of a project caught between two
 // of them, and doing the change again finishes it.
 
-const SAVE_FAILED: ProjectN03Write<never> = { ok: false, status: 500, error: "That didn't save. Try again." };
-
 /** The reader orders the places and their cards; query order in the content map doesn't matter. */
 export function planRevision(project: ProjectN03, content: Map<string, string>): string {
   const hash = createHash("sha256").update(JSON.stringify(project));
   for (const camp of project.camps) {
     for (const place of [camp, ...camp.sideQuests]) {
-      // Not where a check stands or what a card is filed under (`routeText`):
-      // a draft is not refused over either, and so does not guard them. A
+      // Not where a check stands, what a card is filed under or what it is
+      // said to be (`routeText`): a draft is not refused over any of them,
+      // and so does not guard them. A
       // draft that removes a camp still ahead removes with it any check
       // called on that camp since the draft was opened.
       if (place.about) hash.update(routeText(content.get(place.about) ?? ""));
