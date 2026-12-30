@@ -54,6 +54,7 @@ import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
 import { LayoutFlipIcon } from "stamps/LayoutFlipIcon";
 import { ActionBar, ActionBarGroup, ActionBarButton } from "stamps/ActionBar";
+import { PageRail } from "stamps/PageRail";
 import { Modal } from "stamps/Modal";
 import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
 import { SearchCollection } from "stamps/SearchCollection";
@@ -2256,6 +2257,24 @@ function SwitchDemo() {
   return <Switch checked={on} onChange={setOn} label="Show the fine print" />;
 }
 
+function PageRailDemo() {
+  const [page, setPage] = useState(1);
+  return (
+    <div className={sprinkles({ display: "flex", gap: 3 })} style={{ height: 240, maxWidth: 480 }}>
+      <PageRail label="Example pages" count={6} current={page} onSelect={setPage}
+        preview={(n) => (
+          <span style={{ display: "block", aspectRatio: "3 / 4", background: semanticColors.surfaceCard, padding: 6 }}>
+            {Array.from({ length: n + 1 }, (_, i) => (
+              <span key={i} style={{ display: "block", height: 2, marginBottom: 4, background: semanticColors.fieldBorder }} />
+            ))}
+          </span>
+        )}
+      />
+      <Surface className={sprinkles({ p: 4 })} style={{ flex: 1 }}>Page {page} of 6</Surface>
+    </div>
+  );
+}
+
 function CollectionsSection() {
   return (
     <Section id="collections" title="Collections">
@@ -2269,6 +2288,12 @@ function CollectionsSection() {
           the demo below) or submit-to-create.
         </p>
         <SearchCollectionDemo />
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>PageRail</Code> from <Code>stamps/PageRail</Code> — a scrolling strip of selectable previews.
+          Supply a one-based current page, count, preview renderer and onSelect callback.
+          The rail follows the current page without scrolling its parent.
+        </p>
+        <PageRailDemo />
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>SearchField</Code> from <Code>stamps/SearchField</Code>: the
           search bar on its own, the same one <Code>SearchCollection</Code>{" "}
