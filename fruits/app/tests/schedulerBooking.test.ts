@@ -68,7 +68,7 @@ describe("schedulerOffer with calendar snapshots", () => {
   const found = {
     organization: { _id: "org", holidays: [{ date: "2026-12-08" }] },
     scheduler: { id: "leads", humanIds: ["ana", "zoe"] },
-    settings: { visibility: "private", minNoticeDays: 1, maxDaysAhead: 3, durations: [30, 60] },
+    settings: { visibility: "private", projectOnboarding: null, location: "", minNoticeDays: 1, maxDaysAhead: 3, durations: [30, 60] },
   } as FoundScheduler;
   beforeEach(() => {
     vi.clearAllMocks();
@@ -156,7 +156,7 @@ describe("bookPublicMeeting", () => {
     ({
       organization: { _id: "org", name: "Nopal" },
       scheduler: { id: "leads", name: "Leads" },
-      settings: { visibility: "public", location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] },
+      settings: { visibility: "public", projectOnboarding: null, location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] },
       guides,
     }) as unknown as SchedulerOffer;
   const offer = offerWith(guide("zoe", "Zoe"), guide("ana", "Ana"));
@@ -303,7 +303,7 @@ describe("moveMeeting", () => {
     ({
       organization: { _id: "org", name: "Nopal" },
       scheduler: { id: "leads", name: "Leads" },
-      settings: { visibility, location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30, 60] },
+      settings: { visibility, projectOnboarding: null, location: "https://meet.example/room", minNoticeDays: 1, maxDaysAhead: 14, durations: [30, 60] },
       guides,
     }) as unknown as SchedulerOffer;
   const pat = { _id: "pat", email: "pat@example.com" } as Human;

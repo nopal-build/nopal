@@ -21,11 +21,11 @@ import "../styles/dailyLog.css";
  * width until removed, which was ALSO why a Card's own bleed fell well
  * short of actually reaching this frame's edge — see `.ox-card-directive`
  * in `oxmarkdown.css`.) */
-export function DayContainer({ children }: { children: ReactNode }) {
+export function DayContainer({ children, marginBottom = 64 }: { children: ReactNode; marginBottom?: number }) {
   return (
     <div
       className="daily-log-day ox-tokens"
-      style={{ padding: "24px 0", marginBottom: "64px" }}
+      style={{ padding: "24px 0", marginBottom }}
     >
       {children}
     </div>

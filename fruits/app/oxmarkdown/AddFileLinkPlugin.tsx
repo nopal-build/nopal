@@ -12,6 +12,10 @@
  * element even though it LOOKS like a link.
  */
 
+import { useId } from "react";
+import { Cluster } from "stamps/Cluster";
+import { textSize } from "stamps/typography.css";
+import { semanticColors } from "stamps/tokens";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { pickFilesAndAppend, type UploadFileFn } from "./fileDirective";
 
@@ -34,20 +38,31 @@ function AddFileIcon() {
 
 export default function AddFileLinkPlugin({
   onUploadFile,
+  hint,
 }: {
+  hint?: string;
   /** Forwarded to `pickFilesAndAppend` — see `fileDirective.ts`'s
    * `UploadFileFn`. Omit for a browser-only preview with no upload. */
   onUploadFile?: UploadFileFn;
 } = {}) {
   const [editor] = useLexicalComposerContext();
-  return (
+  const hintId = useId();
+  const trigger = (
     <button
       type="button"
       className="ox-add-file-link"
+      aria-describedby={hint ? hintId : undefined}
       onClick={() => pickFilesAndAppend(editor, onUploadFile)}
     >
       <AddFileIcon />
       add file
     </button>
+  );
+  if (!hint) return trigger;
+  return (
+    <Cluster gap={3} wrap={false} className="ox-add-file-row">
+      {trigger}
+      <span id={hintId} className={textSize.xs} style={{ color: semanticColors.textSubtle }}>{hint}</span>
+    </Cluster>
   );
 }

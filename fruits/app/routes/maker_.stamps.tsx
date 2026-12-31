@@ -25,6 +25,7 @@ import {
   isRouteErrorResponse,
 } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
+import { MeetingCard } from "../components/MeetingsPage";
 import { AppLayout } from "../components/AppLayout";
 import { CardTabs } from "../components/stamps-candidates/CardTabs";
 import { PinnedCard, PinnedCardWall } from "../components/stamps-candidates/PinnedCard";
@@ -260,7 +261,7 @@ const NAV: NavCategory[] = [
       { id: "menus", label: "Menus" },
     ],
   },
-  { label: "Patterns", sections: [{ id: "collections", label: "Collections" }] },
+  { label: "Patterns", sections: [{ id: "collections", label: "Collections" }, { id: "meeting-card", label: "Meeting card" }] },
   { label: "Candidates", sections: [{ id: "candidates", label: "Stamps Candidates" }] },
 ];
 
@@ -2624,6 +2625,19 @@ export default function MakerStamps() {
             <OverlaysSection />
             <MenusSection />
             <CollectionsSection />
+            <Section id="meeting-card" title="Meeting card">
+              <Stack gap={3}>
+                <p className={textSize.sm}>
+                  <Code>MeetingCard</Code> shows a booking on the meetings and onboarding pages.
+                  This example shows a meeting already underway, when changes are closed.
+                </p>
+                <MeetingCard meeting={{
+                  id: "example", when: "Tuesday, April 6 at 10:00 AM CDT", minutes: 30, guideName: "Sam",
+                  location: "Studio 2", projectName: null, canCancel: false, changeHref: null,
+                  canStartOnboarding: false, canResumeOnboarding: false,
+                }} />
+              </Stack>
+            </Section>
 
             <CandidatesSection />
           </Stack>

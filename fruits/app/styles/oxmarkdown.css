@@ -1355,6 +1355,22 @@ img.ox-file-thumb {
   font-family: var(--ox-font-family);
   font-size: 14px;
 }
+/* Allow the hint to use the editor gutter on small screens. */
+.ox-add-file-row {
+  margin: 6px -20px 0 0;
+  letter-spacing: normal;
+  font-weight: normal;
+}
+@media (max-width: 360px) {
+  .ox-add-file-row {
+    margin-left: -20px;
+  }
+}
+.ox-add-file-row .ox-add-file-link {
+  margin: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .ox-add-file-link svg {
   flex-shrink: 0;
 }
@@ -1646,6 +1662,43 @@ img.ox-file-thumb {
 }
 .ox-slash-menu-item:hover {
   background: var(--ox-color-selected-bg);
+}
+
+/* Reserve one grid row above the editable area. The trigger never covers text. */
+.ox-writing-prompts {
+  height: var(--ox-grid);
+  display: flex;
+  justify-content: flex-end;
+  margin-right: -20px;
+}
+.ox-writing-prompts > button {
+  display: inline-flex;
+  align-self: start;
+  gap: 8px;
+  min-height: 38px;
+  transform: translateY(-10px);
+  color: var(--ox-color-text);
+  background: var(--ox-color-code-bg);
+  font-weight: 500;
+}
+.ox-writing-prompts > button:is(:hover, [aria-expanded="true"]) {
+  border-color: var(--ox-color-accent);
+}
+.ox-popover.ox-prompt-picker {
+  font-family: var(--ox-font-family);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  max-width: calc(100vw - 16px);
+}
+.ox-prompt-picker.ox-popover--sheet {
+  max-width: 100%;
+}
+.ox-prompt-picker .ox-popover-title {
+  padding: 6px 10px 0;
+  font-size: 0.8125rem;
+}
+.ox-prompt-picker .ox-slash-menu-item {
+  min-height: 44px;
 }
 
 /* ── Directive attribute popover ───────────────────────────────────────── */

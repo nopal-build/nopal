@@ -77,21 +77,22 @@ describe("a potential client's box", () => {
     expect(await outcome(at("/meetings"))).toBe("sees pat");
     expect(await outcome(at("/schedule/abc123"))).toBe("sees pat");
     expect(await outcome(at("/account"))).toBe("sees pat");
+    expect(await outcome(at("/onboarding?meeting=b1"))).toBe("sees pat");
     expect(await outcome(at("/api/passkeys/register-options"))).toBe("sees pat");
   });
 
   it("tells every other route that nobody is signed in", async () => {
     signIn(lead);
-    for (const pathname of ["/", "/daily-log", "/vault", "/profile", "/org", "/maker", "/newspaper/abc", "/api/vault", "/api/dictation/start", "/api/graphlog/run", "/api/sync-tokens", "/api/passkeys", "/api/passkeys/register-options/x", "/account/x", "/meetings/other", "/schedule", "/meetings2"]) {
+    for (const pathname of ["/", "/daily-log", "/vault", "/profile", "/org", "/maker", "/newspaper/abc", "/api/vault", "/api/dictation/start", "/api/graphlog/run", "/api/sync-tokens", "/api/passkeys", "/api/passkeys/register-options/x", "/account/x", "/onboarding/x", "/project-n03/abc", "/meetings/other", "/schedule", "/meetings2"]) {
       expect(`${pathname}: ${await outcome(at(pathname))}`).toBe(`${pathname}: signed out`);
     }
   });
 
   it("sends them home from a sign-in page instead of showing it", async () => {
     signIn(lead);
-    expect(await outcome(at("/login"))).toBe("sent to /meetings");
-    expect(await outcome(at("/login?redirectTo=/vault"))).toBe("sent to /meetings");
-    expect(await outcome(at("/verify"))).toBe("sent to /meetings");
+    expect(await outcome(at("/login"))).toBe("sent to /onboarding");
+    expect(await outcome(at("/login?redirectTo=/vault"))).toBe("sent to /onboarding");
+    expect(await outcome(at("/verify"))).toBe("sent to /onboarding");
   });
 
   it("reads a page's data request as that page", async () => {
@@ -99,7 +100,7 @@ describe("a potential client's box", () => {
     expect(await outcome(at("/meetings.data"))).toBe("sees pat");
     expect(await outcome(at("/daily-log.data"))).toBe("signed out");
     expect(await outcome(at("/_root.data"))).toBe("signed out");
-    expect(await outcome(at("/login.data"))).toBe("sent to /meetings");
+    expect(await outcome(at("/login.data"))).toBe("sent to /onboarding");
   });
 
   it("leaves everyone else as they were, anywhere", async () => {
@@ -197,9 +198,11 @@ describe("the routes a potential client's box opens", () => {
     const open = routeFiles.filter((file) => potentialClientBox.rule(pathOf(file)) === "in");
     expect(open).toEqual([
       "account.tsx",
+      "api.onboarding.tsx",
       "api.passkeys.register-options.tsx",
       "api.passkeys.register-verify.tsx",
       "meetings.tsx",
+      "onboarding.tsx",
       "schedule.$schedulerId.tsx",
     ]);
   });
@@ -210,6 +213,7 @@ describe("the routes a potential client's box opens", () => {
   });
 
   it("include their landing page, which exists", () => {
+    expect(POTENTIAL_CLIENT_HOME).toBe("/onboarding");
     expect(potentialClientBox.home).toBe(POTENTIAL_CLIENT_HOME);
     expect(potentialClientBox.rule(POTENTIAL_CLIENT_HOME)).toBe("in");
     expect(routeFiles.map(pathOf)).toContain(POTENTIAL_CLIENT_HOME);

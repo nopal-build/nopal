@@ -218,6 +218,10 @@ export const CardResolverContext = createContext<CardResolver | undefined>(undef
  * upload path. */
 export const UploadFileContext = createContext<UploadFileFn | undefined>(undefined);
 
+// A write-only attachment surface can show names and captions without
+// requesting or linking to Vault previews, including in nested editors.
+export const VaultFileLinksContext = createContext(true);
+
 /** A plain value a `form-id`/`select-group`/`field`-style attribute can
  * write into and read back out -- see `websiteForms.tsx`'s `BoxDirective`/
  * `WebsiteFormButton`. */
@@ -1605,8 +1609,9 @@ export function FileDirectiveLayout({
   caption: ReactNode;
   onRemove?: () => void;
 }) {
-  const isImage = !!contentType?.startsWith("image/");
-  const isVideo = !!contentType?.startsWith("video/");
+  const vaultLinks = useContext(VaultFileLinksContext);
+  const isImage = vaultLinks && !!contentType?.startsWith("image/");
+  const isVideo = vaultLinks && !!contentType?.startsWith("video/");
   // The modal owns its own "is it open" state right here rather than in
   // either caller (`FileDirectiveStatic`/`OxDirectiveDecorator`) — both
   // paths get the zoom behavior for free this way, with zero per-caller
@@ -1759,7 +1764,7 @@ export function FileDirectiveLayout({
         >
           {uploadError ? <span className="ox-file-tile-kind">failed</span> : !fileId ? <UploadProgressBar fraction={uploadProgress} /> : null}
         </div>
-      ) : fileId ? (
+      ) : fileId && vaultLinks ? (
         // Uploaded, but not a picture (a PDF, a spreadsheet), or a
         // photo/video this browser couldn't draw at all (e.g. HEIC on
         // Chrome) — the compact row, opening the original.

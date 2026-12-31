@@ -31,6 +31,7 @@ export type SchedulerVisibility = "public" | "private";
 
 export type SchedulerSettings = {
   visibility: SchedulerVisibility;
+  projectOnboarding: "project-n03" | null;
   /** Where or how to join: a video link, a phone number, an address.
    * Empty when none is set. Never shown on the scheduler's page (a
    * public one would hand the room to anyone): it goes to the people in
@@ -47,6 +48,7 @@ export type SchedulerSettings = {
 /** What a scheduler that has never had its settings saved uses. */
 export const SCHEDULER_DEFAULTS: SchedulerSettings = {
   visibility: "private",
+  projectOnboarding: null,
   location: "",
   minNoticeDays: 1,
   maxDaysAhead: 14,
@@ -64,12 +66,13 @@ const isOffered = (minutes: number) => (SCHEDULER_DURATIONS as readonly number[]
 /** A stored scheduler's settings with the defaults filled in. Tolerant:
  * a scheduler made before these fields existed has none of them. */
 export function schedulerSettings(
-  scheduler: Pick<MeetingScheduler, "visibility" | "location" | "minNoticeDays" | "maxDaysAhead" | "durations">,
+  scheduler: Pick<MeetingScheduler, "visibility" | "projectOnboarding" | "location" | "minNoticeDays" | "maxDaysAhead" | "durations">,
 ): SchedulerSettings {
   const durations = [...new Set((scheduler.durations ?? []).filter(isOffered))].sort((a, b) => a - b);
   return {
     // Anything but a saved "public" is private: the safe side to fall on.
     visibility: scheduler.visibility === "public" ? "public" : "private",
+    projectOnboarding: scheduler.visibility === "public" && scheduler.projectOnboarding === "project-n03" ? "project-n03" : null,
     location: (scheduler.location ?? "").trim(),
     minNoticeDays: scheduler.minNoticeDays ?? SCHEDULER_DEFAULTS.minNoticeDays,
     maxDaysAhead: scheduler.maxDaysAhead ?? SCHEDULER_DEFAULTS.maxDaysAhead,

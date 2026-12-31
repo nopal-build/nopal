@@ -85,7 +85,8 @@ export async function applyProjectN03Shape(folder: VaultFolder, now: Date = new 
     });
   }
 
-  if (!folders.some((f) => numbered(f.name))) {
+  // Scheduler projects start with intake only; the Guide plans the first camp.
+  if (!folders.some((f) => f.onboarding_client_id || numbered(f.name))) {
     const camp = await createVaultFolder({
       human_id: folder.human_id,
       name: campFolderName(0, FIRST_CAMP_TITLE),
@@ -129,7 +130,7 @@ export async function loadProjectN03(
   };
   const inProject = await childrenOf([projectFolder._id]);
   const kanbanGarden = kanbanGardenAmong(inProject);
-  const camps = inProject.filter((f) => !isKanbanGarden(f));
+  const camps = inProject.filter((f) => !isKanbanGarden(f) && !f.onboarding_client_id);
   const sideQuests = await childrenOf(camps.map((f) => f._id));
   const folders = [...camps, ...sideQuests];
 

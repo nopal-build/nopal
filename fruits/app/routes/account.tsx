@@ -2,8 +2,8 @@
 // A potential client's profile (2026-12-07): their name, the address they
 // sign in with, their passkeys, and the way out. A potential client is an
 // account made by booking a public meeting scheduler, which nobody has
-// vouched for yet (`Human.unverifiedSince`); this and their meetings
-// (`meetings.tsx`) are the whole of the app for them
+// vouched for yet (`Human.unverifiedSince`); this and their onboarding page
+// (`onboarding.tsx`) are the whole of the app for them
 // (`potentialClientBox.ts`).
 //
 // It is a page of its own rather than the Profile page (`profile.tsx`)
@@ -257,8 +257,8 @@ export default function Account() {
         </Surface>
 
         <Cluster gap={3} align="baseline" className={textSize.xs} style={{ ...subtle, justifyContent: "space-between" }}>
-          <a href="/meetings" style={link}>
-            Your meetings
+          <a href="/onboarding" style={link}>
+            Back to onboarding
           </a>
           <a href="/logout" style={link}>
             Log out

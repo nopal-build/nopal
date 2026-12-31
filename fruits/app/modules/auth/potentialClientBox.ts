@@ -20,12 +20,16 @@
 import type { PotentialClientBox } from "robustness-core/auth/auth.server";
 
 /** Where a potential client lands, and is sent back to. */
-export const POTENTIAL_CLIENT_HOME = "/meetings";
+export const POTENTIAL_CLIENT_HOME = "/onboarding";
 
 /** Their pages, and the calls those pages make, by exact path. */
 const PAGES = new Set([
   POTENTIAL_CLIENT_HOME,
   "/account",
+  // Booking-scoped editor saves and uploads only.
+  "/api/onboarding",
+  // Existing email links and the shared meeting actions.
+  "/meetings",
   // Adding a passkey to their own account, from `/account`. Each answers
   // for the account that is signed in and no other.
   "/api/passkeys/register-options",

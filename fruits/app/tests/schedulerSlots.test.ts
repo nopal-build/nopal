@@ -273,7 +273,7 @@ describe("pickPerson", () => {
 
 describe("schedulerSettings", () => {
   it("gives a scheduler with nothing saved: private, nowhere to join, one day's notice, 14 days ahead, 30 minutes", () => {
-    expect(schedulerSettings({})).toEqual({ visibility: "private", location: "", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] });
+    expect(schedulerSettings({})).toEqual({ ...SCHEDULER_DEFAULTS, projectOnboarding: null });
     expect(schedulerSettings({ visibility: null, location: null, minNoticeDays: null, maxDaysAhead: null, durations: null })).toEqual(
       SCHEDULER_DEFAULTS,
     );
@@ -284,11 +284,18 @@ describe("schedulerSettings", () => {
       schedulerSettings({ visibility: "public", location: " https://zoom.us/j/1 ", minNoticeDays: 0, maxDaysAhead: 30, durations: [120, 30] }),
     ).toEqual({
       visibility: "public",
+      projectOnboarding: null,
       location: "https://zoom.us/j/1",
       minNoticeDays: 0,
       maxDaysAhead: 30,
       durations: [30, 120],
     });
+  });
+
+  it("only offers onboarding on explicitly enabled public schedulers", () => {
+    expect(schedulerSettings({ visibility: "public", projectOnboarding: "project-n03" }).projectOnboarding).toBe("project-n03");
+    expect(schedulerSettings({ visibility: "private", projectOnboarding: "project-n03" }).projectOnboarding).toBeNull();
+    expect(schedulerSettings({ projectOnboarding: "project-n03" }).projectOnboarding).toBeNull();
   });
 
   it("is private unless it was saved as public", () => {
@@ -310,7 +317,7 @@ describe("schedulerSettings", () => {
 });
 
 describe("schedulerSettingsError", () => {
-  const ok = { visibility: "private" as const, location: "", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
+  const ok = { visibility: "private" as const, projectOnboarding: null, location: "", minNoticeDays: 1, maxDaysAhead: 14, durations: [30] };
 
   it("passes the defaults and the edges of each range", () => {
     expect(schedulerSettingsError(ok)).toBeNull();

@@ -192,6 +192,8 @@ export type VaultFolder = {
    * context rules (one `skills` + one `syncs` per project/personal; sync
    * types only directly inside a `syncs` folder) honest over time. */
   is_folder_type_root?: boolean;
+  /** Only on the dedicated intake folder of a scheduler-created project. */
+  onboarding_client_id?: string;
   /**
    * Which Organization (see `organizations.server.ts`) this folder belongs
    * to — only ever set on a project (a direct child of the `projects` root)

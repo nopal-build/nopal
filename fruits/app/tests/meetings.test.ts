@@ -34,7 +34,8 @@ vi.mock("robustness-core/data/organizations.server", () => ({
     _id: "nopal",
     name: "Nopal",
     schedulers: [
-      { id: "leads", name: "Potential Lead", humanIds: [], visibility: "public" },
+      { id: "leads", name: "Potential Lead", humanIds: [], visibility: "public", projectOnboarding: "project-n03" },
+            { id: "other", name: "Other", humanIds: [], visibility: "public" },
       { id: "clients", name: "Clients", humanIds: [] },
     ],
   })),
@@ -171,15 +172,48 @@ describe("myUpcomingMeetings", () => {
         location: "https://zoom.us/j/123",
         projectName: null,
         canCancel: true,
+        canStartOnboarding: true,
+        canResumeOnboarding: false,
         changeHref: "/schedule/leads?change=b1",
       },
     ]);
   });
 
+  it("limits onboarding to a potential client's qualifying booking in this organization", async () => {
+    db.listUpcomingBookings.mockResolvedValue([
+      booking({ scheduler_id: "other" }),
+      booking({ scheduler_id: "deleted" }),
+      booking({ scheduler_id: "clients" }),
+      booking({ organization_id: "elsewhere" }),
+      booking({ kind: "private" }),
+      booking({ status: "cancelled" }),
+      booking({ project_id: "existing" }),
+    ]);
+    const rows = await myUpcomingMeetings(lead, before);
+    expect(rows).toHaveLength(7);
+    expect(rows.every((row) => !row.canStartOnboarding)).toBe(true);
+    db.listUpcomingBookings.mockResolvedValue([booking({ booked_by_id: client._id })]);
+    expect((await myUpcomingMeetings(client, before))[0].canStartOnboarding).toBe(false);
+  });
+
+  it("keeps an existing intake reachable by its saved link after the meeting ends", async () => {
+    db.listUpcomingBookings.mockResolvedValue([]);
+    const after = new Date("2026-12-10T00:00:00Z");
+    const linked = booking({ project_id: "existing" });
+    db.getBooking.mockResolvedValue(linked);
+    expect((await myMeetings(lead, after, "b1")).upcoming).toMatchObject([
+      { id: "b1", canResumeOnboarding: true, canCancel: false, changeHref: null },
+    ]);
+    for (const change of [{ status: "cancelled" }, { booked_by_id: "someone-else" }, { organization_id: "other" }]) {
+      db.getBooking.mockResolvedValue({ ...linked, ...change });
+      expect((await myMeetings(lead, after, "b1")).upcoming).toEqual([]);
+    }
+  });
+
   it("offers nothing to do about a meeting that has started", async () => {
     db.listUpcomingBookings.mockResolvedValue([booking()]);
     const [meeting] = await myUpcomingMeetings(lead, new Date("2026-12-09T17:00:00.000Z"));
-    expect(meeting).toMatchObject({ canCancel: false, changeHref: null });
+    expect(meeting).toMatchObject({ canCancel: false, canStartOnboarding: false, changeHref: null });
   });
 
   it("offers no change of time when the scheduler is gone, or is private and they are a potential client", async () => {
