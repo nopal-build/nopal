@@ -4,9 +4,11 @@ import { Cluster } from "stamps/Cluster";
 import { ExpandIcon } from "stamps/ExpandIcon";
 import { Stack } from "stamps/Stack";
 import { Surface } from "stamps/Surface";
+import { link } from "stamps/link.css";
 import { button } from "stamps/button.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
+import { MeetingCard, type ReviewMeeting } from "../MeetingsPage";
 import "./backpack.css";
 
 /**
@@ -20,14 +22,19 @@ export function Backpack({
   canConfigure,
   defaultOpen = false,
   garden = null,
+  review = null,
+  client = null,
 }: {
   canConfigure: boolean;
   defaultOpen?: boolean;
   garden?: BackpackGarden | null;
+  review?: ReviewMeeting | null;
+  client?: { name: string; email: string } | null;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const head = useRef<HTMLButtonElement>(null);
-  const packed = garden && "href" in garden;
+  const hasGarden = garden && "href" in garden;
+  const packed = hasGarden || review || client;
   const compact = !open && !packed;
   const closeOnEscape = (event: KeyboardEvent) => {
     if (!open || event.key !== "Escape") return;
@@ -42,6 +49,7 @@ export function Backpack({
       role="complementary"
       aria-label="Backpack"
       onKeyDown={closeOnEscape}
+      data-has-review={review ? true : undefined}
       data-n03-backpack={open ? "open" : compact ? "empty" : "small"}
     >
       <button
@@ -68,13 +76,41 @@ export function Backpack({
       {open ? (
         <Stack gap={3} className="n03-backpack__sheet">
           {!packed && <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-backpack__quiet`}>Nothing packed yet.</p>}
-          {garden && (packed || canConfigure) && <BackpackGardenEntry garden={garden} />}
+          {review && <MeetingCard key={review.id} meeting={review} />}
+          {client && (
+            <Surface className={sprinkles({ px: 4, py: 3 })}>
+              <Stack gap={1} className={`${textSize.sm} n03-backpack__client`}>
+                <strong>{client.name}</strong>
+                <a className={link} href={`mailto:${client.email}`}>{client.email}</a>
+              </Stack>
+            </Surface>
+          )}
+          {garden && (hasGarden || canConfigure) && <BackpackGardenEntry garden={garden} />}
         </Stack>
       ) : packed ? (
-        <Link to={garden.href} className="n03-backpack__row" data-n03-backpack-garden="link">
-          <LinkIcon />
-          <span className={textSize.sm}>{GARDEN_NAME}</span>
-        </Link>
+        <>
+          {(review || client) && (
+            <button
+              type="button"
+              className={`n03-backpack__row ${textSize.sm}`}
+              onClick={() => {
+                setOpen(true);
+                head.current?.focus();
+              }}
+            >
+              <span className={sprinkles({ display: "flex", flexDirection: "column", gap: 1 })}>
+                {review && <time dateTime={review.startsAt}>{review.when}</time>}
+                {client && <span className="n03-backpack__name">{client.name}</span>}
+              </span>
+            </button>
+          )}
+          {hasGarden && (
+            <Link to={garden.href} className="n03-backpack__row" data-n03-backpack-garden="link">
+              <LinkIcon />
+              <span className={textSize.sm}>{GARDEN_NAME}</span>
+            </Link>
+          )}
+        </>
       ) : null}
       {!compact && <Rivet />}
     </Surface>

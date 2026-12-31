@@ -8,10 +8,14 @@ import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 describe("Guide's onboarding brief", () => {
   it("shows the brief and downloads on an always-visible, read-only project card", () => {
     const html = renderToStaticMarkup(
-      <OnboardingCard description="## Project Location\nTucson" uploads={[{ id: "site plan", name: "plan.pdf" }]} />,
+      <OnboardingCard
+        description="## Project Location\nTucson"
+        uploads={[{ id: "site plan", name: "plan.pdf" }]}
+      />,
     );
     expect(html).toContain("n03-sheet");
     expect(html).toContain("Project onboarding");
+    expect(html).not.toContain("Review meeting");
     expect(html).toContain("ox-dot-grid");
     expect(html).toContain("Project Location");
     expect(html).toContain("Tucson");
@@ -41,6 +45,7 @@ describe("Guide's onboarding brief", () => {
   it("shows the card while the client has yet to write", () => {
     const html = renderToStaticMarkup(<OnboardingCard description="" uploads={[]} />);
     expect(html).toContain("No description yet.");
+    expect(html).not.toContain("Review meeting");
     expect(html).not.toContain("onboardingFile");
   });
 

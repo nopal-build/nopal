@@ -58,7 +58,7 @@ vi.mock("robustness-core/data/vault.server", async (importOriginal) => {
 const { addCard, deleteCard, loadProjectN03, saveCard, saveSummary } = await import("robustness-core/data/projectN03.server");
 const { documentBody, findCard, nextCardNumber, readProjectN03 } = await import("robustness-core/data/projectN03");
 const { splitFrontmatter } = await import("robustness-core/data/project.types");
-const { PlaceContent, savesSheet } = await import("../components/project-n03/PlaceContent");
+const { OnboardingCard, PlaceContent, savesSheet } = await import("../components/project-n03/PlaceContent");
 
 const NOW = new Date().toISOString();
 const PROJECT = { _id: "proj", human_id: "guide1", name: "Hillside House" } as never;
@@ -280,8 +280,16 @@ describe("the content area as drawn", () => {
     { id: "c6", number: 6, body: "# A sketch of the plan\n\nPencil on trace.\n" },
     { id: "c7", number: 7, body: "What is still unknown.\n" },
   ];
-  function render(props: { summary?: string; cards?: typeof cards; canEdit: boolean }) {
-    const element = <PlaceContent placeId="design" summary={props.summary ?? "Drawing the **house**.\n"} cards={props.cards ?? cards} canEdit={props.canEdit} />;
+  function render(props: { summary?: string; cards?: typeof cards; canEdit: boolean; onboarding?: boolean }) {
+    const element = (
+      <PlaceContent
+        placeId="design"
+        summary={props.summary ?? "Drawing the **house**.\n"}
+        firstCard={props.onboarding && <OnboardingCard description="Original brief" uploads={[]} />}
+        cards={props.cards ?? cards}
+        canEdit={props.canEdit}
+      />
+    );
     const router = createMemoryRouter([{ path: "/", element }]);
     return renderToStaticMarkup(<RouterProvider router={router} />);
   }
@@ -294,6 +302,18 @@ describe("the content area as drawn", () => {
     expect(html.indexOf('data-n03-card="c6"')).toBeLessThan(html.indexOf('data-n03-card="c7"'));
     expect(html).toContain("What is still unknown.");
     expect(html).toContain("Pencil on trace.");
+  });
+
+  it("puts onboarding first after the summary without renumbering or adding edit controls", () => {
+    const html = render({ canEdit: true, onboarding: true });
+    expect(html.indexOf("data-n03-summary")).toBeLessThan(html.indexOf("data-n03-onboarding"));
+    expect(html.indexOf("data-n03-onboarding")).toBeLessThan(html.indexOf('data-n03-card="c5"'));
+    expect(html).toContain("Card 5");
+    expect(html.match(/>Edit</g)).toHaveLength(4);
+    expect(html.match(/>Delete</g)).toHaveLength(3);
+    const only = render({ canEdit: true, onboarding: true, cards: [] });
+    expect(only).toContain("Original brief");
+    expect(only).not.toContain("No cards here yet.");
   });
 
   it("a card goes by its number, with no title over what it says", () => {

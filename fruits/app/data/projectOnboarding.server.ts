@@ -1,6 +1,7 @@
 import { RecordId } from "surrealdb";
-import { getBooking, type Booking } from "robustness-core/data/bookings.server";
+import { getBooking, listUpcomingBookings, type Booking } from "robustness-core/data/bookings.server";
 import { newRecordId, query } from "robustness-core/data/generic.server";
+import { displayName } from "robustness-core/data/humanNames";
 import { getHumanById, isPotentialClient, type Human } from "robustness-core/data/humans.server";
 import { getOrganization, getOrganizationRole, organizationOf } from "robustness-core/data/organizations.server";
 import { deleteFromS3, getFileContentType, getPresignedDownloadUrl, getPresignedViewUrl, objectExists, uploadPrivateFileToS3 } from "robustness-core/data/file.server";
@@ -16,7 +17,8 @@ import {
 import type { VaultFolder } from "robustness-core/data/vault.types";
 import { renditionContentType, renditionKey } from "robustness-core/data/mediaKeys";
 import { enqueueRenditionsJob } from "robustness-core/data/mediaQueue.server";
-import { canStartOnboarding } from "./meetings.server";
+import { meetingTime } from "./meetingEmails.server";
+import { canStartOnboarding, cancelRefusal } from "./meetings.server";
 
 const onboardingId = (projectId: string) => `onboarding_${projectId}`;
 const uploadPrefix = (folderId: string) => `vault/onboarding/${folderId}/`;
@@ -110,8 +112,38 @@ export async function readOnboarding(project: VaultFolder, clientId?: string) {
   const brief = files.find((f) => f._id === id && f.content_type === "text/plain");
   if (!brief) return null;
   return {
+    clientId: folder.onboarding_client_id,
     description: brief.content ?? "",
     uploads: files.filter((f) => f.s3_key?.startsWith(uploadPrefix(id))).map((f) => ({ id: f._id, name: f.name, contentType: uploadType(f.name) })),
+  };
+}
+
+// Moving the review replaces its booking and can change the assigned Guide.
+// Follow the project and its original client, independent of project ownership.
+export async function guideOnboarding(project: VaultFolder, viewer: Human) {
+  const intake = await readOnboarding(project);
+  if (!intake) return null;
+  const now = new Date();
+  const [client, bookings] = await Promise.all([
+    getHumanById(intake.clientId),
+    project.organization_id
+      ? listUpcomingBookings({ organizationId: project.organization_id, projectId: project._id, from: now })
+      : [],
+  ]);
+  const review = bookings.find(b => b.kind === "public" && b.booked_by_id === intake.clientId);
+  return {
+    description: intake.description,
+    uploads: intake.uploads,
+    client: client ? { name: displayName(client), email: client.email } : null,
+    review: review ? {
+      id: review._id,
+      startsAt: review.starts_at,
+      when: meetingTime(review.starts_at, viewer.timezone),
+      minutes: review.minutes,
+      location: review.location,
+      clientName: client ? displayName(client) : null,
+      canCancel: cancelRefusal(review, viewer, now) === null,
+    } : null,
   };
 }
 

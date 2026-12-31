@@ -21,6 +21,7 @@
   max-height: calc(100dvh - 100px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22);
 }
+.n03-backpack[data-n03-backpack="open"][data-has-review] { width: min(384px, calc(100vw - 32px)); }
 @media (prefers-reduced-motion: no-preference) {
   .n03-backpack[data-n03-backpack="open"] { animation: n03-backpack-open 160ms ease-out; }
 }
@@ -41,7 +42,13 @@
 }
 .n03-backpack__head { flex: none; border-bottom: 1px solid var(--color-surface-border); }
 .n03-backpack__head span { margin-left: auto; display: inline-flex; color: var(--color-text-subtle); }
-.n03-backpack__row { padding: 12px 24px 16px 16px; }
+.n03-backpack__row { padding: 12px 24px 16px 16px; text-align: left; }
+.n03-backpack__row > span { min-width: 0; }
+.n03-backpack__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n03-backpack__client { overflow-wrap: anywhere; }
+@media (min-width: 641px) {
+  .n03-backpack-room--onboarding { padding-bottom: 224px; }
+}
 .n03-backpack__head:hover, .n03-backpack__row:hover { background: var(--color-surface-inset); }
 .n03-backpack__head:focus-visible, .n03-backpack__row:focus-visible {
   outline: 2px solid var(--color-text-brand); outline-offset: -2px;

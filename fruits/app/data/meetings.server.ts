@@ -56,7 +56,7 @@ export type MeetingView = {
 const GONE_NAME = "Someone no longer here";
 
 /** Why `viewer` can't cancel this meeting, or `null` when they can. */
-function cancelRefusal(booking: Booking, viewer: Human, now: Date): string | null {
+export function cancelRefusal(booking: Booking, viewer: Human, now: Date): string | null {
   if (isStaff(viewer) || booking.guide_id === viewer._id) return null;
   if (booking.booked_by_id !== viewer._id) return "Only someone in a meeting, or an admin, can cancel it.";
   return hasStarted(booking, now) ? "That meeting has already started." : null;

@@ -10,6 +10,7 @@ import { addCamp, applyProjectN03Shape, loadProjectN03 } from "robustness-core/d
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import {
   clientOnboarding,
+  guideOnboarding,
   onboardingFileUrl,
   readOnboarding,
   startOnboarding,
@@ -38,7 +39,7 @@ vi.mock("robustness-core/data/organizations.server", async (original) => ({
 }));
 vi.mock("robustness-core/data/humans.server", async (original) => ({
   ...(await original<typeof import("robustness-core/data/humans.server")>()),
-  getHumanById: async (id: string) => ({ _id: id }),
+  getHumanById: async (id: string) => ({ _id: id, name: "Pat Green", email: "pat@example.org", role: "user" }),
 }));
 vi.mock("robustness-core/data/vault.server", async (original) => ({
   ...(await original<typeof import("robustness-core/data/vault.server")>()),
@@ -80,7 +81,7 @@ describe.skipIf(!binary)("project onboarding on disposable SurrealDB", () => {
     await db.query(`DEFINE TABLE vault_folders SCHEMALESS; DEFINE TABLE file_refs SCHEMALESS; DEFINE TABLE bookings SCHEMALESS;
       CREATE vault_folders:projects SET human_id = 'guide', vault_root_key = 'projects', parent_folder_id = NULL;
       CREATE bookings:one SET booked_by_id = 'pat', guide_id = 'guide', organization_id = 'org', scheduler_id = 'intro',
-        kind = 'public', status = 'scheduled', starts_at = '2099-01-01T00:00:00.000Z', project_id = NULL;`);
+        kind = 'public', minutes = 30, status = 'scheduled', starts_at = '2099-01-01T00:00:00.000Z', ends_at = '2099-01-01T00:30:00.000Z', project_id = NULL;`);
   });
   afterAll(async () => {
     await db.close();
@@ -148,7 +149,23 @@ describe.skipIf(!binary)("project onboarding on disposable SurrealDB", () => {
     brief.set("description", markdown);
     expect(await (await post(brief)).json()).toEqual({ saved: true });
     expect((await clientOnboarding(client, "one"))?.intake.description).toBe(markdown);
+    const viewer = { _id: "guide", timezone: "America/Phoenix", role: "Human" } as Human;
+    const review = async () => (await guideOnboarding(context.project, viewer))?.review;
+    expect(await review()).toMatchObject({
+      id: "one", minutes: 30, clientName: "Pat Green", canCancel: true,
+      startsAt: "2099-01-01T00:00:00.000Z",
+      when: "Wednesday, December 31 at 5:00 PM MST",
+    });
     await db.query("UPDATE bookings:one SET status = 'cancelled'");
+    expect(await review()).toBeNull();
+    expect((await guideOnboarding(context.project, viewer))?.client).toEqual({
+      name: "Pat Green", email: "pat@example.org",
+    });
+    await db.query(`CREATE bookings:moved SET project_id = $project, organization_id = 'org', kind = 'public',
+      booked_by_id = 'pat', guide_id = 'another', status = 'scheduled',
+      starts_at = '2099-01-02T17:00:00.000Z', ends_at = '2099-01-02T17:30:00.000Z'`, { project: context.project._id });
+    expect((await review())?.canCancel).toBe(false);
+    expect((await review())?.when).toBe("Friday, January 2 at 10:00 AM MST");
     expect(await clientOnboarding(client, "one")).toBeNull();
     expect((await preview(photo.fileId)).status).toBe(404);
     expect((await post(brief)).status).toBe(404);

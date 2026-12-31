@@ -61,6 +61,7 @@ export function savesSheet(press: KeyPress): boolean {
 export function PlaceContent({
   placeId,
   summary,
+  firstCard,
   cards,
   canEdit,
   newCardAsk = 0,
@@ -71,6 +72,8 @@ export function PlaceContent({
   /** What the place's `camp.md` or `quest.md` says; empty when it says
    * nothing, or isn't there. */
   summary: string;
+  /** The Guide's read-only onboarding card precedes the numbered cards in Camp 0. */
+  firstCard?: ReactNode;
   cards: CardDocument[];
   canEdit: boolean;
   /** How many times a new card has been asked for on this page. */
@@ -116,8 +119,9 @@ export function PlaceContent({
         data-n03-summary
       />
 
+      {firstCard}
       {cards.length === 0 ? (
-        !adding && (
+        !firstCard && !adding && (
           <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
             No cards here yet.
           </p>
@@ -185,7 +189,10 @@ function SheetFrame({
 
 /** Use the project card layout, keeping client markdown and downloads
  * restricted to the onboarding document and its verified uploads. */
-export function OnboardingCard({ description, uploads }: { description: string; uploads: OnboardingUpload[] }) {
+export function OnboardingCard({ description, uploads }: {
+  description: string;
+  uploads: OnboardingUpload[];
+}) {
   return (
     <SheetFrame label="Project onboarding" data-n03-onboarding>
       {!description.trim() && (

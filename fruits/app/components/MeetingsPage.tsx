@@ -18,9 +18,11 @@ const subtle = { color: semanticColors.textSubtle };
 const plain = sprinkles({ m: 0 });
 const link = { color: semanticColors.textBrand };
 
+const isJoinLink = (location: string) => /^https?:\/\/\S+$/.test(location);
+
 /** A place to join: a link when it is one, the words when it isn't. */
 function Where({ location, compact }: { location: string; compact: boolean }) {
-  if (!/^https?:\/\/\S+$/.test(location)) return <>{location}</>;
+  if (!isJoinLink(location)) return <>{location}</>;
   return (
     <a href={location} target="_blank" rel="noreferrer" style={{ ...link, textDecoration: "underline" }}>
       {compact ? "Join meeting" : location}
@@ -28,16 +30,30 @@ function Where({ location, compact }: { location: string; compact: boolean }) {
   );
 }
 
+export type ReviewMeeting = Pick<MyMeeting, "id" | "when" | "minutes" | "location" | "canCancel"> & {
+  startsAt: string;
+  clientName: string | null;
+};
+
 /** One meeting, with what can still be done about it. */
-export function MeetingCard({ meeting }: { meeting: MyMeeting }) {
+export function MeetingCard({ meeting }: { meeting: MyMeeting | ReviewMeeting }) {
   const fetcher = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
   const error = fetcher.data && !fetcher.data.ok ? fetcher.data.error : null;
-  const compact = meeting.canResumeOnboarding;
-  const controls = (meeting.changeHref || meeting.canCancel) && (
+  const review = "startsAt" in meeting;
+  const compact = review || meeting.canResumeOnboarding;
+  const changeHref = review ? null : meeting.changeHref;
+  const participant = review ? meeting.clientName : meeting.guideName;
+  const joinHref = review && meeting.location && isJoinLink(meeting.location) ? meeting.location : null;
+  const controls = (joinHref || changeHref || meeting.canCancel) && (
     <Cluster gap={compact ? 2 : 4} align="center" className={compact ? undefined : sprinkles({ mt: 2 })}>
-      {meeting.changeHref && (
-        <a href={meeting.changeHref} className={button({ variant: "secondary", size: "compact" })} style={{ textDecoration: "none" }}>
+      {joinHref && (
+        <a href={joinHref} target="_blank" rel="noreferrer" className={button({ variant: "secondary", size: "compact" })} style={{ textDecoration: "none" }}>
+          Join meeting
+        </a>
+      )}
+      {changeHref && (
+        <a href={changeHref} className={button({ variant: "secondary", size: "compact" })} style={{ textDecoration: "none" }}>
           Change time
         </a>
       )}
@@ -46,7 +62,10 @@ export function MeetingCard({ meeting }: { meeting: MyMeeting }) {
           action="/meetings"
           method="post"
           onSubmit={(e) => {
-            if (!window.confirm(`Cancel your meeting on ${meeting.when}? ${meeting.guideName} will be emailed.`)) e.preventDefault();
+            const message = review
+              ? `Cancel the meeting on ${meeting.when}? This closes the client's access to onboarding.`
+              : `Cancel your meeting on ${meeting.when}? ${meeting.guideName} will be emailed.`;
+            if (!window.confirm(message)) e.preventDefault();
           }}
         >
           <input type="hidden" name="intent" value="cancel" />
@@ -70,10 +89,12 @@ export function MeetingCard({ meeting }: { meeting: MyMeeting }) {
       <Surface className={sprinkles({ px: 4, py: 3 })}>
         <Cluster gap={2} className={sprinkles({ justifyContent: "space-between" })}>
           <Stack gap={1} className={textSize.sm} style={{ flex: "1 1 18rem", overflowWrap: "anywhere" }}>
-            <h2 className={`${textSize.sm} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>{meeting.when}</h2>
+            <h2 className={`${textSize.sm} ${sprinkles({ fontWeight: "bold", m: 0 })}`}>
+              {review ? <time dateTime={meeting.startsAt} style={{ display: "block", textWrap: "balance" }}>{meeting.when}</time> : meeting.when}
+            </h2>
             <span style={subtle}>
-              {durationLabel(meeting.minutes)} with {meeting.guideName}
-              {meeting.location && <> · <Where location={meeting.location} compact /></>}
+              {durationLabel(meeting.minutes)}{participant && ` with ${participant}`}
+              {meeting.location && !joinHref && <> · <Where location={meeting.location} compact /></>}
             </span>
           </Stack>
           {controls}
