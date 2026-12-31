@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import OxEditor from "../OxEditor";
-import OxRenderer from "../OxRenderer";
+import OxRenderer, { OxTreeRenderer } from "../OxRenderer";
+import { onboardingSections, type OnboardingUpload } from "../../data/onboardingDocument";
+import { link } from "stamps/link.css";
 import { NOPAL_DIRECTIVES } from "../../oxmarkdown/nopalDirectives";
 import { Cluster } from "stamps/Cluster";
 import { Stack } from "stamps/Stack";
@@ -59,6 +61,7 @@ export function savesSheet(press: KeyPress): boolean {
 export function PlaceContent({
   placeId,
   summary,
+  firstCard,
   cards,
   canEdit,
   newCardAsk = 0,
@@ -69,6 +72,8 @@ export function PlaceContent({
   /** What the place's `camp.md` or `quest.md` says; empty when it says
    * nothing, or isn't there. */
   summary: string;
+  /** The Guide's read-only onboarding card precedes the numbered cards in Camp 0. */
+  firstCard?: ReactNode;
   cards: CardDocument[];
   canEdit: boolean;
   /** How many times a new card has been asked for on this page. */
@@ -114,8 +119,9 @@ export function PlaceContent({
         data-n03-summary
       />
 
+      {firstCard}
       {cards.length === 0 ? (
-        !adding && (
+        !firstCard && !adding && (
           <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`} data-n03-no-cards>
             No cards here yet.
           </p>
@@ -160,6 +166,75 @@ export function PlaceContent({
   );
 }
 
+function SheetFrame({
+  label,
+  actions,
+  children,
+  ...rest
+}: {
+  label: string;
+  actions?: ReactNode;
+  children: ReactNode;
+} & Record<`data-${string}`, string | boolean>) {
+  return (
+    <Surface className="n03-sheet" {...rest}>
+      <div className="n03-sheet__head">
+        <span className={`${textSize.xs} n03-sheet__quiet`}>{label}</span>
+        {actions}
+      </div>
+      {children}
+    </Surface>
+  );
+}
+
+/** Use the project card layout, keeping client markdown and downloads
+ * restricted to the onboarding document and its verified uploads. */
+export function OnboardingCard({ description, uploads }: {
+  description: string;
+  uploads: OnboardingUpload[];
+}) {
+  return (
+    <SheetFrame label="Project onboarding" data-n03-onboarding>
+      {!description.trim() && (
+        <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`}>No description yet.</p>
+      )}
+      {onboardingSections(description, uploads).map((section, index) => {
+        if ("doc" in section) return (
+          <div key={index} className="ox-content ox-tokens" style={{ overflowWrap: "anywhere" }}>
+            <div className="ox-dot-grid">
+              <OxTreeRenderer doc={section.doc} directives={NOPAL_DIRECTIVES} />
+            </div>
+          </div>
+        );
+        const { file, caption } = section;
+        const src = `?onboardingFile=${encodeURIComponent(file.id)}&preview=1`;
+        const style = { display: "block", maxWidth: "100%", height: "auto" };
+        return (
+          <figure key={file.id + index} className={sprinkles({ mx: 0, my: 3 })}>
+            {file.contentType?.startsWith("video/") ? (
+              <video src={src} controls playsInline preload="metadata" aria-label={file.name} style={style} />
+            ) : (
+              <a href={src} target="_blank" rel="noopener noreferrer">
+                <img src={src} alt={file.name} loading="lazy" style={style} />
+              </a>
+            )}
+            {caption && <figcaption className={`n03-sheet__actions ${textSize.sm} ${sprinkles({ mt: 2 })}`} style={{ overflowWrap: "anywhere" }}>{caption}</figcaption>}
+          </figure>
+        );
+      })}
+      {uploads.length > 0 && (
+        <Stack gap={2} className={`n03-sheet__actions ${textSize.sm} ${sprinkles({ mt: 3 })}`}>
+          {uploads.map(file => (
+            <a key={file.id} className={link} href={`?onboardingFile=${encodeURIComponent(file.id)}`} style={{ overflowWrap: "anywhere" }}>
+              {file.name}
+            </a>
+          ))}
+        </Stack>
+      )}
+    </SheetFrame>
+  );
+}
+
 /** One document on a sheet: read as it is rendered, or, while it is being
  * edited, written in the editor with Save and Cancel under it. */
 function Sheet({
@@ -200,25 +275,22 @@ function Sheet({
   else if (body.trim()) content = <OxRenderer markdown={body} directives={NOPAL_DIRECTIVES} />;
   else content = <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-sheet__quiet`}>{empty}</p>;
 
+  const actions = canEdit && !editing && (
+    <Cluster gap={3}>
+      <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onEdit} disabled={busy}>
+        Edit
+      </button>
+      {onDelete && (
+        <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onDelete} disabled={busy}>
+          Delete
+        </button>
+      )}
+    </Cluster>
+  );
   return (
-    <Surface className="n03-sheet" {...rest}>
-      <div className="n03-sheet__head">
-        <span className={`${textSize.xs} n03-sheet__quiet`}>{label}</span>
-        {canEdit && !editing && (
-          <Cluster gap={3}>
-            <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onEdit} disabled={busy}>
-              Edit
-            </button>
-            {onDelete && (
-              <button type="button" className={`${button({ variant: "quiet" })} ${textSize.xs}`} onClick={onDelete} disabled={busy}>
-                Delete
-              </button>
-            )}
-          </Cluster>
-        )}
-      </div>
+    <SheetFrame label={label} actions={actions} {...rest}>
       {content}
-    </Surface>
+    </SheetFrame>
   );
 }
 

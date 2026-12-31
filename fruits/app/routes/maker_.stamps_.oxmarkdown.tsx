@@ -32,6 +32,7 @@ import { getUser } from "../modules/auth/auth.server";
 import { AppLayout } from "../components/AppLayout";
 import OxRenderer from "../components/OxRenderer";
 import OxEditor from "../components/OxEditor";
+import { DayContainer } from "../components/DailyLogDay";
 import type { DirectiveRegistry } from "../oxmarkdown/directiveRegistry";
 import type { MentionItem, MentionSearch } from "oxmarkdown-core";
 import { surfaceBase } from "stamps/surface.css";
@@ -1232,14 +1233,26 @@ export default function OxMarkdownStyles() {
             silently dropped.
           </p>
           <Label>OxEditor (mode="editing")</Label>
-          <div className={`${surfaceBase} p-4 mb-3`}>
+          <p className={textSize.sm}>
+            For a standalone editor, <code>marginBottom={"{0}"}</code> removes the space between Daily Log entries.
+            <code> addFileHint</code> puts guidance beside the attachment button.
+            Use <code>writingPrompts</code> to offer questions that add a heading and put the cursor below it.
+          </p>
+          <DayContainer marginBottom={0}>
             <OxEditor
               mode="editing"
               markdown={editingMarkdown}
               onChange={setEditingMarkdown}
               directives={DEMO_DIRECTIVES}
+              allowFileAttachments
+              showAddFileLink
+              addFileHint="Preview only. Files aren’t uploaded."
+              writingPrompts={[
+                { question: "Where is the project?", heading: "Project Location" },
+                { question: "How do we get there?", heading: "Directions", level: "h3" },
+              ]}
             />
-          </div>
+          </DayContainer>
           <Label>Resulting markdown (re-serialized on every content change)</Label>
           <pre
             className="text-xs font-mono p-3 rounded"

@@ -98,6 +98,7 @@ import OxTogglePlugin from "../oxmarkdown/OxTogglePlugin";
 import { OxToggleNode, OxToggleSummaryNode } from "../oxmarkdown/OxToggleNode";
 import FileDirectiveArrowPlugin from "../oxmarkdown/FileDirectiveArrowPlugin";
 import NestedEditorBlurPlugin from "../oxmarkdown/NestedEditorBlurPlugin";
+import WritingPromptsPlugin, { type WritingPrompt } from "../oxmarkdown/WritingPromptsPlugin";
 import AddFileLinkPlugin from "../oxmarkdown/AddFileLinkPlugin";
 import DictateButtonPlugin, { PROVISIONAL_TAG } from "../oxmarkdown/DictateButtonPlugin";
 import { DictationContext, type DictationStarter, type DictationTarget } from "../oxmarkdown/dictation";
@@ -157,6 +158,10 @@ export interface OxEditorProps {
    * `allowFileAttachments`; on for cards, off for plain prose (which
    * still gets `/files`, just not the persistent link). */
   showAddFileLink?: boolean;
+  /** Short, visible guidance beside the persistent attachment button. */
+  addFileHint?: string;
+  /** Optional questions that insert ordinary headings at the cursor in editing mode. */
+  writingPrompts?: readonly WritingPrompt[];
   /** Uploads a picked file to real storage before it's attached — see
    * `oxmarkdown/fileDirective.ts`'s `UploadFileFn`. Threaded through to
    * both the `/files` slash command and the persistent "add file" link.
@@ -311,6 +316,8 @@ function OxEditingSurface({
   groupId,
   allowFileAttachments,
   showAddFileLink,
+  addFileHint,
+  writingPrompts,
   onUploadFile,
   dictation,
   dictationTarget,
@@ -374,6 +381,7 @@ function OxEditingSurface({
           <OxEditorContext.Provider value={OxEditor}>
           <DictationProvider value={dictation}>
             <LexicalComposer initialConfig={initialConfig}>
+              {!!writingPrompts?.length && <WritingPromptsPlugin prompts={writingPrompts} />}
               <div
                 style={
                   {
@@ -428,7 +436,7 @@ function OxEditingSurface({
               <MinRowsPlugin minRows={minRows} />
               <LeadingBlockGuardPlugin />
               {allowFileAttachments && showAddFileLink && (
-                <AddFileLinkPlugin onUploadFile={onUploadFile} />
+                <AddFileLinkPlugin onUploadFile={onUploadFile} hint={addFileHint} />
               )}
               {allowFileAttachments && <DictateButtonPlugin target={dictationTarget ?? NO_TARGET} />}
             </LexicalComposer>

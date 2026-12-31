@@ -218,6 +218,24 @@ export const CardResolverContext = createContext<CardResolver | undefined>(undef
  * upload path. */
 export const UploadFileContext = createContext<UploadFileFn | undefined>(undefined);
 
+// A scoped editor resolves attachments against its own upload list. An
+// unknown id must never fall through to Vault, even in a nested editor.
+export const FilePreviewContext = createContext<((id: string) => { src: string; thumb: string; contentType: string } | undefined) | null>(null);
+
+function useFilePreview(fileId?: string, contentType?: string) {
+  const resolvePreview = useContext(FilePreviewContext);
+  const scoped = fileId && resolvePreview ? resolvePreview(fileId) : undefined;
+  const type = fileId && resolvePreview ? scoped?.contentType : contentType;
+  const isImage = !!type?.startsWith("image/");
+  const isVideo = !!type?.startsWith("video/");
+  const original = resolvePreview ? scoped?.src : fileId ? `/api/vault/view/${fileId}` : undefined;
+  const remoteSrc = !original ? undefined
+    : isImage ? scoped?.thumb ?? renditionUrl(original, "thumb")
+    : isVideo && !scoped ? renditionUrl(original, "poster")
+    : undefined;
+  return { original, remoteSrc, isImage, isVideo, scoped, vaultLinks: !resolvePreview };
+}
+
 /** A plain value a `form-id`/`select-group`/`field`-style attribute can
  * write into and read back out -- see `websiteForms.tsx`'s `BoxDirective`/
  * `WebsiteFormButton`. */
@@ -1605,8 +1623,7 @@ export function FileDirectiveLayout({
   caption: ReactNode;
   onRemove?: () => void;
 }) {
-  const isImage = !!contentType?.startsWith("image/");
-  const isVideo = !!contentType?.startsWith("video/");
+  const { original, remoteSrc, isImage, isVideo, scoped, vaultLinks } = useFilePreview(fileId, contentType);
   // The modal owns its own "is it open" state right here rather than in
   // either caller (`FileDirectiveStatic`/`OxDirectiveDecorator`) — both
   // paths get the zoom behavior for free this way, with zero per-caller
@@ -1619,13 +1636,6 @@ export function FileDirectiveLayout({
   // typing cursor mid-caption resets), an acceptable trade-off for reusing
   // the one real editor instance instead of running two.
   const [zoomed, setZoomed] = useState(false);
-  const remoteSrc = !fileId
-    ? undefined
-    : isImage
-      ? renditionUrl(`/api/vault/view/${fileId}`, "thumb")
-      : isVideo
-        ? renditionUrl(`/api/vault/view/${fileId}`, "poster")
-        : undefined;
   const preloadedRemoteSrc = usePreloadableRemoteSrc(remoteSrc);
   useEffect(() => {
     if (preloadedRemoteSrc) onLocalPreviewConsumed?.();
@@ -1640,7 +1650,7 @@ export function FileDirectiveLayout({
   const preview = useLoadFailed(displaySrc);
   const isMediaKind = isImage || isVideo;
   const showRealImage = isImage && !!fileId && !!preloadedRemoteSrc && !preview.failed;
-  const showVideoTile = isVideo && !!fileId && !!displaySrc && !preview.failed;
+  const showVideoTile = isVideo && !!original && (!!scoped || (!!displaySrc && !preview.failed));
   // Confirmed broken (e.g. HEIC this browser can't decode at all, neither
   // the local pick nor the server's own original-as-fallback) — the only
   // case a photo/video still falls through to the generic file row below.
@@ -1712,13 +1722,16 @@ export function FileDirectiveLayout({
         // gallery video embed for where that already exists).
         <a
           className="ox-file-thumb ox-file-tile ox-file-tile--media"
-          href={`/api/vault/view/${fileId}`}
+          href={original}
           target="_blank"
           rel="noopener noreferrer"
           title={`Open ${name}`}
           draggable={false}
         >
-          <img ref={preview.ref} onError={preview.onError} className="ox-file-tile-media" src={displaySrc} alt={name} draggable={false} />
+          {scoped ? (
+            <video className="ox-file-tile-media" src={original} muted playsInline preload="metadata" aria-label={name}
+              onLoadedData={onLocalPreviewConsumed} />
+          ) : <img ref={preview.ref} onError={preview.onError} className="ox-file-tile-media" src={displaySrc} alt={name} draggable={false} />}
           <span className="ox-file-tile-play" aria-hidden="true">
             <PlayGlyph />
           </span>
@@ -1759,7 +1772,7 @@ export function FileDirectiveLayout({
         >
           {uploadError ? <span className="ox-file-tile-kind">failed</span> : !fileId ? <UploadProgressBar fraction={uploadProgress} /> : null}
         </div>
-      ) : fileId ? (
+      ) : fileId && vaultLinks ? (
         // Uploaded, but not a picture (a PDF, a spreadsheet), or a
         // photo/video this browser couldn't draw at all (e.g. HEIC on
         // Chrome) — the compact row, opening the original.
@@ -1822,10 +1835,10 @@ export function FileDirectiveLayout({
           </CircleButton>
         </div>
       )}
-      {zoomed && showRealImage && fileId && (
+      {zoomed && showRealImage && original && (
         <FileImageModal
           name={name}
-          fileId={fileId}
+          src={original}
           caption={caption}
           onClose={() => setZoomed(false)}
         />
@@ -1856,12 +1869,12 @@ export function FileDirectiveLayout({
  */
 function FileImageModal({
   name,
-  fileId,
+  src,
   caption,
   onClose,
 }: {
   name: string;
-  fileId: string;
+  src: string;
   caption: ReactNode;
   onClose: () => void;
 }) {
@@ -1914,7 +1927,7 @@ function FileImageModal({
         <div className="ox-file-modal-image-area">
           <img
             ref={imgRef}
-            src={`/api/vault/view/${fileId}`}
+            src={src}
             alt={name}
             className={`ox-file-modal-image${zoomedIn ? " ox-file-modal-image--full" : ""}`}
             onLoad={checkZoomable}
@@ -1973,7 +1986,8 @@ function FilePhotoGrid({
 
 function FilePhotoTile({ name, fileId, caption }: { name: string; fileId?: string; caption: ReactNode }) {
   const [zoomed, setZoomed] = useState(false);
-  const src = fileId ? renditionUrl(`/api/vault/view/${fileId}`, "thumb") : undefined;
+  const { original, remoteSrc, isImage } = useFilePreview(fileId, "image/jpeg");
+  const src = isImage ? remoteSrc : undefined;
   const load = useLoadFailed(src);
   return (
     <figure className="ox-gallery-item" contentEditable={false}>
@@ -2000,7 +2014,7 @@ function FilePhotoTile({ name, fileId, caption }: { name: string; fileId?: strin
         />
       )}
       {caption && !zoomed && <figcaption>{caption}</figcaption>}
-      {zoomed && fileId && <FileImageModal name={name} fileId={fileId} caption={caption} onClose={() => setZoomed(false)} />}
+      {zoomed && original && <FileImageModal name={name} src={original} caption={caption} onClose={() => setZoomed(false)} />}
     </figure>
   );
 }

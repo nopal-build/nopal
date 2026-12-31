@@ -61,6 +61,7 @@ import {
   knownTimeZone,
   schedulerOffer,
 } from "../data/schedulerBooking.server";
+import { beginSetup, setupOffer } from "../data/bookingSetup.server";
 import { AuthShell } from "../components/AuthShell";
 import { button } from "stamps/button.css";
 import { Checkbox } from "stamps/Checkbox";
@@ -77,6 +78,12 @@ import { colors, semanticColors } from "stamps/tokens";
 // What the page shows times in until the visitor's own zone is known (and
 // when no Guide on the scheduler has set one): the Profile page's default.
 const FALLBACK_TIME_ZONE = "America/Chicago";
+
+const setupLabels = {
+  open: "Set up your project",
+  login: "Log in to set up your project",
+  switch: "Switch accounts to set up your project",
+};
 
 const subtle = { color: semanticColors.textSubtle };
 const plain = sprinkles({ m: 0 });
@@ -112,7 +119,7 @@ async function schedulerFor(request: Request, schedulerId: string | undefined) {
       booking.booked_by_id === by._id &&
       booking.scheduler_id === found.scheduler.id &&
       Date.parse(booking.starts_at) > Date.now();
-    if (!booking || !theirs) throw redirect("/meetings");
+    if (!booking || !theirs) throw redirect(isPotentialClient(by) ? "/onboarding" : "/meetings");
     changing = { booking, by };
   }
 
@@ -151,21 +158,30 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       : [{ name: null as string | null, guideId: null as string | null, own: false, slots: combinedSlots(offer.guides.map((g) => g.slots)) }],
     // What a signed-in visitor can say the meeting is about.
     projects: user ? await bookableProjects(user) : [],
+    meetingsHref: visitor && isPotentialClient(visitor) ? "/onboarding" : "/meetings",
     // On a public page, the signed-in visitor's own name and address, for the form to start with.
     visitor: visitor ? { name: displayName(visitor), email: visitor.email } : null,
     // The meeting being moved, if one is: theirs, so they know all of this already.
-    changing: changing ? { start: changing.booking.starts_at, minutes: changing.booking.minutes } : null,
+    changing: changing ? {
+      start: changing.booking.starts_at,
+      minutes: changing.booking.minutes,
+      back: isPotentialClient(changing.by) ? `/onboarding?meeting=${encodeURIComponent(changing.booking._id)}` : "/meetings",
+    } : null,
   };
 }
 
 type ActionResult =
-  | { ok: true; booked: { start: string; minutes: number; with: string | null; location: string | null } }
+  | { ok: true; booked: { start: string; minutes: number; with: string | null; location: string | null; setup: ReturnType<typeof setupOffer> } }
   | { ok: false; error: string };
 
 export async function action({ request, params }: ActionFunctionArgs): Promise<ActionResult> {
-  const { found, user, changing } = await schedulerFor(request, params.schedulerId);
+  const { found, user, changing, visitor } = await schedulerFor(request, params.schedulerId);
   const form = await request.formData();
   const field = (name: string) => String(form.get(name) ?? "");
+  if (field("intent") === "setup") {
+    if (changing) return { ok: false, error: "Open Your meetings to continue." };
+    return { ok: false, error: await beginSetup(request, found, visitor, form) };
+  }
   const asked = {
     start: field("start"),
     minutes: Number(field("minutes")),
@@ -190,7 +206,10 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<A
   if (!answer.ok) return answer;
   // A moved meeting is shown where their meetings are. (This page couldn't
   // show it: the meeting in `?change=` is no longer one to change.)
-  if (changing) throw redirect("/meetings?moved=1");
+  if (changing) {
+    if (isPotentialClient(changing.by)) throw redirect(`/onboarding?meeting=${encodeURIComponent(answer.booking._id)}&moved=1`);
+    throw redirect("/meetings?moved=1");
+  }
 
   // The whole of what leaves the server. Someone signed in is told who
   // the meeting is with and where to join; a public booking is told
@@ -198,6 +217,7 @@ export async function action({ request, params }: ActionFunctionArgs): Promise<A
   return {
     ok: true,
     booked: {
+      setup: setupOffer(found, answer.booking, visitor),
       start: answer.booking.starts_at,
       minutes: answer.booking.minutes,
       with: user ? answer.guideName : null,
@@ -398,9 +418,11 @@ export default function SchedulerPage() {
     lists,
     projects,
     visitor,
+    meetingsHref,
     changing,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
+  const setup = useFetcher<typeof action>();
   const pending = fetcher.state !== "idle";
   const booked = fetcher.data?.ok ? fetcher.data.booked : null;
   // A refusal is about the try it answered: picking a time, or opening or
@@ -490,11 +512,30 @@ export default function SchedulerPage() {
               )}
               {/* A public page shows neither who nor where: the email is where they are. */}
               <p className={`${textSize.sm} ${plain}`}>We've emailed you the details and a calendar file.</p>
+              {booked.setup && (
+                <setup.Form method="post">
+                  <input type="hidden" name="intent" value="setup" />
+                  <input type="hidden" name="meeting" value={booked.setup.meeting} />
+                  <input type="hidden" name="mode" value={booked.setup.mode} />
+                  <input type="hidden" name="email" value={email} />
+                  <Stack gap={2}>
+                    {booked.setup.mode === "switch" && (
+                      <span>Continuing signs you out and sends a login code to the email you booked with.</span>
+                    )}
+                    <div>
+                      <button type="submit" className={button({})} disabled={setup.state !== "idle"}>
+                        {setup.state === "idle" ? setupLabels[booked.setup.mode] : "Continuing…"}
+                      </button>
+                    </div>
+                    {setup.data && !setup.data.ok && <span role="alert">{setup.data.error}</span>}
+                  </Stack>
+                </setup.Form>
+              )}
               {/* Someone signed in has a page that lists it. */}
-              {(visitor || visibility === "private") && (
+              {(visitor || visibility === "private") && booked.setup?.mode !== "open" && (
                 <p className={`${textSize.sm} ${plain}`}>
-                  <a href="/meetings" style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
-                    Your meetings
+                  <a href={meetingsHref} style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
+                    {meetingsHref === "/onboarding" ? "Back to onboarding" : "Your meetings"}
                   </a>
                 </p>
               )}
@@ -691,7 +732,7 @@ export default function SchedulerPage() {
             <p className={`${textSize.sm} ${plain}`}>
               You are changing your meeting on <strong>{format.long(changing.start)}</strong>, {durationLabel(changing.minutes)}. Pick a new
               time below, or{" "}
-              <a href="/meetings" style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
+              <a href={changing.back} style={{ color: semanticColors.textBrand, textDecoration: "underline" }}>
                 keep it as it is
               </a>
               .

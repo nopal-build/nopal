@@ -58,8 +58,9 @@ import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
+import { guideOnboarding, readOnboarding, onboardingFileUrl } from "../data/projectOnboarding.server";
 import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
-import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
+import { OnboardingCard, PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { EditCamps } from "../components/project-n03/EditCamps";
 import { PlaceHeader } from "../components/project-n03/PlaceTools";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
@@ -79,8 +80,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!user) return redirect("/login");
   const { folder, role } = await openProjectN03(params.folderId, user._id);
 
-  const { project: map, content, kanbanGarden } = await loadProjectN03(folder);
   const asked = new URL(request.url).searchParams;
+  const download = asked.get("onboardingFile");
+  if (download) {
+    const url = role.guiding && await onboardingFileUrl(
+      { project: folder, intake: await readOnboarding(folder) }, download, asked.has("preview") ? "preview" : "download",
+    );
+    if (!url) throw data("Not found", { status: 404 });
+    return redirect(url, { headers: { "Cache-Control": "private, no-store" } });
+  }
+  const { project: map, content, kanbanGarden } = await loadProjectN03(folder);
   const wanted = asked.get("quest") ?? asked.get("camp");
   const opening = openingCamp(map);
   const place = (wanted ? findPlace(map, wanted) : null) ?? (opening ? { camp: opening, sideQuest: null } : null);
@@ -96,6 +105,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
     project: { id: folder._id, name: folder.name },
+    onboarding: role.guiding ? await guideOnboarding(folder, user) : null,
     map,
     selected: place ? { campId: place.camp.id, sideQuestId: place.sideQuest?.id ?? null } : null,
     summary: at?.about ? documentBody(content.get(at.about) ?? null) : "",
@@ -234,7 +244,7 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+  const { project, onboarding, map, plan, selected, summary, cards, canEdit, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
@@ -250,6 +260,7 @@ export default function ProjectN03() {
   const ledTo = sideQuest?.ledTo ? (map.camps.find((c) => c.id === sideQuest.ledTo)?.number ?? null) : null;
   const placeId = sideQuest?.id ?? camp?.id ?? null;
   const next = camp && !sideQuest ? map.camps[map.camps.indexOf(camp) + 1] : null;
+  const onboardingCard = onboarding && <OnboardingCard description={onboarding.description} uploads={onboarding.uploads} />;
   // The action bar is for a place and someone who can write on it.
   const hasActions = !planning && canEdit && placeId !== null;
   // The page reads the project again once it is added, and the way to
@@ -266,7 +277,7 @@ export default function ProjectN03() {
         {planning ? (
           <EditCamps project={map} name={project.name} initialId={camp?.id} {...plan} onClose={() => setPlanningId(null)} />
         ) : (
-          <Stack gap={6} className={`${sprinkles({ mb: 8 })} n03-backpack-room${hasActions ? " n03-backpack-room--actions" : ""}`}>
+          <Stack gap={6} className={`${sprinkles({ mb: 8 })} n03-backpack-room${onboarding ? " n03-backpack-room--onboarding" : ""}${hasActions ? " n03-backpack-room--actions" : ""}`}>
             <div
               className={sprinkles({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, flexWrap: "wrap" })}
             >
@@ -314,6 +325,7 @@ export default function ProjectN03() {
                     key={`content-${placeId}`}
                     placeId={placeId}
                     summary={summary}
+                    firstCard={place.camp.number === 0 && !place.sideQuest ? onboardingCard : null}
                     cards={cards}
                     canEdit={canEdit}
                     newCardAsk={newCardAsk}
@@ -327,12 +339,18 @@ export default function ProjectN03() {
                 </Stack>
               )}
             </div>
+            {map.camps.length === 0 && onboardingCard}
           </Stack>
         )}
       </CenterContent>
       <div hidden={planning} className="n03-project-tools">
         {hasActions && <ActionBar onNew={() => setNewCardAsk((asked) => asked + 1)} />}
-        <Backpack canConfigure={canConfigureBackpack} garden={garden} />
+        <Backpack
+          canConfigure={canConfigureBackpack}
+          garden={garden}
+          review={onboarding?.review}
+          client={onboarding?.client}
+        />
       </div>
     </AppLayout>
   );

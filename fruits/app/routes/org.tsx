@@ -395,6 +395,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     const settings: SchedulerSettings = {
       // Anything but "public" is private, the safe side (as `schedulerSettings` reads it back).
       visibility: form.get("visibility") === "public" ? "public" : "private",
+      projectOnboarding: form.get("visibility") === "public" && form.get("projectOnboarding") === "on" ? "project-n03" : null,
       location: String(form.get("location") ?? "").trim(),
       minNoticeDays: days("minNoticeDays"),
       maxDaysAhead: days("maxDaysAhead"),
@@ -689,12 +690,14 @@ function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string;
   const result = fetcher.data?.intent === "update-scheduler-settings" ? fetcher.data : null;
   const error = result && !result.ok ? result.error : null;
   const [visibility, setVisibility] = useState(settings.visibility);
+  const [projectOnboarding, setProjectOnboarding] = useState(settings.projectOnboarding);
   const [location, setLocation] = useState(settings.location);
   const [minNoticeDays, setMinNoticeDays] = useState(String(settings.minNoticeDays));
   const [maxDaysAhead, setMaxDaysAhead] = useState(String(settings.maxDaysAhead));
   const [durations, setDurations] = useState(settings.durations);
   const dirty =
     visibility !== settings.visibility ||
+    (visibility === "public" && projectOnboarding !== settings.projectOnboarding) ||
     location.trim() !== settings.location ||
     minNoticeDays !== String(settings.minNoticeDays) ||
     maxDaysAhead !== String(settings.maxDaysAhead) ||
@@ -719,7 +722,12 @@ function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string;
               name={`visibility-choice-${schedulerId}`}
               label="Private: people who are signed in"
               checked={visibility === "private"}
-              onChange={(on) => on && setVisibility("private")}
+              onChange={(on) => {
+                              if (on) {
+                                setVisibility("private");
+                                setProjectOnboarding(null);
+                              }
+                            }}
             />
             <Checkbox
               variant="radio"
@@ -730,6 +738,19 @@ function SchedulerSettingsForm({ schedulerId, settings }: { schedulerId: string;
             />
           </Cluster>
         </Stack>
+        {visibility === "public" && (
+          <Stack gap={1}>
+            <span className={textSize.xs} style={subtle}>
+              Potential client features
+            </span>
+            <Checkbox
+              name="projectOnboarding"
+              label="Offer project onboarding after booking (project-n03)"
+              checked={projectOnboarding === "project-n03"}
+              onChange={(on) => setProjectOnboarding(on ? "project-n03" : null)}
+            />
+          </Stack>
+        )}
         <Input
           size="small"
           label="Where or how to join (a video link, a phone number, an address)"

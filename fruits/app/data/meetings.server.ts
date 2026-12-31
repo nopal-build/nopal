@@ -56,7 +56,7 @@ export type MeetingView = {
 const GONE_NAME = "Someone no longer here";
 
 /** Why `viewer` can't cancel this meeting, or `null` when they can. */
-function cancelRefusal(booking: Booking, viewer: Human, now: Date): string | null {
+export function cancelRefusal(booking: Booking, viewer: Human, now: Date): string | null {
   if (isStaff(viewer) || booking.guide_id === viewer._id) return null;
   if (booking.booked_by_id !== viewer._id) return "Only someone in a meeting, or an admin, can cancel it.";
   return hasStarted(booking, now) ? "That meeting has already started." : null;
@@ -110,6 +110,13 @@ export async function upcomingMeetings(viewer: Human, now = new Date()): Promise
   });
 }
 
+export function canStartOnboarding(booking: Booking, human: Human, organization: Organization | null | undefined, now: Date): boolean {
+  if (!organization || booking.organization_id !== organization._id || booking.booked_by_id !== human._id) return false;
+  if (!isPotentialClient(human) || booking.kind !== "public" || booking.status !== "scheduled" || booking.project_id) return false;
+  const scheduler = organization.schedulers?.find((s) => s.id === booking.scheduler_id);
+  return !!scheduler && schedulerSettings(scheduler).projectOnboarding === "project-n03" && Date.parse(booking.starts_at) > now.getTime();
+}
+
 export type MyMeeting = {
   id: string;
   /** When it starts, in the timezone they booked it in, with the zone named. */
@@ -121,6 +128,8 @@ export type MyMeeting = {
   projectName: string | null;
   /** Until it starts. */
   canCancel: boolean;
+  canStartOnboarding: boolean;
+  canResumeOnboarding: boolean;
   /** The page to pick another time on (`schedule.$schedulerId.tsx`), or
    * `null` when there isn't one for them: it has started, its scheduler
    * is gone, or the scheduler has since become private and they are a
@@ -154,7 +163,7 @@ export type MyCancelledMeeting = {
  *
  * Throws when they can't be read, rather than saying there are none.
  */
-export async function myMeetings(human: Human, now = new Date()): Promise<{ upcoming: MyMeeting[]; cancelled: MyCancelledMeeting[] }> {
+export async function myMeetings(human: Human, now = new Date(), linkedMeeting?: string | null): Promise<{ upcoming: MyMeeting[]; cancelled: MyCancelledMeeting[] }> {
   const { organizationId } = await organizationOf(human);
   const scope = { organizationId, from: now };
   const [scheduled, gone, organization] = await Promise.all([
@@ -173,6 +182,16 @@ export async function myMeetings(human: Human, now = new Date()): Promise<{ upco
     if (rebookHref) worthRebooking.push({ booking, rebookHref });
   }
 
+  // A saved onboarding link can still open an existing intake after the
+  // meeting ends. Keep that separate from the upcoming/rebooking rules.
+  if (linkedMeeting && isPotentialClient(human) && !mine.some(b => b._id === linkedMeeting)) {
+    const linked = await getBooking(linkedMeeting).catch(() => null);
+    if (
+      linked?.project_id && linked.booked_by_id === human._id && linked.organization_id === organizationId &&
+      linked.kind === "public" && linked.status === "scheduled" && hasStarted(linked, now)
+    ) mine.push(linked);
+  }
+
   const { humans, projects } = await peopleAndProjects([...mine, ...worthRebooking.map((c) => c.booking)]);
   const when = (b: Booking) => meetingTime(b.starts_at, b.booker_timezone, human.timezone, humans.get(b.guide_id)?.timezone);
   const guideName = (b: Booking) => {
@@ -188,6 +207,8 @@ export async function myMeetings(human: Human, now = new Date()): Promise<{ upco
       location: b.location,
       projectName: b.project_id ? (projects.get(b.project_id) ?? null) : null,
       canCancel: !hasStarted(b, now),
+      canStartOnboarding: canStartOnboarding(b, human, organization, now),
+      canResumeOnboarding: isPotentialClient(human) && b.kind === "public" && !!b.project_id && projects.has(b.project_id),
       // The same page as booking again, pointed at this meeting.
       changeHref: !hasStarted(b, now) && rebookPath(b, human, organization) ? `${rebookPath(b, human, organization)}?change=${b._id}` : null,
     })),

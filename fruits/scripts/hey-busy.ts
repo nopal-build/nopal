@@ -1,4 +1,4 @@
-// Phase 0 only. Run with Node 22.18+; see docs/hey-calendar-phase-0.md.
+// Historical direct API probe only. Run with Node 22.18+; see docs/hey-calendar.md.
 import { heyBusy, ProbeError } from "robustness-core/data/heyCalendar.server";
 export { busyCollector, heyBusy, probeRange, ProbeError } from "robustness-core/data/heyCalendar.server";
 

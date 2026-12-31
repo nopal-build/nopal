@@ -1,0 +1,13 @@
+/* Let the last lines of a brief scroll above the phone keyboard. */
+@media (max-width: 720px) {
+  .onboarding-footer {
+    margin-bottom: clamp(8rem, 30svh, 18rem);
+  }
+}
+
+/* Keep the longer prompt headings on one line inside the editor gutters. */
+@media (max-width: 360px) {
+  .onboarding-brief .ox-editing-surface h2 {
+    font-size: 22px;
+  }
+}

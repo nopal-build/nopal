@@ -114,6 +114,8 @@ export type MeetingScheduler = {
    * read them through `schedulerSettings` (`schedulerSlots.ts`), which
    * fills in the defaults and owns what each one means. */
   visibility?: "public" | "private" | null;
+  /** Opt-in for potential clients booking this public scheduler. */
+  projectOnboarding?: "project-n03" | null;
   location?: string | null;
   minNoticeDays?: number | null;
   maxDaysAhead?: number | null;
