@@ -470,10 +470,14 @@ export const CHECKS_FIELD = "checks";
  * stand side by side on a card: the part of it that matters most, enough
  * to tie it to the name on the camp's strip, which is in the same order
  * (Austin, 2026-12-28: "Client" since that's the key part, "Sequencing"
- * since it's more about timing than outside trades). The words are Austin's to
- * change; the keys stay. */
+ * since it's more about timing than outside trades; 2026-12-31: "Drawings
+ * and specs" for what was "Information", which could have meant any of
+ * the five, and its key went with it while only samples held any). The
+ * words are Austin's to change. A key is what a camp's checks and a
+ * card's filing are stored under, so changing one orphans what was
+ * stored: fine before anybody's project holds any, a migration after. */
 export const CHECKS = [
-  { key: "information", name: "Information", short: "Information", covers: "drawings, specs, design" },
+  { key: "drawings-and-specs", name: "Drawings and specs", short: "Specs", covers: "design" },
   { key: "existing-conditions", name: "Existing conditions", short: "Conditions", covers: "" },
   { key: "client-decisions", name: "Client decisions", short: "Client", covers: "" },
   { key: "materials", name: "Materials", short: "Materials", covers: "in hand, or lead time known" },

@@ -9,7 +9,12 @@
  * That adding it is a Guide's is the routes' to check (the project's page,
  * `api.vault.folders.tsx`), and a running app's to show.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import type { VaultFolder } from "robustness-core/data/vault.types";
@@ -58,7 +63,7 @@ const { validateFolderTypeForParent } = await import("robustness-core/data/vault
 const { addKanbanGarden, findKanbanGarden, loadProjectN03 } = await import("robustness-core/data/projectN03.server");
 const { listBoardColumns, listBoardPhases, listPhaseCards } = await import("robustness-core/data/guideProjectsBoard.server");
 const { KANBAN_GARDEN_FOLDER } = await import("robustness-core/data/projectN03");
-const { Backpack, BackpackGardenEntry } = await import("../components/project-n03/Backpack");
+const { Backpack, BackpackToolEntry } = await import("../components/project-n03/Backpack");
 
 
 function folder(_id: string, name: string, parent_folder_id: string | null, over: Partial<VaultFolder> = {}): VaultFolder {
@@ -250,48 +255,58 @@ describe("the Kanban Garden in the backpack", () => {
         <Backpack {...props} />
       </MemoryRouter>,
     );
-  const link = { href: "/project-n03/proj/garden" };
-  const add = { onAdd: () => {}, busy: false, error: null };
+  // As the page hands it over (`project-n03.$folderId.tsx`): a link for
+  // everyone once the project has it, the way to add it for a Guide
+  // while it hasn't, and neither for anyone else.
+  const link = { key: "garden", name: "Kanban Garden", to: "/project-n03/proj/garden" };
+  const add = { key: "garden", name: "Kanban Garden", add: { label: "Add a Kanban Garden", busyLabel: "Adding…", onAdd: () => {}, busy: false, error: null as string | null } };
+  const neither = { key: "garden", name: "Kanban Garden" };
 
   it("the small box links directly to the board for everyone", () => {
-    for (const canConfigure of [true, false]) {
-      const html = render({ canConfigure, garden: link });
-      expect(html).toMatch(/<a[^>]*data-n03-backpack-garden="link"[^>]*href="\/project-n03\/proj\/garden"/);
-      expect(html).toContain("Kanban Garden");
-      expect(html).toContain('data-n03-backpack="small"');
-      expect(count(html, /<a /g)).toBe(1);
-    }
+    const html = render({ tools: [link] });
+    expect(html).toMatch(/<a[^>]*data-n03-backpack-tool="garden"[^>]*href="\/project-n03\/proj\/garden"/);
+    expect(html).toContain("Kanban Garden");
+    expect(html).toContain('data-n03-backpack="small"');
+    expect(count(html, /<a /g)).toBe(1);
   });
 
   it("opened, the link is at the top, and nothing offers to add another", () => {
-    for (const canConfigure of [true, false]) {
-      const html = render({ canConfigure, defaultOpen: true, garden: link });
-      expect(count(html, /data-n03-backpack-garden="link"/g)).toBe(1);
-      expect(html).toContain('href="/project-n03/proj/garden"');
-      expect(html).not.toContain("Nothing packed yet.");
-      expect(html).not.toContain("Add a Kanban Garden");
-    }
+    const html = render({ tools: [link], defaultOpen: true });
+    expect(count(html, /data-n03-backpack-tool="garden" data-n03-backpack-way="link"/g)).toBe(1);
+    expect(html).toContain('href="/project-n03/proj/garden"');
+    expect(html).not.toContain("Nothing packed yet.");
+    expect(html).not.toContain("Add a Kanban Garden");
   });
 
   it("a Guide setting up a project with none adds it from the opened box; the small box has no row for it yet", () => {
-    const opened = render({ canConfigure: true, defaultOpen: true, garden: add });
-    expect(opened).toMatch(/data-n03-backpack-garden="add"[^>]*><button[^>]*>Add a Kanban Garden<\/button>/);
+    const opened = render({ tools: [add], defaultOpen: true });
+    expect(opened).toMatch(/data-n03-backpack-tool="garden" data-n03-backpack-way="add"><button[^>]*>Add a Kanban Garden<\/button>/);
     expect(opened).not.toContain("<a ");
-    expect(render({ canConfigure: true, garden: add })).not.toContain("data-n03-backpack-garden");
+    expect(render({ tools: [add] })).not.toContain("data-n03-backpack-tool");
   });
 
-  it("adding is never drawn for someone who doesn't set the backpack up, and a project with neither has no place for it", () => {
-    expect(render({ canConfigure: false, defaultOpen: true, garden: add })).not.toContain("data-n03-backpack-garden");
-    for (const garden of [null, undefined]) {
-      expect(render({ canConfigure: true, defaultOpen: true, garden })).not.toContain("data-n03-backpack-garden");
-      expect(render({ canConfigure: true, garden })).not.toContain("data-n03-backpack-garden");
+  it("adding is never drawn for someone who isn't handed it, and a project with neither has no place for it", () => {
+    for (const defaultOpen of [true, false]) {
+      expect(render({ tools: [neither], defaultOpen })).not.toContain("data-n03-backpack-tool");
+      expect(render({ tools: [], defaultOpen })).not.toContain("data-n03-backpack-tool");
     }
+    // The page hands the way to add to a Guide alone, and only with no board.
+    const page = readFileSync(path.join(here, "../routes/project-n03.$folderId.tsx"), "utf8");
+    expect(page).toContain("canAddKanbanGarden: role.guiding && !kanbanGarden,");
+    expect(page).toContain('if (!role.guiding) throw data("Forbidden", { status: 403 });');
   });
 
   it("while it is being added the button waits, and a refusal is said beside it", () => {
-    const busy = renderToStaticMarkup(<BackpackGardenEntry garden={{ ...add, busy: true }} />);
+    const busy = renderToStaticMarkup(<BackpackToolEntry tool={{ ...add, add: { ...add.add, busy: true } }} />);
     expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Adding…<\/button>/);
-    const refused = renderToStaticMarkup(<BackpackGardenEntry garden={{ ...add, error: "This project already has a Kanban Garden" }} />);
+    const refused = renderToStaticMarkup(<BackpackToolEntry tool={{ ...add, add: { ...add.add, error: "This project already has a Kanban Garden" } }} />);
     expect(refused).toMatch(/role="alert"[^>]*>This project already has a Kanban Garden</);
+  });
+
+  it("its way back is to the place that was left, named, or to the project when none was", () => {
+    const board = readFileSync(path.join(here, "../routes/project-n03.$folderId_.garden.tsx"), "utf8");
+    expect(board).toContain('const left = findPlace(map, quest ?? asked.get("camp") ?? "");');
+    expect(board).toContain("to={back ? `${projectN03Path(project.id)}?${back.query}` : projectN03Path(project.id)}");
+    expect(board).toContain("← {back?.title || project.name}");
   });
 });

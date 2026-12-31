@@ -427,7 +427,7 @@ async function signIn(context, email) {
   for (const [what, fields] of [
     ["answer someone else's need", { intent: "answer-card", card: waiting.id, answer: "Mine to give?" }],
     ["file a card", { intent: "file-card", card: crafters.id, check: "materials", filed: "1" }],
-    ["call a check", { intent: "set-check", camp: TILE, check: "information", position: "clear" }],
+    ["call a check", { intent: "set-check", camp: TILE, check: "drawings-and-specs", position: "clear" }],
     ["delete a card", { intent: "delete-card", card: crafters.id }],
     ["edit someone else's card", { intent: "save-card", card: crafters.id, body: "Mine now.\n" }],
     ["say what someone else's card is", { intent: "set-kind", card: crafters.id, kind: "need" }],
@@ -456,7 +456,7 @@ async function signIn(context, email) {
     { intent: "answer-card", card: first14.id, answer: "Mine." },
     { intent: "delete-card", card: first14.id },
     { intent: "file-card", card: first14.id, check: "materials", filed: "1" },
-    { intent: "set-check", camp: TILE, check: "information", position: "clear" },
+    { intent: "set-check", camp: TILE, check: "drawings-and-specs", position: "clear" },
     { intent: "save-summary", place: TILE, body: "Mine.\n" },
     { intent: "move-focus", camp: INSUL },
     { intent: "add-camp", title: "Mine" },

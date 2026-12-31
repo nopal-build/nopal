@@ -24,6 +24,7 @@
     "./Select": "./src/Select.tsx",
     "./Ledger": "./src/Ledger.tsx",
     "./ledger.css": "./src/ledger.css.ts",
+    "./ledgerParts.css": "./src/ledgerParts.css.ts",
     "./ink.css": "./src/ink.css.ts",
     "./Switch": "./src/Switch.tsx",
     "./switch.css": "./src/switch.css.ts",

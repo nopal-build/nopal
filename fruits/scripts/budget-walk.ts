@@ -36,6 +36,7 @@
 // costs only, what a client can open and what their page carries, who
 // writes, and a project with no budget started.
 import crypto from "node:crypto";
+import { APRIL_DAY, APRIL_ESTIMATE } from "./aprilEstimate";
 import { cardFileName, removeCardDirectiveMarkdown } from "oxmarkdown-core";
 import { loadBudget } from "robustness-core/data/budget.server";
 import { createBudgetLink, listBudgetLinks } from "robustness-core/data/budgetLinks.server";
@@ -259,43 +260,23 @@ async function seedBudget(project: VaultFolder, guide: Human, author: Human): Pr
     const res = await fetch(`${APP}/api/budget`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ projectFolderId: project._id, ...body }) });
     if (res.status !== want) throw new Error(`${JSON.stringify(body)} -> ${res.status} ${await res.text()}`);
   };
-  const entry = (target: string, amount: number, confidence: number, basis = "guess", date = "2026-04-22", note?: string) => post({ act: "entry", target, amount, confidence, basis, date, ...(note ? { note } : {}) });
+  const entry = (target: string, amount: number, confidence: number, basis = "guess", date = APRIL_DAY, note?: string) => post({ act: "entry", target, amount, confidence, basis, date, ...(note ? { note } : {}) });
 
-  // A group's own number, as saved before 2026-12-13: nothing writes
-  // one now (a cost goes on a line, and the API refuses a group), so the
-  // two groups that show what an old sheet still holds get their row
+  // A number nothing writes through the Budget's acts now (a group's
+  // own, the taxes line's typed cost: `aprilEstimate.ts`) gets its row
   // straight in the table, shaped as `budget.server.ts` appends one.
   const carried = async (target: string, amount: number, confidence: number, note?: string): Promise<void> => {
     await query(`CREATE budget_changes CONTENT $row`, {
-      row: { project_folder_id: project._id, author_human_id: guide._id, created_at: new Date().toISOString(), kind: "entry", target, amount, confidence, basis: "guess", date: "2026-04-22", ...(note ? { note } : {}) },
+      row: { project_folder_id: project._id, author_human_id: guide._id, created_at: new Date().toISOString(), kind: "entry", target, amount, confidence, basis: "guess", date: APRIL_DAY, ...(note ? { note } : {}) },
     });
   };
 
   await post({ act: "start" });
-  // April, fitted. Design splits between Nopal's own fees and outside
-  // engineering; structure + performance layers and cladding + roofing
-  // split evenly (invented); finishes and appliances are one guess for
-  // all of Interiors; general conditions is one guess for the Contractor.
-  await entry("guide.fees", 35000, 0.9);
-  await entry("design.outside", 11000, 0.9);
-  await entry("permits.fees", 12000, 0.8);
-  await entry("site.demo", 60000, 0.7);
-  await entry("structure.foundation", 90000, 0.7);
-  await entry("structure.framing", 7500, 0.7);
-  await entry("envelope.layers", 7500, 0.7);
-  await entry("envelope.roofing", 15000, 0.6);
-  await entry("envelope.cladding", 15000, 0.6);
-  await entry("envelope.windows", 30000, 0.6);
-  await entry("systems.hvac", 75000, 0.8);
-  await entry("systems.plumbing", 35000, 0.6);
-  await entry("systems.electrical", 40000, 0.6);
-  await carried("interiors", 54000, 0.5);
-  await entry("outside.landscape", 30000, 0.5);
-  await carried("contractor", 108000, 0.8, "One number until the GC's contract is in.");
-  // Typed before 2026-12-15, when taxes took a cost: nothing writes one now.
-  await carried("taxes.taxes", 30000, 0.8);
-  // Not in April: a remodel has no land. Made up, so the switch has a line to turn off.
-  await entry("beyond.land", 420000, 1, "invoice", "2026-04-22");
+  // April, fitted (`aprilEstimate.ts`), in its order.
+  for (const figure of APRIL_ESTIMATE) {
+    if (figure.carried) await carried(figure.target, figure.amount, figure.confidence, figure.note);
+    else await entry(figure.target, figure.amount, figure.confidence, figure.basis ?? "guess", APRIL_DAY, figure.note);
+  }
   await post({ act: "hide", lineId: "site.utilities" }, 200);
 
   // Since April.

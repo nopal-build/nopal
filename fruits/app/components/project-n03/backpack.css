@@ -41,12 +41,30 @@
 }
 .n03-backpack__head { flex: none; border-bottom: 1px solid var(--color-surface-border); }
 .n03-backpack__head span { margin-left: auto; display: inline-flex; color: var(--color-text-subtle); }
-.n03-backpack__row { padding: 12px 24px 16px 16px; }
+/* Closed, a row per tool: the first and the last keep the room the one
+   row had. `:last-of-type` holds because the rows are the backpack's
+   only links: a link added beside them needs this looked at again. */
+.n03-backpack__row { padding: 6px 24px 6px 16px; }
+.n03-backpack__head + .n03-backpack__row { padding-top: 12px; }
+.n03-backpack__row:last-of-type { padding-bottom: 16px; }
 .n03-backpack__head:hover, .n03-backpack__row:hover { background: var(--color-surface-inset); }
 .n03-backpack__head:focus-visible, .n03-backpack__row:focus-visible {
   outline: 2px solid var(--color-text-brand); outline-offset: -2px;
 }
 .n03-backpack__sheet { overflow-y: auto; padding: 16px 20px 24px 16px; }
+/* The mark: the older pages' pennant, small, in the pen's red. */
+.n03-backpack__icon { position: relative; display: inline-flex; flex: none; }
+.n03-backpack__head .n03-backpack__icon { margin-left: 0; color: inherit; }
+.n03-backpack__pennant { flex: none; }
+.n03-backpack__pennant--pack { position: absolute; right: -7px; top: -8px; }
+.n03-backpack__pole { fill: none; stroke: var(--color-text-danger); stroke-width: 1.5; stroke-linecap: round; }
+.n03-backpack__flag { fill: var(--color-text-danger); }
+/* A tool taken out has the whole window under the app's bar, on the
+   card's colour, as a letter on the desk has. */
+.n03-tool-out { background: var(--color-surface-card); min-height: 100%; padding-top: 24px; padding-bottom: 48px; }
+.n03-tool-out__back { align-self: flex-start; color: inherit; }
+/* Given the keyboard when the tool comes out; it is not a control. */
+.n03-tool-out__name:focus { outline: none; }
 .n03-backpack__quiet { color: var(--color-text-subtle); }
 .n03-backpack__error { color: var(--color-text-danger); }
 @media (max-width: 640px) {

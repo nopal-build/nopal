@@ -15,6 +15,14 @@
 // decided by the Vault's own route, which the move is a call to. A card
 // leads to its file in the Vault, for someone who can open that.
 //
+// The way back is to the place the person left: the backpack's link
+// carries it (`?camp=` or `?quest=`, and a camp's pressed `?check=`, as
+// the project's page names them), and the link back here names it and
+// returns there (Austin,
+// 2026-12-31: "any tool put back into the pack should take you back to
+// what was in progress"). Reached with no place, or with one the project
+// no longer has, it goes to the project, which opens where it opens.
+//
 // Nothing here changes the board itself. Its columns are a Guide's to
 // set up (`canEditBoardColumns`) on the board's setup page
 // (`kanban.$boardId.setup.tsx`), which a Guide reaches by the link at
@@ -24,7 +32,8 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Link, data, redirect, useLoaderData } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import { canViewFolderOrgAware } from "robustness-core/data/vault.server";
-import { findKanbanGarden } from "robustness-core/data/projectN03.server";
+import { loadProjectN03 } from "robustness-core/data/projectN03.server";
+import { findPlace, isCheckKey } from "robustness-core/data/projectN03";
 import { listBoardColumns, listPhaseCards } from "robustness-core/data/guideProjectsBoard.server";
 import { canEditBoardColumns } from "../data/kanbanBoard.server";
 import { navFor } from "../data/nav.server";
@@ -46,8 +55,18 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const user = await getUser(request);
   if (!user) return redirect("/login");
   const { folder, role } = await openProjectN03(params.folderId, user._id);
-  const board = await findKanbanGarden(folder);
+  // The whole project is read, where the board alone used to be, for the
+  // name of the place to go back to.
+  const { project: map, kanbanGarden: board } = await loadProjectN03(folder);
   if (!board) throw data("Not found", { status: 404 });
+  // The place that was left, if the address names one the project has.
+  const asked = new URL(request.url).searchParams;
+  const quest = asked.get("quest");
+  const left = findPlace(map, quest ?? asked.get("camp") ?? "");
+  const check = asked.get("check") ?? "";
+  const back = left
+    ? { title: (left.sideQuest ?? left.camp).title, query: left.sideQuest ? `quest=${left.sideQuest.id}` : `camp=${left.camp.id}${isCheckKey(check) ? `&check=${check}` : ""}` }
+    : null;
 
   const columns = await listBoardColumns(board);
   const [cardsByColumn, opensVault, canEditColumns] = await Promise.all([
@@ -59,6 +78,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   return {
     user: { name: user.name ?? null, email: user.email, role: user.role },
     project: { id: folder._id, name: folder.name },
+    back,
     columns: columns.map((column, i) => ({
       name: column.name,
       type: column.type,
@@ -77,15 +97,15 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 }
 
 export default function ProjectKanbanGarden() {
-  const { project, columns, canMove, setupTo } = useLoaderData<typeof loader>();
+  const { project, back, columns, canMove, setupTo } = useLoaderData<typeof loader>();
   return (
     <AppLayout>
       <CenterContent maxWidth={1100}>
         <Stack gap={6}>
           <header>
             <Stack gap={1}>
-              <Link to={projectN03Path(project.id)} className={textSize.sm} style={{ color: "inherit" }}>
-                ← {project.name}
+              <Link to={back ? `${projectN03Path(project.id)}?${back.query}` : projectN03Path(project.id)} className={textSize.sm} style={{ color: "inherit" }} data-n03-garden-back>
+                ← {back?.title || project.name}
               </Link>
               <KanbanTitle setupTo={setupTo}>Kanban Garden</KanbanTitle>
             </Stack>

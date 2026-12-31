@@ -102,8 +102,12 @@ describe("the mailbox", () => {
     // sends them only to whoever keeps the budget.
     const project = readFileSync(path.join(here, "../components/ProjectMailbox.tsx"), "utf8");
     expect(project).toContain("pennantUp={signals.length > 0}");
-    const page = route("newspaper.$folderId.tsx");
-    expect(page).toMatch(/sheet && features\.includes\("budget"\) \? budgetSignals\(sheet\) : \[\]/);
+    // The signals are worked out in the one function both pages that show
+    // the Budget read it through; this page hands them on to the pack.
+    // (The `project-n03` page's use of it is in `projectN03Backpack.test.tsx`.)
+    const read = readFileSync(path.join(here, "../data/budgetPage.server.ts"), "utf8");
+    expect(read).toMatch(/sheet && features\.includes\("budget"\) \? budgetSignals\(sheet\) : \[\]/);
+    expect(route("newspaper.$folderId.tsx")).toContain("const budgetSignalList: BudgetSignal[] = budgetRead.signals;");
   });
 
   it("lists each signal above the mail in words, each opening the Budget; nothing when there are none", () => {

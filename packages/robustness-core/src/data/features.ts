@@ -108,11 +108,20 @@ export const GROUP_FEATURES: Record<Group, readonly Feature[]> = {
 };
 
 /** What a `project-n03` project has so far: its content to write, its
- * people to run, and cards to write in its camps. It has the same four groups, but none of the tabs and
- * tools above exist on it yet, so a group's features there are cut down
- * to this list (`featuresForProject`) and every check that reads a
- * feature refuses the rest. Bringing a feature over is adding it here. */
-export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people", "campCards"];
+ * people to run, cards to write in its camps, and the Budget, to read
+ * (`budgetSheet`) and for a Guide to write (`budget`). It has the same
+ * four groups, but none of the other tabs and tools above exist on it
+ * yet, so a group's features there are cut down to this list
+ * (`featuresForProject`) and every check that reads a feature refuses
+ * the rest. Bringing a feature over is adding it here.
+ *
+ * The Budget came over on 2026-12-31, the first of the older pages'
+ * tools: the same Budget, by the same rules, reached from the backpack
+ * (`project-n03.$folderId.tsx`). `costs` did not come with it, so
+ * nothing is offered to link there (`budgetPageFor`); and a
+ * `project-n03` has no cost files, so nothing is linked or shown as
+ * linked either (`budgetPage.server.ts`, `api.budget.tsx`). */
+export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people", "campCards", "budgetSheet", "budget"];
 
 /** A group's features on a project of this folder type: all of them,
  * except on a `project-n03`, which keeps only what it has so far. */

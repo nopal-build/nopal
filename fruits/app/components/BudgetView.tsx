@@ -27,7 +27,11 @@
  *
  * It reads as a typed page, not a spreadsheet: the cost in the ink of
  * what it is based on, a guide's note in the pen. All of it is Stamps
- * (`Ledger`, `Disclosure`, `ink`, `Switch`); there is no stylesheet here.
+ * (`Ledger`, `Disclosure`, `ink`, `Chip`, and what sits around a
+ * ledger's rows in `ledgerParts.css`): there is no stylesheet here and,
+ * since 2026-12-31, no inline style either, so the same screen is drawn
+ * on the older project page and out of a `project-n03`'s backpack from
+ * one set of pieces.
  *
  * Who decides what. Code: low, high, every sum, the support, what is
  * refused. A person: every cost, confidence, basis, note, link and
@@ -48,15 +52,16 @@ import { Cluster } from "stamps/Cluster";
 import { Input } from "stamps/Input";
 import { Select } from "stamps/Select";
 import { Chip } from "stamps/Chip";
-import { Disclosure } from "stamps/Disclosure";
+import { Disclosure, DisclosureCaret } from "stamps/Disclosure";
 import { Modal } from "stamps/Modal";
 import { Ledger, LedgerRow, LedgerShare, LedgerReach, LedgerUnder, type LedgerFigure } from "stamps/Ledger";
+import { rowWords } from "stamps/ledger.css";
+import * as parts from "stamps/ledgerParts.css";
 import { ink, margin, paidInk, pen } from "stamps/ink.css";
 import { button } from "stamps/button.css";
-import { link } from "stamps/link.css";
+import { link, linkOff } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
-import { textSize } from "stamps/typography.css";
-import { semanticColors } from "stamps/tokens";
+import { textSize, textTone } from "stamps/typography.css";
 import { ENTRY_BASES, PHASES, PHASE_WORDS, TAX_LINE, TAX_RATE_MAX, budgetGroup, lowHigh, parseDollars, parsePercent, type Basis, type Phase } from "robustness-core/data/budgetLines";
 import {
   ROUTES,
@@ -125,9 +130,9 @@ function day(date: string | null): string {
 
 const KIND_WORDS: Record<string, string> = { estimate: "estimates", bid: "bids", invoice: "invoices", receipt: "receipts" };
 
-const quiet = { color: semanticColors.textSubtle };
-/** A summary's chevron and its gap: a row with nothing to open sits here. */
-const CHEVRON = 20;
+const quiet = textTone.subtle;
+/** A paragraph with no room of its own: the block it is in spaces it. */
+const flat = sprinkles({ m: 0 });
 /** The viewer's switch: on counts the lines beyond the build, off only what we build. Same words as the line's mark and the group, on purpose (Austin, 2026-12-09). */
 const FULL = "beyond the build";
 /** A line's own mark, a guide's. */
@@ -239,7 +244,7 @@ export function BudgetView({
 
   return (
     <Stack gap={4}>
-      <Cluster gap={4} align="center" className={textSize.sm} style={{ justifyContent: "space-between" }}>
+      <Cluster gap={4} align="center" className={`${textSize.sm} ${parts.spread}`}>
         <Legend sheet={budget.sheet} />
         <Cluster gap={4} align="center">
           {/* Each chip is on or off by itself (Austin, 2026-12-15): any phases together, with or
@@ -266,7 +271,7 @@ export function BudgetView({
       <Ledger columns={COLUMNS} label="Budget">
         <LedgerRow tone="head" name="" figures={[{ ...mid, value: "yay!" }, { ...mid, value: "cost" }, { ...mid, value: "oops" }, { ...mid, value: "paid" }]} />
         {groups.map((g, i) => (
-          <LedgerShare key={g.id} share={shareAt(i) ?? 0} before={shareAt(i - 1)} after={shareAt(i + 1)} spent={spentAt(i) ?? 0} spentBefore={spentAt(i - 1)} spentAfter={spentAt(i + 1)} done={groupClosedOut(g, opts)} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, padding: "10px 0" }}>
+          <LedgerShare key={g.id} share={shareAt(i) ?? 0} before={shareAt(i - 1)} after={shareAt(i + 1)} spent={spentAt(i) ?? 0} spentBefore={spentAt(i - 1)} spentAfter={spentAt(i + 1)} done={groupClosedOut(g, opts)} className={parts.group}>
             {isOneLine(g) ? <LineRow ctx={ctx} line={g.lines[0]} top /> : <GroupRow ctx={ctx} group={g} />}
           </LedgerShare>
         ))}
@@ -358,8 +363,8 @@ function EditPanel({ ctx, open, onClose }: { ctx: Ctx; open: boolean; onClose: (
         <EditSheet ctx={ctx} />
       </UnsavedContext.Provider>
       {count > 0 && (
-        <Cluster gap={3} align="center" className={textSize.sm} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, paddingTop: 10, marginTop: 10, justifyContent: "flex-end" }}>
-          <span style={quiet}>
+        <Cluster gap={3} align="center" className={`${textSize.sm} ${parts.foot}`}>
+          <span className={quiet}>
             {some} not saved{canSaveAll ? "" : ": a payment, saved with its own button"}
             {leaving ? ". Close anyway?" : ""}
           </span>
@@ -389,10 +394,10 @@ function EditPanel({ ctx, open, onClose }: { ctx: Ctx; open: boolean; onClose: (
  * inside the panel. */
 function EditSheet({ ctx }: { ctx: Ctx }) {
   return (
-    <div className={`${sprinkles({ fontFamily: "mono" })} ${textSize.sm}`} style={{ maxHeight: "70vh", overflowY: "auto", paddingRight: 6 }}>
+    <div className={`${sprinkles({ fontFamily: "mono" })} ${textSize.sm} ${parts.scroll}`}>
       <EditCells name={null} cost={<span className={margin}>cost</span>} sure={<span className={margin}>how sure</span>} basis={<span className={margin}>based on</span>} />
       {ctx.page.sheet.groups.map((g) => (
-        <div key={g.id} style={{ borderTop: `1px solid ${semanticColors.surfaceBorder}`, padding: "10px 0" }}>
+        <div key={g.id} className={parts.group}>
           <EditGroup ctx={ctx} group={g} />
         </div>
       ))}
@@ -405,31 +410,18 @@ function EditSheet({ ctx }: { ctx: Ctx }) {
  * narrow screen the name takes its own line. */
 function EditCells({ caret, name, cost, sure, basis }: { caret?: ReactNode; name: ReactNode; cost: ReactNode; sure: ReactNode; basis: ReactNode }) {
   return (
-    <Cluster gap={2} align="center" style={{ padding: "2px 0" }}>
-      <Cluster gap={1} align="baseline" style={{ flex: "1 1 13rem", minWidth: 0, flexWrap: "nowrap" }}>
-        <span style={{ flex: `0 0 ${CHEVRON - 4}px` }}>{caret}</span>
-        <span style={{ minWidth: 0 }}>{name}</span>
+    <Cluster gap={2} align="center" className={parts.editRow}>
+      <Cluster gap={1} align="baseline" wrap={false} className={parts.editName}>
+        <span className={parts.editCaret}>{caret}</span>
+        <span className={`${parts.squeeze} ${rowWords}`}>{name}</span>
       </Cluster>
       {/* The three boxes give a little on a narrow phone rather than run off the panel. */}
-      <Cluster gap={2} align="center" style={{ flexWrap: "nowrap", flex: "0 1 calc(18.25rem + 16px)", minWidth: 0, maxWidth: "100%" }}>
-        <span style={{ flex: "0 1 7rem", minWidth: 0 }}>{cost}</span>
-        <span style={{ flex: "0 1 4.5rem", minWidth: 0 }}>{sure}</span>
-        <span style={{ flex: "0 1 6.75rem", minWidth: 0 }}>{basis}</span>
+      <Cluster gap={2} align="center" wrap={false} className={parts.editFigures}>
+        <span className={parts.editCell.cost}>{cost}</span>
+        <span className={parts.editCell.sure}>{sure}</span>
+        <span className={parts.editCell.basis}>{basis}</span>
       </Cluster>
     </Cluster>
-  );
-}
-
-/** The twirl-down's caret as a button of its own, for a row that holds
- * boxes: a `Disclosure`'s whole row is its click, and a row you type in
- * can't be that. Same drawing, same turn. */
-function Caret({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
-  return (
-    <button type="button" aria-expanded={open} aria-label={label} onClick={onToggle} style={{ background: "none", border: 0, padding: "2px 3px", cursor: "pointer", color: semanticColors.textSubtle, lineHeight: 0 }}>
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }}>
-        <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </button>
   );
 }
 
@@ -438,7 +430,7 @@ function StartBudget({ act }: { act: Ctx["act"] }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Stack gap={3}>
-      <p className={textSize.sm} style={quiet}>
+      <p className={`${textSize.sm} ${quiet}`}>
         No budget here yet. Starting one lays out the standard lines, empty, for you to fill in.
       </p>
       {error && <Problem>{error}</Problem>}
@@ -462,7 +454,7 @@ function StartBudget({ act }: { act: Ctx["act"] }) {
 
 function Problem({ children }: { children: ReactNode }) {
   return (
-    <p role="alert" className={textSize.sm} style={{ color: semanticColors.textDanger, margin: 0 }}>
+    <p role="alert" className={`${textSize.sm} ${textTone.danger} ${flat}`}>
       {children}
     </p>
   );
@@ -538,12 +530,12 @@ function TimeTravel({ asOf, since }: { asOf: string | null; since: string }) {
   };
 
   return (
-    <Cluster gap={3} align="center" className={textSize.sm} style={{ minHeight: "2rem" }}>
-      <button type="button" className={button({ variant: "outline", size: "compact" })} style={{ flex: "none", minWidth: "10.5rem" }} disabled={!today || (span === 0 && !back)} onClick={() => go(back ? today : first, 0)}>
+    <Cluster gap={3} align="center" className={`${textSize.sm} ${parts.timeline}`}>
+      <button type="button" className={`${button({ variant: "outline", size: "compact" })} ${parts.timelineButton}`} disabled={!today || (span === 0 && !back)} onClick={() => go(back ? today : first, 0)}>
         {back ? "Return to today" : "Go back to the start"}
       </button>
       {/* Not a live region: the slider says the day itself (`aria-valuetext`). */}
-      <span className={sprinkles({ fontFamily: "mono" })} style={{ flex: "none", minWidth: "8.5rem", ...(back ? {} : quiet) }}>
+      <span className={`${sprinkles({ fontFamily: "mono" })} ${parts.timelineDay} ${back ? "" : quiet}`.trim()}>
         {shown ? day(shown) : ""}
       </span>
       <input
@@ -556,8 +548,7 @@ function TimeTravel({ asOf, since }: { asOf: string | null; since: string }) {
         aria-label="The day the sheet is shown as of"
         aria-valuetext={shown ? day(shown) : undefined}
         onChange={(e) => go(dayAt(dayNumber(first) + Number(e.target.value)), 180)}
-        // Wide enough to drag: on a phone it takes the line under the button and the day.
-        style={{ flex: "1 1 14rem", minWidth: 0, accentColor: semanticColors.textBrand }}
+        className={parts.timelineSlider}
       />
     </Cluster>
   );
@@ -570,7 +561,7 @@ function Legend({ sheet }: { sheet: BudgetPage["sheet"] }) {
   const old = sheet.groups.some((g) => (g.carrying && g.own?.basis === "paid") || g.lines.some((l) => !l.hidden && l.current?.basis === "paid"));
   const bases: Basis[] = old ? [...ENTRY_BASES, "paid"] : [...ENTRY_BASES];
   return (
-    <span className={sprinkles({ fontFamily: "mono" })} style={quiet}>
+    <span className={`${sprinkles({ fontFamily: "mono" })} ${quiet}`}>
       {bases.map((b, i) => (
         <span key={b}>
           {i > 0 && " · "}
@@ -586,8 +577,8 @@ function figures(paid: number, amount: number | null, confidence: number | null,
   // What has been paid: money that moved, in its own deep green
   // (`paidInk`), in a plain weight on every row (the cost is the row's heavy number), and
   // nothing at all where nothing is.
-  const spent: LedgerFigure = paid > 0 ? { ...mid, label: "paid", value: <span className={paidInk} style={{ fontWeight: 400 }}>{dollars(paid)}</span> } : { value: null };
-  if (amount === null) return [{ value: null }, { ...mid, value: <span style={quiet}>·</span> }, { value: null }, spent];
+  const spent: LedgerFigure = paid > 0 ? { ...mid, label: "paid", value: <span className={`${paidInk} ${sprinkles({ fontWeight: "normal" })}`}>{dollars(paid)}</span> } : { value: null };
+  if (amount === null) return [{ value: null }, { ...mid, value: <span className={quiet}>·</span> }, { value: null }, spent];
   const cost = (
     <LedgerUnder note={confidence === null ? null : percent(confidence)}>
       <span className={basis ? ink({ basis }) : undefined}>{dollars(amount)}</span>
@@ -598,10 +589,10 @@ function figures(paid: number, amount: number | null, confidence: number | null,
   const ranged = dollars(low) !== dollars(amount) || dollars(high) !== dollars(amount);
   if (one) return [{ value: null }, { ...mid, value: cost }, { value: null }, spent];
   return [
-    { ...mid, label: "yay!", value: <span style={quiet}>{dollars(low)}</span> },
+    { ...mid, label: "yay!", value: <span className={quiet}>{dollars(low)}</span> },
     // From the cost out to each end: an arrow off toward yay!, and one toward oops.
     { ...mid, value: ranged ? <LedgerReach>{cost}</LedgerReach> : cost },
-    { ...mid, label: "oops", value: <span style={quiet}>{dollars(high)}</span> },
+    { ...mid, label: "oops", value: <span className={quiet}>{dollars(high)}</span> },
     spent,
   ];
 }
@@ -623,7 +614,7 @@ function SupportLine({ docs, amount }: { docs: LinkedDocument[]; amount: number 
   // To the cent: sums of receipts with cents are not exact in floating point.
   const agrees = amount !== null && support.some((s) => Math.round(s.total * 100) === Math.round(amount * 100));
   return (
-    <p className={margin} style={{ margin: 0 }}>
+    <p className={`${margin} ${flat}`}>
       {agrees && "✓ "}
       {support.map((s) => `${KIND_WORDS[s.kind]} ${dollars(s.total)}`).join(" · ")}
       {unconfirmed > 0 && `${support.length ? " · " : ""}${unconfirmed} not confirmed`}
@@ -649,7 +640,7 @@ function History({ entries, names, current }: { entries: BudgetEntry[]; names: B
   if (entries.length === 0) return null;
   const above = current?.note ? noteOrigin(current, entries).id : null;
   return (
-    <ul className={margin} style={{ listStyle: "none", padding: 0, margin: 0 }}>
+    <ul className={`${margin} ${parts.plainList}`}>
       {entries.map((h, i) => (
         <li key={h.id}>
           {day(h.date)} · {names[h.authorHumanId] ?? "someone"} · <span className={ink({ basis: h.basis })}>{dollars(h.amount)}</span> at {percent(h.confidence)} · {h.basis}
@@ -665,7 +656,7 @@ function History({ entries, names, current }: { entries: BudgetEntry[]; names: B
  * word and the parts' own lines start on one edge. */
 function Part({ word, children }: { word: string; children: ReactNode }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "11ch minmax(0, 1fr)", columnGap: 12, alignItems: "baseline" }} className={margin}>
+    <div className={`${margin} ${parts.part}`}>
       <span>{word}</span>
       <div>{children}</div>
     </div>
@@ -679,15 +670,15 @@ function Part({ word, children }: { word: string; children: ReactNode }) {
 function Unpacked({ ctx, entry, history, docs, payments, tpt, children, foot }: { ctx: Ctx; entry: BudgetEntry | null; history: BudgetEntry[]; docs?: LinkedDocument[]; payments?: BudgetPayment[]; /** The TPT worked out on the line, in words. */ tpt?: string | null; children?: ReactNode; /** Under everything else: a guide's way to edit the line here. */ foot?: ReactNode }) {
   const wrote = entry?.note ? noteOrigin(entry, history) : null;
   return (
-    <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: "6px 0 12px" }}>
+    <div className={parts.inset()}>
       <Stack gap={3}>
         {children}
         {entry?.note && wrote && (
           <div>
-            <p className={pen} style={{ margin: 0 }}>
+            <p className={`${pen} ${flat}`}>
               {entry.note}
             </p>
-            <p className={margin} style={{ margin: 0 }}>
+            <p className={`${margin} ${flat}`}>
               {ctx.names[wrote.authorHumanId] ?? "someone"}, {day(wrote.date)}
             </p>
           </div>
@@ -820,7 +811,7 @@ function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
               the first cost on one of them replaces the group's number. */}
           {carrying && (
             <Unpacked ctx={ctx} entry={group.own} history={group.ownHistory}>
-              <p className={margin} style={{ margin: 0 }}>
+              <p className={`${margin} ${flat}`}>
                 One cost for all of {group.name} so far.{ctx.page.keepsBudget ? " The first cost on one of its lines replaces it." : ""}
               </p>
             </Unpacked>
@@ -831,8 +822,8 @@ function GroupRow({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
             </LedgerShare>
           ))}
           {!group.carrying && group.ownHistory.length > 0 && (
-            <div style={{ paddingLeft: CHEVRON }}>
-              <p className={margin} style={{ margin: 0 }}>
+            <div className={parts.indented}>
+              <p className={`${margin} ${flat}`}>
                 Before it was split{group.split ? `, ${day(group.split.date)}` : ""}:
               </p>
               <History entries={group.ownHistory} names={ctx.names} />
@@ -905,11 +896,11 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
   const empty = line.history.length === 0 && docs.length === 0 && line.payments.length === 0 && !workedOut && !(line.tpt > 0);
   // With nothing under it a line doesn't open, except for a guide, who
   // opens it to put something there.
-  if (empty && !keeps) return <div style={{ padding: `5px 0 5px ${CHEVRON}px`, ...(line.current ? {} : quiet) }}>{row}</div>;
+  if (empty && !keeps) return <div className={`${parts.plainRow} ${line.current ? "" : quiet}`.trim()}>{row}</div>;
   return (
-    <Disclosure flush summary={<div style={line.current ? undefined : quiet}>{row}</div>}>
+    <Disclosure flush summary={<div className={line.current ? undefined : quiet}>{row}</div>}>
       {editing ? (
-        <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: "6px 0 12px" }}>
+        <div className={parts.inset()}>
           <Stack gap={2}>
             {/* Taxes take a rate and nothing else: no cost row to compete with it. */}
             {line.id !== TAX_LINE && <EditRow key={line.current?.id ?? "empty"} ctx={ctx} target={line.id} from={line.current} label={line.name} shownName={<span className={margin}>cost</span>} onDirty={setCostDirty} autoFocus />}
@@ -950,7 +941,7 @@ function LineRow({ ctx, line, top }: { ctx: Ctx; line: BudgetLine; /** A group o
           foot={
             keeps && (
               <div>
-                <button type="button" className={link} aria-label={`Edit ${line.name}`} disabled={!canEdit} title={canEdit ? undefined : "Return to today to change the budget"} style={canEdit ? undefined : { opacity: 0.5, cursor: "default" }} onClick={() => setWantsEdit(true)}>
+                <button type="button" className={canEdit ? link : `${link} ${linkOff}`} aria-label={`Edit ${line.name}`} disabled={!canEdit} title={canEdit ? undefined : "Return to today to change the budget"} onClick={() => setWantsEdit(true)}>
                   Edit
                 </button>
               </div>
@@ -977,7 +968,7 @@ function tptWords(line: BudgetLine, rate: number): string {
 /** How the taxes line got its number, said where a typed cost would have its note. */
 function TaxWords({ tax }: { tax: NonNullable<BudgetPage["sheet"]["tax"]> }) {
   return (
-    <p className={margin} style={{ margin: 0 }}>
+    <p className={`${margin} ${flat}`}>
       TPT, worked out and not typed: {rateWords(tax.rate)} of the {dollars(tax.base)} that goes through the GC.
       {tax.onPaid > 0 && ` ${dollars(tax.onPaid)} of it is on what has been paid through the GC so far.`}
     </p>
@@ -1016,10 +1007,10 @@ function TaxRate({ ctx }: { ctx: Ctx }) {
     >
       <Stack gap={2}>
         <Cluster gap={2} align="flex-end">
-          <div style={{ width: "7rem" }}>
+          <div className={parts.short.rate}>
             <Input size="small" className={sprinkles({ textAlign: "right" })} label="TPT rate" name="tax-rate" value={typed} placeholder="none" onChange={(e) => setTyped(e.target.value)} />
           </div>
-          <span style={{ ...quiet, paddingBottom: 6 }}>%</span>
+          <span className={`${quiet} ${parts.unit}`}>%</span>
           {dirty && (
             <>
               <button type="submit" className={button({ variant: "primary", size: "compact" })} disabled={busy}>
@@ -1031,7 +1022,7 @@ function TaxRate({ ctx }: { ctx: Ctx }) {
             </>
           )}
         </Cluster>
-        <p className={margin} style={{ margin: 0 }}>
+        <p className={`${margin} ${flat}`}>
           {tax
             ? `Taxes are worked out: ${rateWords(tax.rate)} of every cost marked "${THROUGH_GC}", less what was paid on it some other way.`
             : "With a rate, taxes are worked out from the costs that go through the GC (the trades and the contractor, unless a line says otherwise). The rate is the only thing entered for taxes. It is the rate on what the GC bills, after any deduction."}
@@ -1066,7 +1057,7 @@ function DocumentList({ ctx, docs, onUnlink }: { ctx: Ctx; docs: LinkedDocument[
         createPortal(
           <Modal open onClose={() => setViewing(null)} title={docWords(viewing)} maxWidth={960}>
             <Stack gap={2}>
-              <iframe title={docWords(viewing)} src={hrefOf(viewing)} style={{ width: "100%", height: "72vh", border: `1px solid ${semanticColors.surfaceBorder}`, borderRadius: 6, background: semanticColors.surfacePage }} />
+              <iframe title={docWords(viewing)} src={hrefOf(viewing)} className={parts.frame} />
               <a className={`${link} ${textSize.sm}`} href={hrefOf(viewing)} target="_blank" rel="noreferrer">
                 Open it in its own tab
               </a>
@@ -1119,7 +1110,7 @@ function EditGroup({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
         <>
           {/* The group's own number is not edited (a cost goes on a line): the first line's cost replaces it. */}
           {carrying && (
-            <p className={margin} style={{ margin: 0 }}>
+            <p className={`${margin} ${flat}`}>
               One cost for all of {group.name} so far. The first cost on one of its lines replaces it.
             </p>
           )}
@@ -1138,7 +1129,7 @@ function GroupSum({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
   // sum beside them counts every line too.
   const sums = groupSums(group, { beyondBuild: true });
   if (group.lines.every((l) => l.hidden || !l.current) && !group.own) return null;
-  return <span style={{ ...quiet, paddingLeft: "1.1rem" }}>{dollars(group.carrying && group.own ? group.own.amount : sums.amount)}</span>;
+  return <span className={`${quiet} ${parts.editShown}`}>{dollars(group.carrying && group.own ? group.own.amount : sums.amount)}</span>;
 }
 
 /** How sure the group's lines are together, beside its sum: worked out
@@ -1148,7 +1139,7 @@ function GroupSum({ ctx, group }: { ctx: Ctx; group: BudgetGroup }) {
 function GroupSure({ group }: { group: BudgetGroup }) {
   const sure = groupConfidence(group, { beyondBuild: true });
   if (sure === null) return null;
-  return <span style={{ ...quiet, display: "block", textAlign: "right" }}>{percent(sure)}</span>;
+  return <span className={`${quiet} ${parts.editSure}`}>{percent(sure)}</span>;
 }
 
 /** A line, edited: its cost in a box, and behind its caret the rest. */
@@ -1172,7 +1163,7 @@ function EditLine({ ctx, line, bold, more: extra }: { ctx: Ctx; line: BudgetLine
   const old = marked && paymentsTotal(line) < marked.amount ? marked : null;
   const [proposed, setProposed] = useState<{ amount: string; date: string } | null>(null);
   const marks = <Marks words={[...lineMarks(line, docs, false), paymentsTotal(line) > 0 && `paid ${dollars(paymentsTotal(line))}`]} />;
-  const caret = <Caret open={open} onToggle={() => setOpen(!open)} label={`More on ${line.name}`} />;
+  const caret = <DisclosureCaret open={open} onToggle={() => setOpen(!open)} label={`More on ${line.name}`} />;
   return (
     <div>
       {line.id === TAX_LINE ? (
@@ -1180,12 +1171,12 @@ function EditLine({ ctx, line, bold, more: extra }: { ctx: Ctx; line: BudgetLine
         <EditCells
           caret={caret}
           name={
-            <span style={{ fontWeight: bold ? 600 : undefined }}>
+            <span className={bold ? sprinkles({ fontWeight: "semibold" }) : undefined}>
               {line.name}
               {marks}
             </span>
           }
-          cost={line.current ? <span style={{ ...quiet, paddingLeft: "1.1rem" }}>{dollars(line.current.amount)}</span> : null}
+          cost={line.current ? <span className={`${quiet} ${parts.editShown}`}>{dollars(line.current.amount)}</span> : null}
           sure={null}
           basis={null}
         />
@@ -1193,12 +1184,12 @@ function EditLine({ ctx, line, bold, more: extra }: { ctx: Ctx; line: BudgetLine
         <EditRow key={line.current?.id ?? "empty"} ctx={ctx} target={line.id} from={line.current} label={line.name} bold={bold} marks={marks} caret={caret} />
       )}
       {line.id === TAX_LINE && (
-        <div style={{ margin: `4px 0 8px ${CHEVRON}px` }}>
+        <div className={parts.under}>
           <TaxRate ctx={ctx} />
         </div>
       )}
       {old && !proposed && (
-        <p className={margin} style={{ margin: `2px 0 6px ${CHEVRON}px` }}>
+        <p className={`${margin} ${parts.under}`}>
           Marked paid before payments were counted.{" "}
           <button
             type="button"
@@ -1288,7 +1279,7 @@ function LineMore({
     if (proposed) onProposalDone?.();
   };
   return (
-    <div style={flush ? { padding: "4px 0" } : { borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: `4px 0 10px ${CHEVRON}px` }}>
+    <div className={flush ? parts.bare : parts.inset({ indent: true })}>
       <Stack gap={3}>
         {line.payments.length > 0 && <PaymentList payments={line.payments} onVoid={async (paymentId) => setError(await ctx.act({ act: "void-payment", paymentId }))} />}
         {docs.length > 0 && <DocumentList ctx={ctx} docs={docs} onUnlink={async (fileId) => setError(await ctx.act({ act: "unlink", fileId }))} />}
@@ -1440,18 +1431,18 @@ function PaymentForm({
     >
       <Stack gap={2}>
         {rest !== null && (
-          <p className={margin} style={{ margin: 0 }}>
+          <p className={`${margin} ${flat}`}>
             Closing out {line.name}: ${rest} of its cost isn't down as paid. Was it?
           </p>
         )}
         <Cluster gap={2} align="flex-end">
-          <div style={{ width: "8rem" }}>
+          <div className={parts.short.amount}>
             <Input size="small" autoFocus className={sprinkles({ textAlign: "right" })} label="Paid" name={`paid-amount-${line.id}`} value={draft.amount} placeholder="2,500" onChange={(e) => setDraft({ ...draft, amount: e.target.value })} />
           </div>
           <Input size="small" type="date" label="Date" name={`paid-date-${line.id}`} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
           {rest !== null && route}
           {rest === null && (
-          <div style={{ flex: "1 1 10rem" }}>
+          <div className={parts.fill.words}>
             <Input size="small" label="What it was" name={`paid-note-${line.id}`} value={draft.note} placeholder="Air testing, paid to Kevin" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
           </div>
           )}
@@ -1623,46 +1614,46 @@ function EditRow({
           caret={caret}
           name={
             shownName ?? (
-              <span style={{ fontWeight: bold ? 600 : undefined }}>
+              <span className={bold ? sprinkles({ fontWeight: "semibold" }) : undefined}>
                 {label}
                 {marks}
               </span>
             )
           }
           cost={
-            <Cluster gap={1} align="center" style={{ flexWrap: "nowrap" }}>
-              <span style={quiet}>$</span>
-              <div style={{ flex: "1 1 0", minWidth: 0 }}>
+            <Cluster gap={1} align="center" wrap={false}>
+              <span className={quiet}>$</span>
+              <div className={parts.fill.box}>
                 <Input size="small" className={sprinkles({ textAlign: "right" })} label={`${label}, cost`} hideLabel autoFocus={autoFocus} name={`amount-${target}`} value={draft.amount} placeholder="cost" onChange={(e) => set({ amount: e.target.value })} />
               </div>
             </Cluster>
           }
           sure={
-            <Cluster gap={1} align="center" style={{ flexWrap: "nowrap" }}>
-              <div style={{ flex: "1 1 0", minWidth: 0 }}>
+            <Cluster gap={1} align="center" wrap={false}>
+              <div className={parts.fill.box}>
                 <Input size="small" className={sprinkles({ textAlign: "right" })} label={`${label}, how sure, in percent`} hideLabel name={`confidence-${target}`} value={draft.confidence} placeholder="80" onChange={(e) => set({ confidence: e.target.value })} />
               </div>
-              <span style={quiet}>%</span>
+              <span className={quiet}>%</span>
             </Cluster>
           }
           basis={<Select label={`${label}, based on`} hideLabel name={`basis-${target}`} size="small" value={draft.basis} options={(start.basis === "paid" ? [...ENTRY_BASES, "paid" as const] : ENTRY_BASES).map((b) => ({ value: b, label: b }))} onChange={(e) => set({ basis: e.target.value as Basis })} />}
         />
         {open && (
-          <div style={{ borderLeft: `2px solid ${semanticColors.surfaceBorder}`, padding: "4px 0 4px 12px", margin: `0 0 8px ${CHEVRON}px` }}>
+          <div className={parts.inset({ indent: true })}>
             <Stack gap={2}>
               <Cluster gap={2} align="flex-end">
-                <div style={{ flex: "1 1 18rem" }}>
+                <div className={parts.fill.note}>
                   <Input size="small" label="A note, if it helps" name={`note-${target}`} value={draft.note} placeholder="Next step: get a quote." onChange={(e) => set({ note: e.target.value })} />
                 </div>
                 <Input size="small" type="date" label="Date" name={`date-${target}`} value={draft.date} onChange={(e) => set({ date: e.target.value })} />
               </Cluster>
               {band && (
-                <p className={margin} style={{ margin: 0 }}>
+                <p className={`${margin} ${flat}`}>
                   yay! {dollars(band.low)} · oops {dollars(band.high)}
                 </p>
               )}
               {behind && (
-                <p className={textSize.sm} style={{ ...quiet, margin: 0 }}>
+                <p className={`${textSize.sm} ${quiet} ${flat}`}>
                   That date is before the cost showing now ({day(from!.date)}). It will be kept in the history, and the line stays as it is.
                 </p>
               )}

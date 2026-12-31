@@ -119,11 +119,12 @@ describe("camp folder and file names", () => {
 
 describe("what a group gets on a project-n03", () => {
   it("only what the project has so far; every other kind of project keeps the whole list", () => {
-    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["edit", "people", "campCards"]);
-    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["edit", "campCards"]);
-    expect(featuresForProject(featuresOf("Observer"), "project-n03")).toEqual([]);
-    // A Client writes cards in a camp and nothing else (2026-12-29).
-    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual(["campCards"]);
+    // The Budget came over on 2026-12-31: everyone reads it, a Guide writes it.
+    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["edit", "people", "budgetSheet", "budget", "campCards"]);
+    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["edit", "budgetSheet", "campCards"]);
+    expect(featuresForProject(featuresOf("Observer"), "project-n03")).toEqual(["budgetSheet"]);
+    // A Client writes cards in a camp, reads the Budget, and nothing else (2026-12-29).
+    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual(["budgetSheet", "campCards"]);
     for (const type of ["project-n02", "website", null, undefined]) {
       expect(featuresForProject(featuresOf("Client"), type)).toEqual(featuresOf("Client"));
     }
@@ -140,7 +141,11 @@ describe("what a group gets on a project-n03", () => {
       expect(features.every((f) => PROJECT_N03_FEATURES.includes(f))).toBe(true);
       expect(features).not.toContain("dailyLog");
       expect(features).not.toContain("letters");
-      expect(features).not.toContain("budget");
+      // The Budget is a Guide's to write, as on every other project, and
+      // nothing that leans on cost files came with it.
+      expect(features.includes("budget")).toBe(group === "Guide");
+      expect(features).toContain("budgetSheet");
+      expect(features).not.toContain("costs");
     }
   });
 

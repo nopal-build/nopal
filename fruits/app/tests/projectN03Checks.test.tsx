@@ -106,7 +106,7 @@ beforeEach(() => {
   ];
 });
 
-const KEYS = ["information", "existing-conditions", "client-decisions", "materials", "trades-and-sequence"];
+const KEYS = ["drawings-and-specs", "existing-conditions", "client-decisions", "materials", "trades-and-sequence"];
 const positions = (id: string) => campChecks(stored(id)).map((check) => check.position);
 
 describe("a camp's five checks", () => {
@@ -137,9 +137,9 @@ describe("a camp's five checks", () => {
   });
 
   it("setting one writes down who and when, and setting it again replaces both", async () => {
-    await setCheck(PROJECT, "design", "information", "open", GIA, new Date("2026-12-01T10:00:00Z"));
+    await setCheck(PROJECT, "design", "drawings-and-specs", "open", GIA, new Date("2026-12-01T10:00:00Z"));
     expect(campChecks(stored("design-camp"))[0]).toMatchObject({ by: GIA, at: "2026-12-01T10:00:00.000Z" });
-    await setCheck(PROJECT, "design", "information", "clear", GUS, new Date("2026-12-05T10:00:00Z"));
+    await setCheck(PROJECT, "design", "drawings-and-specs", "clear", GUS, new Date("2026-12-05T10:00:00Z"));
     expect(campChecks(stored("design-camp"))[0]).toMatchObject({ position: "clear", by: GUS, at: "2026-12-05T10:00:00.000Z" });
     expect(stored("design-camp")).not.toContain("Gia");
     // A check nobody set says nobody did.
@@ -317,7 +317,7 @@ describe("what the page shows of the cards", () => {
     // Not c1: it is another camp's.
     expect(materials.cards.map((card) => [card.id, card.where])).toEqual([["c8", "Soils"]]);
     expect((await open("?camp=design&check=client-decisions")).cards.map((card) => [card.id, card.where])).toEqual([["c7", null]]);
-    expect((await open("?camp=design&check=information")).cards).toEqual([]);
+    expect((await open("?camp=design&check=drawings-and-specs")).cards).toEqual([]);
     // A check there isn't, and a side-quest, which has none: all the cards.
     expect((await open("?camp=design&check=weather")).pressed).toBeNull();
     expect((await open("?quest=soils&check=materials")).pressed).toBeNull();
@@ -332,7 +332,7 @@ describe("two people at once, each on a page read before the other wrote", () =>
     expect(await act({ intent: "set-check", camp: "design", check: "materials", position: "clear" })).toEqual({ ok: true });
     session.user = { _id: "humans:cal", name: "Cal Crafter", email: "cal@example.com", role: "Human" };
     session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
-    expect(await act({ intent: "set-check", camp: "design", check: "information", position: "open" })).toEqual({ ok: true });
+    expect(await act({ intent: "set-check", camp: "design", check: "drawings-and-specs", position: "open" })).toEqual({ ok: true });
     expect(positions("design-camp")).toEqual(["open", "not-looked-at", "not-looked-at", "clear", "not-looked-at"]);
     expect(campChecks(stored("design-camp"))[3].by).toEqual(GIA);
     expect(campChecks(stored("design-camp"))[0].by).toEqual(CAL);
@@ -362,7 +362,7 @@ describe("two people at once, each on a page read before the other wrote", () =>
       sideQuests: camp.sideQuests.map((quest) => ({ id: quest.id, title: quest.title })),
     }));
     await setCheck(PROJECT, "build", "materials", "clear", GIA);
-    await setCheck(PROJECT, "design", "information", "open", GIA);
+    await setCheck(PROJECT, "design", "drawings-and-specs", "open", GIA);
     await fileCard(PROJECT, "c7", "client-decisions", true);
     expect(await saveRoutePlan(PROJECT, revision, JSON.stringify(route))).toEqual({ ok: true });
     const after = await loadProjectN03(PROJECT);
@@ -403,10 +403,10 @@ describe("who calls a check and who files a card", () => {
     session.user = { _id: "humans:cal", name: "Cal Crafter", email: "cal@example.com", role: "Human" };
     session.role = { isOwner: true, guiding: false, features: ["edit", "campCards"] };
     expect(await act({ ...set, position: "open" })).toEqual({ ok: true });
-    expect(await act({ ...fileIt, card: "c8", check: "information" })).toEqual({ ok: true });
+    expect(await act({ ...fileIt, card: "c8", check: "drawings-and-specs" })).toEqual({ ok: true });
     expect(await act({ ...fileIt, check: "", filed: "0" })).toEqual({ ok: true });
     expect(campChecks(stored("design-camp"))[3]).toMatchObject({ position: "open", by: CAL });
-    expect(cardFiling(stored("c8"))).toEqual(["information"]);
+    expect(cardFiling(stored("c8"))).toEqual(["drawings-and-specs"]);
     expect(cardFiling(stored("c7"))).toEqual([]);
   });
 
@@ -552,7 +552,7 @@ describe("the strip, the line and a card, as drawn", () => {
     const html = renderToStaticMarkup(<FilingKeys filed={["client-decisions", "materials"]} onFile={() => {}} />);
     const keys = [...html.matchAll(/role="button"[^>]*aria-pressed="(true|false)"[^>]*>(.*?)<\/span><\/span>/g)].map((m) => [m[2].replace(/<[^>]+>/g, ""), m[1]]);
     expect(keys).toEqual([
-      ["Information 1", "false"],
+      ["Specs 1", "false"],
       ["Conditions 2", "false"],
       ["Client 3", "true"],
       ["Materials 4", "true"],
@@ -616,7 +616,7 @@ describe("the keys on a card", () => {
   });
 
   it("a press toggles from what the card will be under once the asks before it have landed, the one on its way too", () => {
-    const ask = (check: "materials" | "information" | null, filed: boolean, card = "c7") => ({ card, check, filed });
+    const ask = (check: "materials" | "drawings-and-specs" | null, filed: boolean, card = "c7") => ({ card, check, filed });
     expect(filedAfter([], [], "c7", "materials")).toBe(false);
     expect(filedAfter(["materials"], [], "c7", "materials")).toBe(true);
     // Pressed twice before the page has read again: the second undoes the first.
@@ -626,12 +626,12 @@ describe("the keys on a card", () => {
     expect(filedAfter(["materials"], [ask(null, false)], "c7", "materials")).toBe(false);
     expect(filedAfter(["materials"], [ask(null, false), ask("materials", true)], "c7", "materials")).toBe(true);
     // Another check's ask, and another card's, change nothing here.
-    expect(filedAfter([], [ask("information", true), ask("materials", true, "c8")], "c7", "materials")).toBe(false);
+    expect(filedAfter([], [ask("drawings-and-specs", true), ask("materials", true, "c8")], "c7", "materials")).toBe(false);
   });
 
   it("asks go one at a time, and one for the card being edited waits with those behind it", () => {
     const a = { card: "c7", check: "materials" as const, filed: true };
-    const b = { card: "c9", check: "information" as const, filed: true };
+    const b = { card: "c9", check: "drawings-and-specs" as const, filed: true };
     expect(askToSend([], false, null)).toBeNull();
     expect(askToSend([a, b], false, null)).toBe(a);
     // One is on its way.
@@ -669,7 +669,7 @@ describe("the dot", () => {
     for (const state of ["focus", "upcoming"] as const) {
       expect(dot(state).match(/data-n03-check=/g)).toHaveLength(5);
       expect(cleared(dot(state))).toEqual([]);
-      expect(cleared(dot(state, [true, false, true, false, false]))).toEqual(["information", "client-decisions"]);
+      expect(cleared(dot(state, [true, false, true, false, false]))).toEqual(["drawings-and-specs", "client-decisions"]);
       expect(cleared(dot(state, [true, true, true, true, true]))).toHaveLength(5);
     }
   });

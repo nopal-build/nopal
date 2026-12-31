@@ -27,10 +27,32 @@
 // from anyone who writes the project, as the Vault would take the same
 // change to a `camp.md` (Gerald, 2026-12-08).
 //
+// The backpack holds the project's tools, in one order (`backpackTools.ts`):
+// each one the project has, for everyone who opens this page, and each
+// one it hasn't, on offer to whoever may add it and to nobody else. That
+// is a Guide for both today, by two rules: the Kanban Garden's is
+// `guiding` (`people`), the Budget's is the Budget's own (`budget`).
+//
 // The project's Kanban Garden (one board, `addKanbanGarden`) is reached
 // from the backpack. Adding it IS a lock: a Guide's alone, here and in
 // the Vault (Gerald, 2026-12-10). Its link, for everyone who opens this
 // page, is to the board's own page (`project-n03.$folderId_.garden.tsx`).
+//
+// The Budget is the one the older project pages have (`BudgetView.tsx`,
+// `budgetPage.server.ts`), by its own rules: everyone here reads it
+// (`budgetSheet`), a Guide writes it (`budget`), a line a Guide hid goes
+// only to Guides. Adding it is the Budget's own start, a post to
+// `/api/budget`, which is where every write to it goes; nothing of it is
+// written through this page's action. Taken out (`?tool=budget`), it has
+// the whole window under the app's bar (`BackpackToolOut`), and this
+// page stays underneath, out of sight: the place looked at (and a
+// pressed check) is still in the address, so the way back, or the
+// browser's Back, is that place again, with a card half written still
+// there and the page scrolled to where it was (`keptScroll`). The
+// selected card is not kept. While it is out the keys that act on cards
+// do nothing: `PlaceContent.tsx` looks for `data-n03-tool-out`. A Guide's warnings from it (`budgetSignals`)
+// show as one mark on its place and on the backpack. Nothing of the
+// Budget is on the route, the rail, a camp or a card.
 //
 // The place looked at is in the address (`?camp=` or `?quest=`, a folder
 // id, which moving a camp doesn't change). With neither, or with one the
@@ -38,9 +60,9 @@
 // (`openingCamp`: the one in focus). On a camp, `?check=` is the one of
 // its checks being looked at: then the cards shown are the ones filed
 // under it, the camp's and its side-quests', and no others.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
-import { data, Link, redirect, useLoaderData, useNavigate } from "react-router";
+import { data, Link, redirect, useLoaderData, useNavigate, useRevalidator } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
 import {
   addCamp,
@@ -86,7 +108,11 @@ import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
 import { CampChecks, CheckLine, type CheckOnPage } from "../components/project-n03/CampChecks";
-import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
+import { Backpack, BackpackToolOut, type BackpackOut, type BackpackTool } from "../components/project-n03/Backpack";
+import { BACKPACK_TOOLS, placeQuery, toolOut, withQuery } from "../components/project-n03/backpackTools";
+import { BudgetView } from "../components/BudgetView";
+import { localDateString } from "../components/TodayLog";
+import { budgetAsOf, loadBudgetPage, readBudget } from "../data/budgetPage.server";
 import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { useFilingQueue } from "../components/project-n03/useFilingQueue";
 import { EditCamps } from "../components/project-n03/EditCamps";
@@ -125,6 +151,15 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // The check being looked at, on a camp: one of its five, or none.
   const askedCheck = asked.get("check") ?? "";
   const pressed = checks && isCheckKey(askedCheck) ? askedCheck : null;
+
+  // The Budget: whether the project has one, what a Guide should hear
+  // about, and its page when it is out of the backpack. A read that
+  // failed is not "no budget": it is listed, says it didn't load when
+  // taken out, and nobody is offered to add a second one.
+  const budgetRead = await readBudget(folder._id, role.features);
+  const budgetThere = !!budgetRead.sheet || budgetRead.down;
+  const out = budgetThere ? toolOut(asked.get("tool")) : null;
+  const budgetOut = out === "budget" ? await loadBudgetPage({ folder, features: role.features, read: budgetRead, asOf: budgetAsOf(asked.get("asOf")) }) : null;
 
   const onPage = (card: { id: string; number: number }, where: string | null): CardDocument => ({
     id: card.id,
@@ -173,10 +208,17 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     canEdit: role.isOwner,
     canWrite: role.isOwner || role.features.includes("campCards"),
     canFocus: role.isOwner && role.guiding,
-    // A Guide sets up the backpack; everyone else reads it.
-    canConfigureBackpack: role.guiding,
-    kanbanGarden: kanbanGarden ? { href: projectN03GardenPath(folder._id) } : null,
+    // The backpack: a Guide adds a tool; everyone reads what is in it.
+    kanbanGarden: !!kanbanGarden,
     canAddKanbanGarden: role.guiding && !kanbanGarden,
+    budget: {
+      there: budgetThere,
+      canAdd: role.features.includes("budget") && !budgetThere,
+      // Only whoever keeps the budget is sent its signals, so only they are marked.
+      mark: budgetRead.signals.length > 0,
+    },
+    budgetOut,
+    canBudget: role.features.includes("budget"),
     ...(await navFor(user._id)),
   };
 }
@@ -347,7 +389,7 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, checks, pressed, clear, waiting, canEdit, canWrite, canFocus, canConfigureBackpack, kanbanGarden, canAddKanbanGarden } =
+  const { project, map, plan, selected, summary, cards, checks, pressed, clear, waiting, canEdit, canWrite, canFocus, kanbanGarden, canAddKanbanGarden, budget, budgetOut, canBudget } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
@@ -369,17 +411,81 @@ export default function ProjectN03() {
   const next = camp && !sideQuest ? map.camps[map.camps.indexOf(camp) + 1] : null;
   // The action bar is for a place and someone who can write a card on it.
   const hasActions = !planning && canWrite && placeId !== null;
-  // The page reads the project again once it is added, and the way to
-  // add it gives place to the link.
+  // The backpack's tools, in their one order. Each link carries the
+  // place being looked at, so the way back from a tool is that place.
+  // The page reads the project again once a tool is added, and the way
+  // to add it gives place to the link.
   const gardenWrite = usePlaceWrite();
-  let garden: BackpackGarden | null = null;
-  if (kanbanGarden) garden = kanbanGarden;
-  else if (canAddKanbanGarden)
-    garden = { onAdd: () => gardenWrite.post({ intent: "add-kanban-garden" }), busy: gardenWrite.busy, error: gardenWrite.error };
+  const revalidator = useRevalidator();
+  const [budgetAdd, setBudgetAdd] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // The Budget's own start (`api.budget.tsx`), dated the writer's day.
+  const addBudget = async () => {
+    setBudgetAdd({ busy: true, error: null });
+    const res = await fetch("/api/budget", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ act: "start", projectFolderId: project.id, today: localDateString() }),
+    }).catch(() => null);
+    const error = !res ? "That didn't reach us. Check your connection and try again." : res.ok ? null : (((await res.json().catch(() => ({}))) as { error?: string }).error ?? "That didn't save.");
+    // The button waits until the page has read the project again and
+    // given its place to the link: a second press would only be refused.
+    if (!error) await revalidator.revalidate();
+    setBudgetAdd({ busy: false, error });
+  };
+  const here = placeQuery(selected, pressed);
+  // One case per tool in the list: a tool added there with no case here
+  // does not compile, so it can't be drawn as one of the others.
+  const tools: BackpackTool[] = BACKPACK_TOOLS.map(({ key, name, addLabel }): BackpackTool => {
+    switch (key) {
+      case "garden":
+        if (kanbanGarden) return { key, name, to: withQuery(projectN03GardenPath(project.id), here) };
+        if (canAddKanbanGarden) return { key, name, add: { label: addLabel, busyLabel: "Adding…", onAdd: () => gardenWrite.post({ intent: "add-kanban-garden" }), busy: gardenWrite.busy, error: gardenWrite.error } };
+        return { key, name };
+      case "budget":
+        if (budget.there) return { key, name, to: withQuery(base, here, "tool=budget"), mark: budget.mark };
+        if (budget.canAdd) return { key, name, add: { label: addLabel, busyLabel: "Adding…", onAdd: addBudget, busy: budgetAdd.busy, error: budgetAdd.error } };
+        return { key, name };
+      default: {
+        const unplaced: never = key;
+        throw new Error(`The backpack has a tool this page has no place for: ${unplaced}`);
+      }
+    }
+  });
+  const out: BackpackOut | null = budgetOut
+    ? {
+        key: "budget",
+        name: "Budget",
+        back: { to: withQuery(base, here), title: sideQuest?.title || camp?.title || project.name },
+        children: <BudgetView projectFolderId={project.id} budget={budgetOut.budget} down={budgetOut.down} canStart={canBudget} names={budgetOut.names} onChanged={() => revalidator.revalidate()} />,
+      }
+    : null;
+
+  // The page scrolls inside the app's `<main>`, not the window, and with
+  // a tool out it is the tool that scrolls there. So where the page was
+  // is kept while it is in sight, the tool starts at its top, and the
+  // page is put back where it was on the way back. In a layout effect:
+  // the scroll event that hiding the page sets off must not be heard as
+  // the person scrolling.
+  const keptScroll = useRef(0);
+  const isOut = !!out;
+  useLayoutEffect(() => {
+    const main = document.querySelector("main");
+    if (!main) return;
+    if (isOut) {
+      main.scrollTop = 0;
+      return;
+    }
+    main.scrollTop = keptScroll.current;
+    const keep = () => (keptScroll.current = main.scrollTop);
+    main.addEventListener("scroll", keep, { passive: true });
+    return () => main.removeEventListener("scroll", keep);
+  }, [isOut]);
 
   return (
     <AppLayout>
-      <CenterContent maxWidth={1160}>
+      {out && <BackpackToolOut out={out} />}
+      {/* Under a tool that is out the page is kept, not drawn. */}
+      <CenterContent maxWidth={1160} hidden={!!out}>
         {planning ? (
           <EditCamps project={map} name={project.name} initialId={camp?.id} {...plan} clear={clear} onClose={() => setPlanningId(null)} />
         ) : (
@@ -477,9 +583,10 @@ export default function ProjectN03() {
           </Stack>
         )}
       </CenterContent>
-      <div hidden={planning} className="n03-project-tools">
-        {hasActions && <ActionBar onNew={() => setNewCardAsk((asked) => asked + 1)} />}
-        <Backpack canConfigure={canConfigureBackpack} garden={garden} />
+      {/* With a tool out there is nothing to do on the page, and the tool has the window. */}
+      <div hidden={planning || !!out} className="n03-project-tools">
+        {hasActions && !out && <ActionBar onNew={() => setNewCardAsk((asked) => asked + 1)} />}
+        <Backpack tools={tools} />
       </div>
     </AppLayout>
   );

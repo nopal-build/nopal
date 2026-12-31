@@ -118,7 +118,10 @@ async function act({ request }: ActionFunctionArgs) {
   if (!line || line.hidden) return Response.json({ error: "That line isn't on this budget." }, { status: 404 });
   // Only a confirmed cost links (ADR-020), judged on the reading as it
   // stands now, from the same rows the Costs tab shows.
-  const row = (await loadProjectFiles(folder)).find((r) => r.fileId === fileId);
+  // Only a `project-n02` has cost files: the same rule the sheet is read
+  // by (`budgetPage.server.ts`), so a link that no page would show can't
+  // be made on any other kind of project.
+  const row = folder.folder_type === "project-n02" ? (await loadProjectFiles(folder)).find((r) => r.fileId === fileId) : undefined;
   const refused = refuseLink(row);
   if (refused) return Response.json({ error: refused }, { status: 400 });
   const linked = await linkDocument({ projectFolderId: folder._id, fileId, lineId: line.id, authorHumanId: user._id, vendor: row?.cost?.vendor ?? "", kind: row?.kind ?? "" });

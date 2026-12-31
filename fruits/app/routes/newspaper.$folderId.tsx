@@ -32,9 +32,8 @@ import { getProjectRole, getProjectSharing, isProjectFolder } from "robustness-c
 import { loadProjectFiles, type ProjectFileRow } from "robustness-core/data/fileFolders.server";
 import { FILING_KINDS } from "robustness-core/data/syncFiling.server";
 import { pageLogs, projectLogbook } from "robustness-core/data/citedLogs.server";
-import { listBudgetChanges } from "robustness-core/data/budget.server";
-import { listBudgetLinks } from "robustness-core/data/budgetLinks.server";
-import { EARLIEST_DAY, budgetFromChanges, budgetPageFor, budgetSignals, firstDayOf, isCalendarDay, type BudgetPage, type BudgetSignal } from "robustness-core/data/budgetSheet";
+import type { BudgetPage, BudgetSignal } from "robustness-core/data/budgetSheet";
+import { budgetAsOf, loadBudgetPage, readBudget } from "../data/budgetPage.server";
 import { currentSeedRound, listPacketFiles, listSeedQuestions } from "robustness-core/data/seedPackets.server";
 import { SeedPacket, SeedRoundQuiet, type SeedingForPage } from "../components/SeedPacket";
 import { BudgetView, type BudgetNames } from "../components/BudgetView";
@@ -151,26 +150,13 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // writes it, to start one. The sheet is one query, read here to know
   // whether the tab exists.
   // A read that failed is not "no budget": the tab stays and says so.
-  let budgetDown = false;
-  const budgetChanges = features.includes("budgetSheet")
-    ? await listBudgetChanges(folder._id).catch(() => {
-        budgetDown = true;
-        return null;
-      })
-    : null;
-  const sheet = budgetChanges ? budgetFromChanges(budgetChanges) : null;
-  // `?asOf=2026-07-20` reads the Budget tab as of that day, from the same
-  // rows. Anything that is not a calendar day is as it stands.
-  const asOfParam = new URL(request.url).searchParams.get("asOf");
-  // A day that hasn't happened is no earlier day. The server's own day
-  // is let through: a reader ahead of it (their yesterday is the
-  // server's today) must be able to go back one day. The page treats
-  // any day it is given as an earlier one and offers the way back.
-  const budgetAsOf = isCalendarDay(asOfParam) && asOfParam >= EARLIEST_DAY && asOfParam <= new Date().toISOString().slice(0, 10) ? asOfParam : null;
-  // Paid running past what a line was expected to cost, for whoever
-  // keeps the budget: it goes in their pack. Always from the sheet as it
-  // stands, whatever day the tab is showing.
-  const budgetSignalList: BudgetSignal[] = sheet && features.includes("budget") ? budgetSignals(sheet) : [];
+  // The signals, for whoever keeps the budget, go in their pack.
+  const budgetRead = await readBudget(folder._id, features);
+  const sheet = budgetRead.sheet;
+  let budgetDown = budgetRead.down;
+  // `?asOf=2026-07-20` reads the Budget tab as of that day (`budgetAsOf`).
+  const budgetAsOfDay = budgetAsOf(new URL(request.url).searchParams.get("asOf"));
+  const budgetSignalList: BudgetSignal[] = budgetRead.signals;
   const allowed = tabsFor(features, { budgetStarted: !!sheet || budgetDown }).filter((t) => t !== "sensorData" || !!loadCellFolder || !!boxHardwareFolder);
   const tab = resolveProjectTab(new URL(request.url).searchParams.get("tab"), allowed);
   if (!tab) throw new Response("Not found", { status: 404 });
@@ -317,19 +303,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // says to them.
   const canBudget = features.includes("budget");
   let budget: BudgetPage | null = null;
-  const budgetNames: BudgetNames = {};
-  const links = sheet && tab === "budget" ? await listBudgetLinks(folder._id).catch(() => null) : [];
-  // The sheet without its documents is not the sheet: say it didn't load.
-  if (links === null) budgetDown = true;
-  if (sheet && links && tab === "budget") {
-    // The cost rows are about ten queries: read only when a document is
-    // linked, or for the guide's list to pick from.
-    const costRows = (links.length > 0 || canBudget) && folder.folder_type === "project-n02" ? await loadProjectFiles(folder) : [];
-    const shown = budgetAsOf && budgetChanges ? (budgetFromChanges(budgetChanges, { asOf: budgetAsOf }) ?? sheet) : sheet;
-    budget = budgetPageFor({ sheet: shown, links, rows: costRows, features, asOf: budgetAsOf, current: sheet, since: (budgetChanges && firstDayOf(budgetChanges)) ?? undefined });
-    // From the page as this reader gets it: no name for a hidden line's history.
-    const ids = [...new Set(budget.sheet.groups.flatMap((g) => [...g.ownHistory, ...g.lines.flatMap((l) => l.history)].map((h) => h.authorHumanId)))];
-    for (const h of await getHumansById(ids)) budgetNames[h._id] = firstName(h);
+  let budgetNames: BudgetNames = {};
+  if (sheet && tab === "budget") {
+    const page = await loadBudgetPage({ folder, features, read: budgetRead, asOf: budgetAsOfDay });
+    budget = page.budget;
+    budgetNames = page.names;
+    if (page.down) budgetDown = true;
   }
   // Only a role on the list marks: /api/graphlog/marks refuses a share
   // from before roles, which reads as an Observer here (same as Steep).

@@ -49,6 +49,39 @@
 // so the walk a person judges is as seeded. `--copy --remove` takes the
 // copy away.
 //
+// The Budget and Backpack row (2026-12-31) adds, to a walk already there
+// too, each only where it is missing:
+//   - A Kanban Garden, added as a Guide adds it (`addKanbanGarden`),
+//     its board left empty.
+//   - A Budget, started as a Guide starts one (`startBudget`) and then
+//     filled by the Budget's own writes, but for two kinds of row
+//     nothing writes that way any more, which go straight in the table
+//     (`carried`): a group's own number, and a cost typed on the taxes
+//     line. ADDING IT CAN'T BE TAKEN BACK short of `--remove`: a run of
+//     this file on a walk judged by hand puts a Budget on it for good. Its figures are This Healthy
+//     House's current ones when a copy of them is on this machine
+//     (`FIGURES`, a file outside the repo: a client's live numbers,
+//     copied once on Austin's word, never committed), written oldest
+//     first so each line's history and the timeline read as they do
+//     there; every row is the sample Guide's, and no document is linked.
+//     With no copy it is April's estimate (`aprilEstimate.ts`). A Budget
+//     already started is left exactly as it is: nothing is added to it.
+//
+// `--bare=1`, `--bare=2` and `--bare=yours` make a second kind of
+// sample, "Camps walk (no tools 1)" and so on: the same route and
+// people with neither tool added, because adding one can't be undone.
+// A script drives the numbered ones and spends them
+// (`camps-walk-backpack.cjs`); the one called yours is left for Austin
+// to add a Budget on by hand. Each takes `--remove`.
+//
+// `--older` makes "Budget compare (driven)": a project of the older
+// type with the same people and nothing on it, for the script to start a
+// Budget on and do the same steps as on a camps project, so the two can
+// be compared without writing to "Budget walk". It takes `--remove`.
+//
+// `--remove` also takes a project's Budget rows away, which removing its
+// folder does not (they are kept beside the project, not in it).
+//
 // Everything is made by the steps a person goes through, with the
 // server's own functions: the project is started (`startProject`), its
 // people are written by the writer the invite flow ends in
@@ -103,14 +136,33 @@ import {
   type ProjectN03,
   type RouteCamp,
 } from "robustness-core/data/projectN03";
-import { addCard, answerCard, fileCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
+import { addCard, addKanbanGarden, answerCard, fileCard, loadProjectN03, moveFocus, planRevision, saveRoutePlan, setCheck } from "robustness-core/data/projectN03.server";
+import { addLine, addPayment, closeOutLine, hideLine, loadBudget, markBeyondBuild, markThroughGc, saveEntry, setTaxRate, startBudget, type BudgetResult } from "robustness-core/data/budget.server";
+import { findLine } from "robustness-core/data/budgetSheet";
+import type { Basis } from "robustness-core/data/budgetLines";
+import { query } from "robustness-core/data/generic.server";
 import { getProjectSharing, writeProjectSharing } from "robustness-core/data/projectSharing.server";
-import { deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
+import { createVaultFolder, deleteVaultFolderCascade, ensureVaultRootFolders, getFileRefById, listFolderChildren, updateFileRef } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { startProject } from "../app/data/startProject.server";
+import { APRIL_DAY, APRIL_ESTIMATE } from "./aprilEstimate";
 
 const COPY = process.argv.includes("--copy");
-const NAME = COPY ? "Camps walk (driven)" : "Camps walk";
+// A sample with neither tool in its backpack: `--bare=1`, `--bare=2`, `--bare=yours`.
+const BARE = process.argv.find((arg) => arg.startsWith("--bare="))?.slice("--bare=".length) ?? null;
+if (BARE !== null && !["1", "2", "yours"].includes(BARE)) {
+  console.error("--bare takes 1, 2 or yours. Nothing was done.");
+  process.exit(2);
+}
+// A project of the older type, empty, to compare a Budget against.
+const OLDER = process.argv.includes("--older");
+const NAME = OLDER ? "Budget compare (driven)" : BARE ? `Camps walk (no tools${BARE === "yours" ? ", yours" : ` ${BARE}`})` : COPY ? "Camps walk (driven)" : "Camps walk";
+// This Healthy House's current Budget, copied to this machine and kept
+// out of the repo. Somewhere else with `BUDGET_FIGURES`.
+const FIGURES = process.env.BUDGET_FIGURES ?? path.join(homedir(), ".local/share/nopal/thh-budget.json");
 const APP = "http://localhost:3001";
 const PEOPLE = [
   { email: "walk-crafter@example.com", name: "Cal Crafter", role: "Crafter" },
@@ -283,7 +335,7 @@ const ROUTE: SampleCamp[] = [
   {
     title: "Tile and cabinets",
     summary: "Bath tile, kitchen cabinets and counters.",
-    checks: { information: CLEAR, "client-decisions": CLEAR, materials: { is: "open" }, "trades-and-sequence": { is: "open" } },
+    checks: { "drawings-and-specs": CLEAR, "client-decisions": CLEAR, materials: { is: "open" }, "trades-and-sequence": { is: "open" } },
     cards: ["Cabinets are due in about four weeks."],
   },
   {
@@ -470,6 +522,126 @@ async function seedSaid(folder: VaultFolder, people: People): Promise<number> {
   return added;
 }
 
+/** A copied Budget, flat: a line (`L`: id, name, and five flags: added,
+ * hidden, beyond the build, closed out, through the GC), then its costs
+ * newest first (`E`: line, day, amount, how sure, basis, note) and its
+ * payments (`P`: line, day, amount, route, note); a group's own number
+ * from before it was split is a `G` row (group, day, amount, how sure,
+ * basis, note). */
+type CopiedRow =
+  | ["L", string, string, string, number | null]
+  | ["E" | "G", string, string, number, number, Basis, string, number]
+  | ["P", string, string, number, string, string];
+type Copied = { taxRate: number | null; rows: CopiedRow[] };
+
+/** The backpack's two tools on a walk: each only where the project has
+ * none. Says what it did. */
+async function seedBackpack(folder: VaultFolder, guide: Human): Promise<string> {
+  const said: string[] = [];
+  const { kanbanGarden } = await loadProjectN03(folder);
+  if (kanbanGarden) said.push("The Kanban Garden was already there.");
+  else {
+    const added = await addKanbanGarden(folder, guide.role);
+    if (!added.ok) throw new Error(`The Kanban Garden wasn't added: ${added.error}`);
+    said.push("Added a Kanban Garden, its board empty.");
+  }
+  if (await loadBudget(folder._id)) said.push("The Budget was already there and was left as it is.");
+  else if (existsSync(FIGURES)) said.push(await seedCopiedBudget(folder, guide, JSON.parse(readFileSync(FIGURES, "utf8")) as Copied));
+  else said.push(await seedAprilBudget(folder, guide));
+  return said.join(" ");
+}
+
+/** A row nothing writes through the Budget's acts any more (a group's
+ * own number, the taxes line's typed cost), straight in the table,
+ * shaped as `budget.server.ts` appends one. */
+async function carried(folder: VaultFolder, guide: Human, row: { target: string; amount: number; confidence: number; basis: Basis; date: string; note?: string }): Promise<void> {
+  const { note, ...rest } = row;
+  await query(`CREATE budget_changes CONTENT $row`, {
+    row: { project_folder_id: folder._id, author_human_id: guide._id, created_at: new Date().toISOString(), kind: "entry", ...rest, ...(note ? { note } : {}) },
+  });
+}
+
+async function seedAprilBudget(folder: VaultFolder, guide: Human): Promise<string> {
+  const who = { projectFolderId: folder._id, authorHumanId: guide._id, today: new Date().toISOString().slice(0, 10) };
+  const must = (what: string, result: BudgetResult) => {
+    if (!result.ok) throw new Error(`${what}: ${result.error}`);
+  };
+  must("start", await startBudget(who));
+  for (const figure of APRIL_ESTIMATE) {
+    const row = { target: figure.target, amount: figure.amount, confidence: figure.confidence, basis: (figure.basis ?? "guess") as Basis, date: APRIL_DAY, note: figure.note };
+    if (figure.carried) await carried(folder, guide, row);
+    else must(figure.target, await saveEntry({ ...who, ...row }));
+  }
+  return `Started a Budget on April's estimate (no copied figures at ${FIGURES}).`;
+}
+
+/** The copied Budget, by the Budget's own writes, in the order they
+ * would have been made: lines added, every cost oldest first, payments,
+ * then the marks, the tax rate, the closes and last the hides (a hidden
+ * line takes nothing). Two kinds of row go straight in the table, and
+ * are counted: a group's own number, and a cost typed on the taxes line,
+ * which the Budget's acts refuse today because the rule came later. Any
+ * other refusal stops the seed: it is a fault in the copy, not a rule. */
+async function seedCopiedBudget(folder: VaultFolder, guide: Human, copied: Copied): Promise<string> {
+  const who = { projectFolderId: folder._id, authorHumanId: guide._id, today: new Date().toISOString().slice(0, 10) };
+  const must = (what: string, result: BudgetResult) => {
+    if (!result.ok) throw new Error(`${what}: ${result.error}`);
+  };
+  must("start", await startBudget(who));
+
+  const lines = copied.rows.filter((row): row is Extract<CopiedRow, ["L", ...unknown[]]> => row[0] === "L");
+  // A line the project added gets a new id here: found again by its name.
+  const idOf = new Map<string, string>();
+  for (const [, id, name, flags] of lines) {
+    if (flags[0] !== "1") {
+      idOf.set(id, id);
+      continue;
+    }
+    const groupId = id.slice(0, id.indexOf("."));
+    must(`add ${name}`, await addLine({ ...who, groupId, name }));
+    const made = (await loadBudget(folder._id))!.groups.find((g) => g.id === groupId)!.lines.find((l) => l.added && l.name === name);
+    if (!made) throw new Error(`The added line ${name} isn't on the sheet.`);
+    idOf.set(id, made.id);
+  }
+
+  // Costs, oldest first: by day, and within a day in the order saved
+  // (the copy lists each line's newest first).
+  const costs = copied.rows
+    .map((row, at) => ({ row, at }))
+    .filter((x): x is { row: Extract<CopiedRow, ["E" | "G", ...unknown[]]>; at: number } => x.row[0] === "E" || x.row[0] === "G")
+    .sort((a, b) => a.row[2].localeCompare(b.row[2]) || b.at - a.at);
+  let direct = 0;
+  for (const { row } of costs) {
+    const [kind, id, date, amount, confidence, basis, note] = row;
+    const target = kind === "G" ? id : idOf.get(id);
+    if (!target) throw new Error(`The copy has a cost on ${id}, which is not one of its lines.`);
+    const values = { target, amount, confidence, basis, date, note: note || undefined };
+    const written = kind === "G" ? null : await saveEntry({ ...who, ...values });
+    if (written?.ok) continue;
+    if (written && target !== "taxes.taxes") throw new Error(`The cost on ${id} dated ${date} was refused: ${written.error}`);
+    await carried(folder, guide, values);
+    direct++;
+  }
+  let paid = 0;
+  for (const row of copied.rows) {
+    if (row[0] !== "P") continue;
+    const [, id, date, amount, route, note] = row;
+    must(`payment on ${id}`, await addPayment({ ...who, lineId: idOf.get(id)!, amount, date, route, note: note || undefined }));
+    paid++;
+  }
+  // Marks that differ from what the list says of the line.
+  for (const [, id, , flags] of lines) {
+    const lineId = idOf.get(id)!;
+    const line = findLine((await loadBudget(folder._id))!, lineId)!;
+    if (line.beyondBuild !== (flags[2] === "1")) must(`beyond ${id}`, await markBeyondBuild({ ...who, lineId, beyondBuild: flags[2] === "1" }));
+    if (line.gc !== (flags[4] === "1")) must(`gc ${id}`, await markThroughGc({ ...who, lineId, gc: flags[4] === "1" }));
+  }
+  if (copied.taxRate) must("tax rate", await setTaxRate({ ...who, rate: copied.taxRate }));
+  for (const [, id, , flags] of lines) if (flags[3] === "1") must(`close ${id}`, await closeOutLine({ ...who, lineId: idOf.get(id)!, closedOut: true }));
+  for (const [, id, , flags] of lines) if (flags[1] === "1") must(`hide ${id}`, await hideLine({ ...who, lineId: idOf.get(id)!, hidden: true, linkedCount: 0 }));
+  return `Started a Budget on the copied figures (${FIGURES}): ${costs.length} costs, ${paid} payments${direct ? `, ${direct} of the costs written straight to the table` : ""}. Not in the repo; keep it that way.`;
+}
+
 async function main() {
   // A fake job with fake people: never anywhere but a database on this
   // machine.
@@ -485,15 +657,19 @@ async function main() {
   }
   const root = (await ensureVaultRootFolders(austin._id)).find((r) => r.vault_root_key === "projects")!;
   const named = (await listFolderChildren(austin._id, root._id)).folders.find((f) => f.name === NAME);
-  if (named && named.folder_type !== "project-n03") {
+  if (named && !OLDER && named.folder_type !== "project-n03") {
     console.error(`There is a project called ${NAME} that isn't a camps project. Rename it first. Nothing was done.`);
     process.exit(1);
   }
   const existing = named;
 
   if (process.argv.includes("--remove")) {
-    if (existing) await deleteVaultFolderCascade(existing._id);
-    console.log(existing ? `Removed ${NAME}. Its people stay.` : `There was no ${NAME} to remove.`);
+    if (existing) {
+      // The Budget is kept beside the project, not in it: its rows go too.
+      await query(`DELETE budget_changes WHERE project_folder_id = $id; DELETE budget_links WHERE project_folder_id = $id`, { id: existing._id });
+      await deleteVaultFolderCascade(existing._id);
+    }
+    console.log(existing ? `Removed ${NAME}, its Budget included. Its people stay.` : `There was no ${NAME} to remove.`);
     process.exit(0);
   }
 
@@ -505,6 +681,13 @@ async function main() {
     guide: { id: austin._id, name: austin.name?.trim() || austin.email.split("@")[0] },
     crafter: { id: humans[0]._id, name: humans[0].name?.trim() || PEOPLE[0].name },
   };
+
+  if (OLDER) {
+    const made = existing ?? (await createVaultFolder({ human_id: austin._id, name: NAME, parent_folder_id: root._id }))!;
+    if (!existing) await writeProjectSharing(made, [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))]);
+    console.log(`${NAME} ${existing ? "is already there" : "ready"}, a project of the older type with no Budget started: ${APP}/newspaper/${made._id}`);
+    process.exit(0);
+  }
 
   let folder = existing;
   if (folder) {
@@ -532,6 +715,17 @@ async function main() {
     }
   }
 
+  // A sample with neither tool is the route and its people, and stops here.
+  if (BARE) {
+    // One already there may have been spent: say so, not "nothing in it".
+    if ((await loadBudget(folder._id)) || (await loadProjectN03(folder)).kanbanGarden) {
+      console.log(`${NAME} is there but a tool has been added to it, which can't be undone: ${APP}/project-n03/${folder._id}\nRun with --bare=${BARE} --remove, then again, for one with nothing in its backpack.`);
+      process.exit(0);
+    }
+    console.log(`${NAME} ready, with nothing in its backpack: ${APP}/project-n03/${folder._id}\n${BARE === "yours" ? "This one is yours to add a Budget on by hand; no script touches it." : "A script drives this one and spends it (camps-walk-backpack.cjs)."}`);
+    process.exit(0);
+  }
+
   // The checks row's two additions, on a walk from before it as well.
   const authored = await seedAuthors(folder, people);
   const checked = await seedChecks(folder, people.guide);
@@ -543,6 +737,8 @@ async function main() {
       checked ? `Set ${checked} of the sample's checks; any set by hand were left as they are.` : "The sample's checks are already set, or were set by hand, and were left as they are."
     } ${filed ? `Filed ${filed} card${filed === 1 ? "" : "s"} under checks.` : "The sample's filed cards are already filed."}\n`,
   );
+
+  console.log(`${await seedBackpack(folder, austin)}\n`);
 
   console.log(`${NAME} ready: ${APP}/project-n03/${folder._id}
 

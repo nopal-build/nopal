@@ -92,7 +92,7 @@ async function signIn(context) {
   await page.keyboard.press("2");
   await page.keyboard.press("3");
   await settle(4500);
-  check("1, 2, 3, fast, files under all three, in order", (await under()) === "Information, Conditions, Client" && posts.length - before === 3, [await under(), posts.slice(before)]);
+  check("1, 2, 3, fast, files under all three, in order", (await under()) === "Specs, Conditions, Client" && posts.length - before === 3, [await under(), posts.slice(before)]);
   check("0 is said on the card while there is something to clear", (await page.locator("[data-n03-clear]").count()) === 1);
   check("a screen reader is told what the last press did", /filed under Client decisions/.test(await page.locator('[data-n03-content] [role="status"]').textContent()));
 
@@ -115,7 +115,7 @@ async function signIn(context) {
   await page.waitForSelector("[data-n03-checks]");
   await settle(1500);
   await page.keyboard.press("ArrowRight");
-  check("4, 5 then straight to another camp: both were sent", posts.length - before === 2 && (await under()) === "Information, Conditions, Client, Materials, Sequencing", [await under(), posts.slice(before)]);
+  check("4, 5 then straight to another camp: both were sent", posts.length - before === 2 && (await under()) === "Specs, Conditions, Client, Materials, Sequencing", [await under(), posts.slice(before)]);
 
   before = posts.length;
   await page.keyboard.press("0");

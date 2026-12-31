@@ -397,7 +397,9 @@ export function PlaceContent({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const asks = cardKeyFor(event);
-      if (!asks || !actsOnCards(event.target) || document.querySelector('[aria-modal="true"]')) return;
+      // Not while a dialog is in front of the page, nor while a tool is
+      // out of the backpack: the cards are then under it, out of sight.
+      if (!asks || !actsOnCards(event.target) || document.querySelector('[aria-modal="true"], [data-n03-tool-out]')) return;
       if ("move" in asks) {
         if (move(asks.move)) event.preventDefault();
         return;
