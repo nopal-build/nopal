@@ -3,14 +3,14 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import Surreal from "surrealdb";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { action as saveBrief } from "../routes/api.onboarding";
+import { action as saveBrief, loader as previewFile } from "../routes/api.onboarding";
 import { getBooking } from "robustness-core/data/bookings.server";
 import { type Human } from "robustness-core/data/humans.server";
 import { addCamp, applyProjectN03Shape, loadProjectN03 } from "robustness-core/data/projectN03.server";
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import {
   clientOnboarding,
-  downloadOnboardingFile,
+  onboardingFileUrl,
   readOnboarding,
   startOnboarding,
   submitOnboarding,
@@ -44,9 +44,12 @@ vi.mock("robustness-core/data/vault.server", async (original) => ({
   ...(await original<typeof import("robustness-core/data/vault.server")>()),
   ensureVaultRootFolders: async () => [{ _id: "projects", vault_root_key: "projects" }],
 }));
+vi.mock("robustness-core/data/mediaQueue.server", () => ({ enqueueRenditionsJob: vi.fn(async () => "job") }));
 vi.mock("robustness-core/data/file.server", async (original) => ({
   ...(await original<typeof import("robustness-core/data/file.server")>()),
+  objectExists: async () => true,
   uploadPrivateFileToS3: async () => "private",
+  getPresignedViewUrl: async (_key: string, _expires: number, type: string) => `https://media.example/${type}`,
   getPresignedDownloadUrl: async () => "download",
 }));
 
@@ -121,8 +124,24 @@ describe.skipIf(!binary)("project onboarding on disposable SurrealDB", () => {
     const intake = (await readOnboarding(context.project))!;
     expect(intake).toMatchObject({ description: "Here is our brief.", uploads: [{ name: "example.pdf" }] });
     expect(uploaded).toMatchObject({ fileId: intake.uploads[0].id });
-    expect(await downloadOnboardingFile(context.project, intake.uploads[0].id)).toBe("download");
-    expect(await downloadOnboardingFile(context.project, "unrelated")).toBeNull();
+    expect(await onboardingFileUrl({ ...context, intake }, intake.uploads[0].id, "download")).toBe("download");
+    expect(await onboardingFileUrl({ ...context, intake }, "unrelated", "download")).toBeNull();
+    const preview = (file: string) => previewFile({
+      request: new Request(`https://example.org/api/onboarding?meeting=one&file=${file}`),
+    } as Parameters<typeof previewFile>[0]);
+    expect((await preview(uploaded.fileId)).status).toBe(404);
+    expect((await preview("unrelated")).status).toBe(404);
+    form.set("file", new File(["fixture"], "outside.JPG"));
+    const photo = await (await post(form)).json();
+    expect(photo.contentType).toBe("image/jpeg");
+    expect((await preview(photo.fileId)).headers.get("Location")).toBe("https://media.example/image/jpeg");
+    const thumb = await preview(photo.fileId + "&thumb=1");
+    expect(thumb.headers.get("Location")).toBe("https://media.example/image/webp");
+    form.set("file", new File(["fixture"], "walk.mp4"));
+    const video = await (await post(form)).json();
+    expect((await preview(video.fileId)).headers.get("Location")).toBe("https://media.example/video/mp4");
+    form.set("file", new File(["fixture"], "unsafe.svg", { type: "image/jpeg" }));
+    expect((await preview((await (await post(form)).json()).fileId)).status).toBe(404);
     const brief = new FormData();
     brief.set("intent", "describe");
     const markdown = `**Garden**\n\n::file{fileId="${uploaded.fileId}" name="example.pdf" caption="Site plan"}`;
@@ -131,6 +150,7 @@ describe.skipIf(!binary)("project onboarding on disposable SurrealDB", () => {
     expect((await clientOnboarding(client, "one"))?.intake.description).toBe(markdown);
     await db.query("UPDATE bookings:one SET status = 'cancelled'");
     expect(await clientOnboarding(client, "one")).toBeNull();
+    expect((await preview(photo.fileId)).status).toBe(404);
     expect((await post(brief)).status).toBe(404);
     expect((await post(form)).status).toBe(404);
   });

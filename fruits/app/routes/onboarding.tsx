@@ -11,7 +11,7 @@ import { MeetingsPage, type PageMeeting } from "../components/MeetingsPage";
 import { loadMeetingPage } from "../data/meetingPage.server";
 import { DayContainer } from "../components/DailyLogDay";
 import OxEditor from "../components/OxEditor";
-import { VaultFileLinksContext } from "../components/OxRenderer";
+import { FilePreviewContext } from "../components/OxRenderer";
 import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import type { UploadFileFn } from "../oxmarkdown/fileDirective";
 import { textSize } from "stamps/typography.css";
@@ -74,6 +74,12 @@ function ProjectEditor({ meetingId, intake }: { meetingId: string; intake: NonNu
   const target = `/api/onboarding?meeting=${encodeURIComponent(meetingId)}`;
   const [markdown, setMarkdown] = useState(intake.description);
   const [files, setFiles] = useState(intake.files);
+  const preview = useCallback((id: string) => {
+    const file = files.find(file => file.id === id);
+    if (!file || !/^(image|video)\//.test(file.contentType)) return;
+    const src = `${target}&file=${encodeURIComponent(id)}`;
+    return { contentType: file.contentType, src, thumb: `${src}&thumb=1` };
+  }, [files, target]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const draft = useRef(markdown);
@@ -148,7 +154,7 @@ function ProjectEditor({ meetingId, intake }: { meetingId: string; intake: NonNu
       form.set("file", file);
       const result = await submit(target, form);
       if (!result.fileId) throw new Error("Couldn't upload the file.");
-      setFiles(previous => [...previous, file.name]);
+      setFiles(previous => [...previous, { id: result.fileId, name: file.name, contentType: result.contentType }]);
       progress?.(1);
       return result;
     });
@@ -174,7 +180,7 @@ function ProjectEditor({ meetingId, intake }: { meetingId: string; intake: NonNu
         }}
       >
         <DayContainer marginBottom={0}>
-          <VaultFileLinksContext.Provider value={false}>
+          <FilePreviewContext.Provider value={preview}>
             <OxEditor
               mode="editing"
               markdown={markdown}
@@ -188,7 +194,7 @@ function ProjectEditor({ meetingId, intake }: { meetingId: string; intake: NonNu
               placeholder="What are you working on? Type / for commands…"
               className="ox-card-host onboarding-brief"
             />
-          </VaultFileLinksContext.Provider>
+          </FilePreviewContext.Provider>
           {(error || files.length > 0) && (
             <Stack gap={2} className={sprinkles({ px: 5, mt: 3 })}>
               {error && (
@@ -201,7 +207,23 @@ function ProjectEditor({ meetingId, intake }: { meetingId: string; intake: NonNu
                 <details className={textSize.sm}>
                   <summary>Files shared with your Guide ({files.length})</summary>
                   <p>Removing a file from the note keeps the uploaded copy with your Guide.</p>
-                  {files.map(name => <div key={name} style={{ overflowWrap: "anywhere" }}>{name}</div>)}
+                  {files.map(file => {
+                    const media = preview(file.id);
+                    return (
+                      <div key={file.id} style={{ overflowWrap: "anywhere" }}>
+                        {media ? (
+                          <a href={media.src} target="_blank" rel="noopener noreferrer">
+                            <Cluster>
+                              {media.contentType.startsWith("image/") && (
+                                <img src={media.thumb} loading="lazy" alt="" width={74} height={74} style={{ objectFit: "contain" }} />
+                              )}
+                              {file.name}
+                            </Cluster>
+                          </a>
+                        ) : file.name}
+                      </div>
+                    );
+                  })}
                 </details>
               )}
             </Stack>

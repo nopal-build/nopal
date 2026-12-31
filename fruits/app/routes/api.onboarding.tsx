@@ -1,6 +1,16 @@
-import type { ActionFunctionArgs } from "react-router";
+import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { getUser } from "../modules/auth/auth.server";
-import { clientOnboarding, MAX_UPLOAD, submitOnboarding } from "../data/projectOnboarding.server";
+import { clientOnboarding, MAX_UPLOAD, onboardingFileUrl, submitOnboarding } from "../data/projectOnboarding.server";
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  const params = new URL(request.url).searchParams;
+  const user = await getUser(request);
+  const context = user && await clientOnboarding(user, params.get("meeting") ?? "");
+  const file = params.get("file");
+  const url = context && file && await onboardingFileUrl(context, file, params.has("thumb") ? "thumb" : "preview");
+  if (!url) return new Response(null, { status: 404 });
+  return redirect(url, { headers: { "Cache-Control": "private, no-store" } });
+}
 
 // OxEditor needs the saved file id for each upload. Send only that result,
 // without reloading the page and overwriting edits made during the request.

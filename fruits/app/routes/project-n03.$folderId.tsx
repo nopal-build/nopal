@@ -58,12 +58,9 @@ import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
-import { OxTreeRenderer } from "../components/OxRenderer";
-import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
-import { onboardingDocument } from "../data/onboardingDocument";
-import { readOnboarding, downloadOnboardingFile } from "../data/projectOnboarding.server";
+import { readOnboarding, onboardingFileUrl } from "../data/projectOnboarding.server";
 import { Backpack, type BackpackGarden } from "../components/project-n03/Backpack";
-import { PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
+import { OnboardingCard, PlaceContent, type CardDocument } from "../components/project-n03/PlaceContent";
 import { EditCamps } from "../components/project-n03/EditCamps";
 import { PlaceHeader } from "../components/project-n03/PlaceTools";
 import { ProjectMap } from "../components/project-n03/ProjectMap";
@@ -83,14 +80,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!user) return redirect("/login");
   const { folder, role } = await openProjectN03(params.folderId, user._id);
 
-  const { project: map, content, kanbanGarden } = await loadProjectN03(folder);
   const asked = new URL(request.url).searchParams;
   const download = asked.get("onboardingFile");
   if (download) {
-    const url = role.guiding && await downloadOnboardingFile(folder, download);
+    const url = role.guiding && await onboardingFileUrl(
+      { project: folder, intake: await readOnboarding(folder) }, download, asked.has("preview") ? "preview" : "download",
+    );
     if (!url) throw data("Not found", { status: 404 });
-    return redirect(url);
+    return redirect(url, { headers: { "Cache-Control": "private, no-store" } });
   }
+  const { project: map, content, kanbanGarden } = await loadProjectN03(folder);
   const wanted = asked.get("quest") ?? asked.get("camp");
   const opening = openingCamp(map);
   const place = (wanted ? findPlace(map, wanted) : null) ?? (opening ? { camp: opening, sideQuest: null } : null);
@@ -296,21 +295,7 @@ export default function ProjectN03() {
               )}
             </div>
 
-            {onboarding && (
-              <details open={!map.camps.length}>
-                <summary className={textSize.lg} style={{ cursor: "pointer" }}>Project onboarding</summary>
-                <div className="ox-content ox-tokens ox-no-gutter" style={{ overflowWrap: "anywhere" }}>
-                  {onboarding.description ? (
-                    <OxTreeRenderer doc={onboardingDocument(onboarding.description, onboarding.uploads)} directives={NOPAL_DIRECTIVES} />
-                  ) : "No description yet."}
-                </div>
-                <Stack gap={2}>
-                  {onboarding.uploads.map((file) => (
-                    <a key={file.id} href={`?onboardingFile=${encodeURIComponent(file.id)}`} style={{ overflowWrap: "anywhere" }}>{file.name}</a>
-                  ))}
-                </Stack>
-              </details>
-            )}
+            {onboarding && <OnboardingCard {...onboarding} />}
             <div className="n03-journal">
               {map.camps.length === 0 ? (
                 <p className="n03-sheet__quiet" data-n03-empty>

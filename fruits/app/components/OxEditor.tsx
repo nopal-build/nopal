@@ -160,7 +160,7 @@ export interface OxEditorProps {
   showAddFileLink?: boolean;
   /** Short, visible guidance beside the persistent attachment button. */
   addFileHint?: string;
-  /** Optional questions that append ordinary headings in editing mode. */
+  /** Optional questions that insert ordinary headings at the cursor in editing mode. */
   writingPrompts?: readonly WritingPrompt[];
   /** Uploads a picked file to real storage before it's attached — see
    * `oxmarkdown/fileDirective.ts`'s `UploadFileFn`. Threaded through to

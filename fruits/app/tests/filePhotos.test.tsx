@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import OxRenderer from "../components/OxRenderer";
+import OxRenderer, { FilePreviewContext } from "../components/OxRenderer";
 
 const photo = (id: string) => `::file{name="${id}.jpeg" caption fileId="${id}" contentType="image/jpeg"}`;
 const CARD = `Framing went up today.
@@ -36,4 +36,17 @@ describe("photos on a Card", () => {
     expect(html).toContain("/api/vault/rendition/copyA");
     expect(html).not.toContain("/api/vault/view/a");
   });
+});
+
+it("uses only approved previews in a scoped editor, even for grouped pictures and typed file ids", () => {
+  const html = renderToStaticMarkup(
+    <FilePreviewContext.Provider value={id => id === "a"
+      ? { src: "/approved/a", thumb: "/approved/thumb/a", contentType: "image/jpeg" }
+      : undefined}>
+      <OxRenderer markdown={CARD} />
+    </FilePreviewContext.Provider>,
+  );
+  expect(html).toContain("/approved/thumb/a");
+  expect(count(html, "<img ")).toBe(1);
+  expect(html).not.toContain("/api/vault");
 });

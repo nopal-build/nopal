@@ -36,7 +36,7 @@ export async function loadMeetingPage(request: Request, page: "/meetings" | "/on
       const intake = context && {
         name: context.project.name,
         description: context.intake.description,
-        files: context.intake.uploads.map(file => file.name),
+        files: context.intake.uploads,
       };
       return { ...meeting, intake };
     } catch (error) {

@@ -3,7 +3,7 @@ import { getBooking, type Booking } from "robustness-core/data/bookings.server";
 import { newRecordId, query } from "robustness-core/data/generic.server";
 import { getHumanById, isPotentialClient, type Human } from "robustness-core/data/humans.server";
 import { getOrganization, getOrganizationRole, organizationOf } from "robustness-core/data/organizations.server";
-import { deleteFromS3, getPresignedDownloadUrl, uploadPrivateFileToS3 } from "robustness-core/data/file.server";
+import { deleteFromS3, getFileContentType, getPresignedDownloadUrl, getPresignedViewUrl, objectExists, uploadPrivateFileToS3 } from "robustness-core/data/file.server";
 import {
   createFileRef,
   ensureVaultRootFolders,
@@ -14,12 +14,23 @@ import {
   updateFileRef,
 } from "robustness-core/data/vault.server";
 import type { VaultFolder } from "robustness-core/data/vault.types";
+import { renditionContentType, renditionKey } from "robustness-core/data/mediaKeys";
+import { enqueueRenditionsJob } from "robustness-core/data/mediaQueue.server";
 import { canStartOnboarding } from "./meetings.server";
 
 const onboardingId = (projectId: string) => `onboarding_${projectId}`;
 const uploadPrefix = (folderId: string) => `vault/onboarding/${folderId}/`;
 export const MAX_UPLOAD = 10 * 1024 * 1024;
 const MAX_FILES = 20;
+
+// Older uploads have a generic type and a .bin storage key. Use the saved
+// filename for both old and new files, never a MIME type from the brief.
+// Only passive browser media can be opened inline (in particular, no SVG).
+function uploadType(name: string) {
+  const type = /\.avif$/i.test(name) ? "image/avif" : getFileContentType(name);
+  return /^(image\/(jpeg|png|gif|webp|avif|bmp|heic|heif)|video\/(mp4|webm|quicktime))$/.test(type)
+    ? type : "application/octet-stream";
+}
 
 // An exception to staff-only project creation, not a general permission for
 // either party. The Guide, organization and parent come only from the booking.
@@ -100,7 +111,7 @@ export async function readOnboarding(project: VaultFolder, clientId?: string) {
   if (!brief) return null;
   return {
     description: brief.content ?? "",
-    uploads: files.filter((f) => f.s3_key?.startsWith(uploadPrefix(id))).map((f) => ({ id: f._id, name: f.name })),
+    uploads: files.filter((f) => f.s3_key?.startsWith(uploadPrefix(id))).map((f) => ({ id: f._id, name: f.name, contentType: uploadType(f.name) })),
   };
 }
 
@@ -159,20 +170,37 @@ export async function submitOnboarding(context: NonNullable<Awaited<ReturnType<t
     name,
     s3_key: key,
     s3_url: url,
-    content_type: "application/octet-stream",
+    content_type: uploadType(name),
     size: file.size,
   });
-  if (saved) return { fileId: saved._id, contentType: saved.content_type };
+  if (saved) {
+    if (saved.content_type.startsWith("image/")) {
+      await enqueueRenditionsJob(saved._id).catch(error => console.error("Could not enqueue onboarding photo:", error));
+    }
+    return { fileId: saved._id, contentType: saved.content_type };
+  }
   await deleteFromS3(key);
   return "Couldn't save the file. Try again.";
 }
 
-/** The calling project page requires a Guide before requesting a download. */
-export async function downloadOnboardingFile(project: VaultFolder, fileId: string) {
-  const intake = await readOnboarding(project);
-  if (!intake?.uploads.some((file) => file.id === fileId)) return null;
+// Callers authorize the booking or Guide role before requesting a URL.
+export async function onboardingFileUrl(
+  { project, intake }: { project: VaultFolder; intake: Awaited<ReturnType<typeof readOnboarding>> },
+  fileId: string,
+  mode: "preview" | "thumb" | "download",
+) {
+  if (!intake?.uploads.some(file => file.id === fileId)) return null;
   const file = await getFileRefById(fileId);
   const folder = onboardingId(project._id);
-  if (file?.folder_id !== folder || !file.s3_key?.startsWith(uploadPrefix(folder))) return null;
-  return getPresignedDownloadUrl(file.s3_key, file.name);
+  if (file?.folder_id !== folder || file.human_id !== project.human_id || file.archived_at ||
+    !file.s3_key?.startsWith(uploadPrefix(folder))) return null;
+  if (mode === "download") return getPresignedDownloadUrl(file.s3_key, file.name);
+  const type = uploadType(file.name);
+  if (type.startsWith("image/") && (mode === "thumb" || type === "image/heic" || type === "image/heif")) {
+    const size = mode === "thumb" ? "thumb" : "display";
+    const key = renditionKey(file.s3_key, size);
+    if (await objectExists(key)) return getPresignedViewUrl(key, 300, renditionContentType(size));
+  }
+  // Let object storage handle video byte ranges without proxying through SSR.
+  return type === "application/octet-stream" ? null : getPresignedViewUrl(file.s3_key, 300, type);
 }
