@@ -204,7 +204,8 @@ export async function getProjectRoleForFolderId(
 /** Whether a role writes in a folder of a project: `edit` (a Guide or a
  * Crafter) everywhere but the Letters folder, where it is a Guide alone
  * (Austin, 2026-11-05: Crafters and Observers are in the guides' house,
- * "reading only"). Before that day a Crafter could edit, replace,
+ * "reading only"; they write their own letters since 2027-01-01,
+ * through the letter's own routes and never as files here). Before that day a Crafter could edit, replace,
  * rename, move and delete a letter, upload into the folder, and start a
  * letter by putting a markdown file there, around the letters route's
  * own refusal; this takes all of that away in the one function every

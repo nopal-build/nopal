@@ -20,6 +20,20 @@
  */
 import { writeLetterBriefRow } from "./brief.server";
 
+/** A letter written back on a No.3 project (2027-01-01): which letter its
+ * writer was reading, and who they are, which is all a stack is built
+ * from (`listLetterLinks`). Their thoughts stay where they wrote them
+ * (`letter_reflections`, theirs alone) and are not a talk-through: a
+ * No.3 project has no record for one to land on at Send. */
+export async function startedFromReading(input: { letterFileId: string; projectFolderId: string; humanId: string; readLetterFileId: string }): Promise<void> {
+  await writeLetterBriefRow(input.letterFileId, {
+    letter_file_id: input.letterFileId,
+    project_folder_id: input.projectFolderId,
+    talk_through_by_human_id: input.humanId,
+    reflects_on_letter_file_id: input.readLetterFileId,
+  });
+}
+
 export async function carryReflectionIntoLetter(input: {
   /** The new draft. */
   letterFileId: string;

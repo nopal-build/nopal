@@ -5,7 +5,7 @@
 // not in the file browser. The Vault still mounts it for website pages,
 // analysis notes and, as a back room, letters. Its rules stay where they
 // were, in `styles/vault.css`, every one scoped to a `.vault-` class.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { splitFrontmatter, withReadmeBody } from "robustness-core/data/project.types";
@@ -99,7 +99,12 @@ export function MarkdownSplitEditor({
   expandable = true,
   saveInPreviewFooter = false,
   toolbarInto,
+  saveNow,
 }: {
+  /** Given a function that saves anything not saved yet and says whether
+   * it landed, for a page whose own ways out shouldn't lose the last two
+   * seconds of typing (`autosave`). */
+  saveNow?: Ref<() => Promise<boolean>>;
   /** Draw the toolbar into this element (the page's own title row,
    * 2026-12-16: the website editor puts it on the line with its
    * breadcrumb, so the panes start higher) instead of above the panes.
@@ -400,15 +405,29 @@ export function MarkdownSplitEditor({
   // length where it doesn't.
   const sourceMark = useSourceScrollLink({ textareaRef, previewRef: previewBodyRef, body, enabled: !isMobile && !reading, layoutKey: expanded });
 
+  // The last save made, settled or not, for `saveNow` to wait on.
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve(true));
   const handleSave = useCallback(() => {
     if (!editable || !isDirty) return;
     setIsSaving(true);
     const toSave = body;
-    void onSave(fileId, withReadmeBody(initialContent, toSave)).finally(() => {
+    lastSave.current = onSave(fileId, withReadmeBody(initialContent, toSave)).finally(() => {
       lastSavedBodyRef.current = toSave;
       setIsSaving(false);
     });
   }, [body, editable, fileId, initialContent, isDirty, onSave]);
+
+  // For a caller about to leave the page sooner than the autosave would
+  // run: saves what isn't saved yet, and says whether everything landed.
+  useImperativeHandle(
+    saveNow,
+    () => async () => {
+      const landed = await lastSave.current;
+      if (!editable || (landed && body === lastSavedBodyRef.current)) return true;
+      return !!(await onSave(fileId, withReadmeBody(initialContent, body)));
+    },
+    [body, editable, fileId, initialContent, onSave],
+  );
 
   // Autosave: one timer, reset on every keystroke, so a pause of two
   // seconds saves once. A timer that fires while a save is in flight does

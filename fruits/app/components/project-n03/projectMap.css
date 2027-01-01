@@ -47,6 +47,10 @@
   pointer-events: none;
 }
 
+/* The place being looked at is on the highlight, which is white at
+   night: a cleared check takes the row's own ink there, not the page's. */
+.n03-rail__place[aria-current] .n03-state-icon__section--clear { stroke: currentColor; }
+
 .n03-rail__status {
   margin-left: auto;
   flex: none;

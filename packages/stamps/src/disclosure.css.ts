@@ -51,3 +51,10 @@ export const body = style({
 export const flushDetails = style({ borderBottom: "none" });
 export const flushSummary = style({ padding: "5px 0", alignItems: "baseline" });
 export const flushBody = style({ padding: "0 0 8px 20px" });
+
+// `DisclosureCaret`: the chevron as a button of its own, for a row that
+// can't be one big click (it holds boxes to type in). Same drawing, same
+// turn.
+export const caret = style({ background: "none", border: 0, padding: "2px 3px", cursor: "pointer", color: semanticColors.textSubtle, lineHeight: 0 });
+export const caretChevron = style({ transition: "transform 120ms ease" });
+export const caretOpen = style({ transform: "rotate(90deg)" });

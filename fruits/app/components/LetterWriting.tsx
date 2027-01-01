@@ -20,8 +20,10 @@
 // "Edited since sent" is read once per load and a letter's autosave does
 // not reload the page, so a save that lands moves the send control on
 // here (`sendStateAfterSaves`); a send clears it.
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode, type Ref } from "react";
+import { Cluster } from "stamps/Cluster";
 import type { LetterBriefForPage } from "robustness-core/data/brief.server";
+import type { LetterWriterKind } from "robustness-core/data/letterHouses";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { LetterBrief, isLetterOnlyItsHeading } from "./LetterBrief";
 import { LetterSendControl, sendStateAfterSaves, type LetterSendState } from "./LetterSendControl";
@@ -56,7 +58,19 @@ export function LetterWriting({
   onSent,
   expandable,
   withTalk = true,
+  papers,
+  withPhotos,
+  saveNow,
+  footerLeft,
 }: {
+  /** Papers of the page's own in place of the workings (`brief`), handed
+   * where their slips go in the toolbar. */
+  papers?: (slipsInto: HTMLElement | null) => ReactNode;
+  /** See `LetterSplitEditor`'s. */
+  withPhotos?: boolean;
+  saveNow?: Ref<() => Promise<boolean>>;
+  /** In the footer, before where the letter goes and Send. */
+  footerLeft?: ReactNode;
   /** False for a letter whose talk-through and outline have nowhere to
    * land (an Organization's): the pile holds the brief and Photos only. */
   withTalk?: boolean;
@@ -64,9 +78,9 @@ export function LetterWriting({
    * desk). The Vault leaves it on. */
   expandable?: boolean;
   file: LetterBeingWritten;
-  /** Whose letter: a client's page has no brief block. The Vault, which
-   * a client never reaches, says "guide". */
-  writer: "guide" | "client";
+  /** Whose letter: only a guide's page has a brief block. The Vault,
+   * which hands a letter's workings to nobody but a guide, says "guide". */
+  writer: LetterWriterKind;
   /** Where "Add photos" looks first. */
   projectFolderId: string | null;
   /** The letter's workings, for whoever may write the letter; null hides them. */
@@ -98,6 +112,16 @@ export function LetterWriting({
     [save, loadedKey],
   );
 
+  const sendControl = send && (
+    <LetterSendControl
+      fileId={file._id}
+      state={sendStateAfterSaves(send, loadedKey, savedOver)}
+      onSent={() => {
+        setSavedOver(null);
+        onSent();
+      }}
+    />
+  );
   return (
     <>
       {/* The workings are papers at the top of the editor's Preview side
@@ -117,12 +141,14 @@ export function LetterWriting({
               initial={brief}
               // An Organization's brief is written from the title when there is no purpose.
               hasPurpose={!withTalk || !!file.purpose?.trim()}
-              withBrief={writer !== "client"}
+              withBrief={writer === "guide"}
               withTalk={withTalk}
               openByDefault={isLetterOnlyItsHeading(file.content ?? "")}
               slipsInto={workingsSlot}
             />
-          ) : undefined
+          ) : (
+            papers?.(workingsSlot)
+          )
         }
         fileId={file._id}
         folderId={file.folder_id ?? null}
@@ -135,24 +161,24 @@ export function LetterWriting({
           <>
             {file.shared_at && <CopyLinkButton path={letterPublicPath(file._id)} />}
             {toolbarExtra}
-            {brief && <span ref={setWorkingsSlot} style={{ display: "contents" }} data-letter-workings-buttons />}
+            {(brief || papers) && <span ref={setWorkingsSlot} style={{ display: "contents" }} data-letter-workings-buttons />}
           </>
         }
         // The page's main action, bottom right of the Preview (2026-12-15).
         previewFooter={
-          send && (
-            <LetterSendControl
-              fileId={file._id}
-              state={sendStateAfterSaves(send, loadedKey, savedOver)}
-              onSent={() => {
-                setSavedOver(null);
-                onSent();
-              }}
-            />
+          sendControl && footerLeft ? (
+            <Cluster gap={3} align="center" style={{ justifyContent: "flex-end" }}>
+              {footerLeft}
+              {sendControl}
+            </Cluster>
+          ) : (
+            sendControl
           )
         }
         purpose={file.purpose ?? null}
         recordable={!!send}
+        withPhotos={withPhotos}
+        saveNow={saveNow}
       />
     </>
   );

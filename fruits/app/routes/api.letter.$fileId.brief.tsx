@@ -10,8 +10,8 @@ import { requestOrgBrief } from "robustness-core/data/orgBrief.server";
  *                                  writing either
  * POST /api/letter/:fileId/brief   "Write it again" for the brief
  *
- * The GET is the writer's (`letterForWriter`: a guide, or a client on
- * their own letter), since the page reads it after every talk and while
+ * The GET is the writer's (`letterForWriter`: a guide, or anyone else
+ * on the project for their own letter), since the page reads it after every talk and while
  * the outline runs. The POST is the manager's (`letterForManager`): a
  * client does not get the brief (Austin, 2026-11-05), and a client's
  * letter has no purpose line to brief from anyway. Nothing here leaves

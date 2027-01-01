@@ -20,28 +20,23 @@ import { useState } from "react";
 import type { OrgLetterLine } from "robustness-core/data/orgLetters.server";
 import { Badge } from "stamps/Badge";
 import { Chip } from "stamps/Chip";
-import { Modal } from "stamps/Modal";
-import { TimeAgo } from "stamps/TimeAgo";
 import { Cluster } from "stamps/Cluster";
-import { InputButtonFlow } from "stamps/InputButtonFlow";
 import { Stack } from "stamps/Stack";
-import { button } from "stamps/button.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { textSize } from "stamps/typography.css";
 import { dayLabel } from "./dayLabel";
+import { DraftsAndNew } from "./DraftsAndNew";
 import { orgLetterDeskPath } from "./letterPaths";
 import type { HouseOption } from "./LettersView";
 
 import { CardStack } from "./stamps-candidates/CardStack";
 import { Envelope } from "./stamps-candidates/Envelope";
-import { OpenSheet } from "./stamps-candidates/OpenSheet";
 import { localDateString } from "./TodayLog";
 
 // Words a person reads (Nopal's voice).
 export const ORG_LETTERS_EMPTY = "No letters yet.";
 export const ORG_LETTER_NEW = "New";
-export const ORG_DRAFTS_EMPTY = "No drafts. A letter you start and haven't sent waits here.";
 export const ORG_LETTERS_NONE_FOR_TEAM = "No letters to or from this team yet.";
 
 const LEANS = [-0.8, 0.6, -0.4, 0.9, -0.6, 0.5];
@@ -69,7 +64,6 @@ export function OrgLetters({
   /** The teams the viewer is on (`orgLetterFilters`); none, no filter. */
   filters?: HouseOption[];
 }) {
-  const [showDrafts, setShowDrafts] = useState(false);
   const [house, setHouse] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sentLines = lines.filter((l) => !l.draft);
@@ -119,18 +113,7 @@ export function OrgLetters({
           )}
         </Cluster>
         {to.length > 0 && (
-          <Cluster gap={2} align="center" wrap={false}>
-            {/* The quieter of the two: your drafts, in a window. */}
-            <button type="button" className={button({ variant: "outline", size: "compact" })} style={{ whiteSpace: "nowrap" }} onClick={() => setShowDrafts(true)} data-org-my-drafts>
-              {drafts.length > 0 ? `Drafts (${drafts.length})` : "Drafts"}
-            </button>
-            {/* Room for half the check, as on Websites; the rest hangs
-                into the gap between the columns, and the × goes under the
-                check, clear of the Websites heading next door. */}
-            <div style={{ marginRight: 20 }} data-org-new-letter>
-              <InputButtonFlow label="New letter" fieldLabel="Title" placeholder="..." confirmLabel="Start the letter" cancelPlacement="below" onSubmit={create} />
-            </div>
-          </Cluster>
+          <DraftsAndNew drafts={drafts} create={create} />
         )}
       </Cluster>
       {error && (
@@ -138,23 +121,6 @@ export function OrgLetters({
           {error}
         </p>
       )}
-      <Modal open={showDrafts} onClose={() => setShowDrafts(false)} title="Drafts" maxWidth={720}>
-        {drafts.length === 0 ? (
-          <p className={`${textSize.sm} ${sprinkles({ m: 0 })}`} style={{ color: semanticColors.textSubtle }} data-org-drafts-empty>
-            {ORG_DRAFTS_EMPTY}
-          </p>
-        ) : (
-          <div className={sprinkles({ display: "flex", flexWrap: "wrap", gap: 5 })} role="list" aria-label="Drafts" data-org-drafts>
-            {drafts.map((line, i) => (
-              <OpenSheet key={line.fileId} role="listitem" title={line.title} href={line.href} to={line.to ? `To ${line.to}` : null} tilt={LEANS[i % LEANS.length]} data-letter={line.fileId}>
-                <span className={textSize.xs} style={{ color: semanticColors.textSubtle }}>
-                  Edited <TimeAgo date={line.updatedAt} />
-                </span>
-              </OpenSheet>
-            ))}
-          </div>
-        )}
-      </Modal>
       {filters.length > 0 && sentLines.length > 0 && (
         <Cluster gap={2} align="center" aria-label="Show letters for" data-org-letters-filter>
           <Chip active={house === null} onClick={() => setHouse(null)}>

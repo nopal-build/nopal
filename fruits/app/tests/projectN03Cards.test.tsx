@@ -311,10 +311,14 @@ describe("the content area as drawn", () => {
     expect(bare).toContain("No cards here yet.");
   });
 
-  it("someone who writes the project gets Edit on every sheet and Delete on a card", () => {
+  // Edit and Delete are on the current card only (2026-12-30), and no
+  // card is current on a page nobody has pressed: `projectN03Needs.test.tsx`
+  // draws the current one.
+  it("someone who writes the project gets Edit on the summary; an ordinary card at rest has nothing to press, and there is no menu", () => {
     const html = render({ canEdit: true });
-    expect(html.match(/>Edit</g)).toHaveLength(4);
-    expect(html.match(/>Delete</g)).toHaveLength(3);
+    expect(html.match(/>Edit</g)).toHaveLength(1);
+    expect(html).not.toContain(">Delete<");
+    expect(html).not.toContain('aria-haspopup="menu"');
   });
 
   it("nothing in it adds a card: that is the action bar's, and there is no sheet to write on until it is asked for", () => {
@@ -328,6 +332,7 @@ describe("the content area as drawn", () => {
     const html = render({ canEdit: false });
     expect(html).not.toContain(">Edit<");
     expect(html).not.toContain(">Delete<");
+    expect(html).not.toContain('aria-haspopup="menu"');
     expect(html).not.toContain("data-n03-new-card");
   });
 });

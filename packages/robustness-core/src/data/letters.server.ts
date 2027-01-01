@@ -59,15 +59,16 @@
 
 import crypto from "node:crypto";
 import { isStaff, type Human } from "./humans.server";
-import { addressedTo, houseOf, housesInMailbox, housesOf, mayWriteLetter, type House, type HouseKey, type LetterHouses, type LetterViewer } from "./letterHouses";
+import { addressedTo, houseOf, housesInMailbox, housesOf, mayWriteLetter, type House, type HouseKey, type LetterHouses, type LetterViewer, letterWriterKind, projectHouseKey, type LetterWriterKind } from "./letterHouses";
+export type { LetterWriterKind } from "./letterHouses";
 import { houseMembers, letterPlace, mayOpenSentLetter, mayWriteOrgLetter, placeIsClosed, type LetterPlace } from "./letterHouses.server";
-import { canReadFile } from "./featureAccess.server";
+import { readableFile } from "./featureAccess.server";
 import { findOwningProjectFolder, getProjectRole, type ResolvedProjectRole } from "./projectSharing.server";
 import { getProjectStatus } from "./projectStatus.server";
 import { formatRecord, merge, query } from "./generic.server";
 import { splitFrontmatter } from "./project.types";
 import { rewriteViewUrls, videoFileIds, viewFileIds } from "./publicBody";
-import { resolveLoadCellGraphsInBody } from "./loadCellSensorData.server";
+import { loadCellGraphFileIds, resolveLoadCellGraphsInBody } from "./loadCellSensorData.server";
 import type { ResolvedLoadCellGraph } from "oxmarkdown-core";
 import {
   createVaultFolder,
@@ -149,11 +150,17 @@ export type LetterRow = {
    * draft and for a letter sent before houses. */
   houses: LetterHouses | null;
   /** Who it is from, on a draft too: a client's draft says so from the
-   * start (`mayWriteLetter`); a guide's says nothing until sent. */
+   * start (`mayWriteLetter`); a guide's says nothing until sent, except
+   * on a `project-n03`, where every draft says. */
   fromHumanId: string | null;
   /** Where it is going: its house once sent, else where its draft was
    * addressed when it was started (`addressedTo`); null when neither. */
   toHouse: HouseKey | null;
+  /** `FileRef.writers_own`: a Crafter's or an Observer's letter. */
+  writersOwn?: boolean;
+  /** `FileRef.letter_camp_id`, as stored: whether the camp is still on
+   * the route is for whoever draws it to check. */
+  campId?: string | null;
 };
 
 /** The client's copy of a letter: what was sent, when, and how many
@@ -251,6 +258,8 @@ export function letterRowOf(f: FileRef): LetterRow {
     houses: housesOf(f),
     fromHumanId: f.from_human_id ?? null,
     toHouse: addressedTo(f),
+    writersOwn: !!f.writers_own,
+    campId: f.letter_camp_id ?? null,
   };
 }
 
@@ -286,6 +295,22 @@ export async function listLettersAddressedTo(keys: readonly string[]): Promise<{
     out.push({ row: letterRowOf(f), file: f, place });
   }
   return out.sort((a, b) => b.row.updatedAt.localeCompare(a.row.updatedAt));
+}
+
+/** Every letter that could be on a project's desk, newest change first:
+ * its own, and the ones sent to it from elsewhere (its Organization),
+ * which live there and which nobody here writes (`elsewhere`). Before
+ * anyone's place is looked at: `deskForViewer` says who is shown which. */
+export async function lettersOnProject(project: VaultFolder): Promise<{ rows: LetterRow[]; elsewhere: Set<string> }> {
+  const [own, sentHere] = await Promise.all([
+    listLetters(project),
+    listLettersAddressedTo([projectHouseKey(project._id), projectHouseKey(project._id, "clients"), projectHouseKey(project._id, "guides")]),
+  ]);
+  const arrived = sentHere.filter((a) => a.place.kind !== "project" || a.place.project._id !== project._id);
+  return {
+    rows: [...own, ...arrived.map((a) => a.row)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    elsewhere: new Set(arrived.map((a) => a.row.fileId)),
+  };
 }
 
 /** Who uploads, replaces and switches: a Guide on the project, or staff. */
@@ -537,7 +562,7 @@ export async function letterPageFile(fileId: string, id: string, viewerHumanId?:
  * and the file is one they put beside it themselves (in the letter's
  * folder, stored under their own key: every upload's key starts with
  * the uploader's id, and the worker's transcode keeps it), or one they
- * may read anyway (`canReadFile`: a project photo through the Photos
+ * may read anyway (`readableFile`: a project photo through the Photos
  * rows, their own day's original). Served whether or not the draft
  * names it yet, since a dropped picture is drawn before the autosave
  * lands. Not the folder's other files: a picture beside a letter the
@@ -548,8 +573,35 @@ export async function letterDraftFile(fileId: string, id: string, actor: Pick<Hu
   if (!mine) return null;
   const ref = await getFileRefById(id);
   if (!ref || ref.archived_at) return null;
-  if (ref.folder_id === mine.file.folder_id && ref.s3_key?.startsWith(`vault/${actor._id}/`)) return ref;
-  return (await canReadFile(actor._id, ref)) ? ref : null;
+  return writersToShow(mine.file, ref, actor._id);
+}
+
+/** The file a writer may put in this letter when they name `ref`, or null:
+ * one they uploaded beside the letter, or one they may read anyway, a
+ * teammate's photo by the project's copy of it included
+ * (`readableFile`). */
+async function writersToShow(letter: { folder_id?: string | null }, ref: FileRef, humanId: string): Promise<FileRef | null> {
+  if (letter.folder_id && ref.folder_id === letter.folder_id && ref.s3_key?.startsWith(`vault/${humanId}/`)) return ref;
+  return readableFile(humanId, ref);
+}
+
+/** Whether a letter about to be sent names a file its sender can't open.
+ * Sending is what opens a named file to the letter's readers
+ * (`letterPageFile`, `letterAttachmentFile`), its sender among them, so
+ * without this an id typed into a letter would open any file in the
+ * Vault. One the sent copy already names is let through: it is open
+ * already, and its sender may be another Guide. (Nothing asked this of
+ * letters sent before 2027-01-01.) A letter with its link on and no send
+ * has no sent copy to go by. An id of no file opens nothing and is let through. */
+export async function namesFileNotTheirs(letter: Pick<FileRef, "folder_id" | "content"> & SentFields, humanId: string): Promise<boolean> {
+  const named = (markdown: string) => new Set([...letterFileIds(markdown), ...loadCellGraphFileIds(splitFrontmatter(markdown).body)]);
+  const before = named(letter.sent_at ? (sentCopyOf(letter)?.content ?? "") : "");
+  for (const id of named(letter.content ?? "")) {
+    if (before.has(id)) continue;
+    const ref = await getFileRefById(id);
+    if (ref && !(await writersToShow(letter, ref, humanId))) return true;
+  }
+  return false;
 }
 
 /** Every file id a resolved `::LoadCellGraph{fileId="..."}` directive
@@ -671,19 +723,23 @@ export function letterPage(
  * tests and anything that already has a resolved `loadCellGraphs` map in
  * hand. */
 export async function resolveLetterPage(
-  file: Pick<FileRef, "_id" | "name" | "updated_at"> & SentFields,
+  file: Pick<FileRef, "_id" | "name" | "updated_at"> & { folder_id?: string | null } & SentFields,
   origin: string,
   preview = false,
+  /** Who is previewing their draft: a graph in it is read and drawn only
+   * when its file is theirs to put there, as at Send. */
+  writerId?: string,
 ): Promise<LetterPage> {
   const sent = preview ? null : sentCopyOf(file);
   const source = sent ? sent.content : (file.content ?? "");
-  const loadCellGraphs = await resolveLoadCellGraphsInBody(splitFrontmatter(source).body);
+  const body = splitFrontmatter(source).body;
+  const theirs = async (id: string) => {
+    const ref = writerId ? await getFileRefById(id) : null;
+    return !!ref && !!writerId && !!(await writersToShow(file, ref, writerId));
+  };
+  const loadCellGraphs = await resolveLoadCellGraphsInBody(body, preview ? theirs : undefined);
   return letterPage(file, origin, preview, loadCellGraphs);
 }
-
-/** Who is writing, as the write rule sees them (`mayWriteLetter`): a
- * client's letter is a client's, anyone else's a guide's. */
-export type LetterWriterKind = "guide" | "client";
 
 /** The viewer `mayWriteLetter` reads, from a role already resolved. */
 export function letterViewerOf(humanId: string, role: Pick<ResolvedProjectRole, "role" | "guiding"> | null | undefined): LetterViewer {
@@ -691,9 +747,9 @@ export function letterViewerOf(humanId: string, role: Pick<ResolvedProjectRole, 
 }
 
 /** A letter this person may write (`mayWriteLetter`, `letterHouses.ts`):
- * a Guide on the project for any letter but a client's, a client for a
- * letter from them. Null for anyone else, for a non-letter, an archived
- * one, or a trashed project. Every write route and the writing page ask
+ * a Guide on the project for any letter that isn't its writer's alone,
+ * anyone else with a group there for their own. Null for anyone else,
+ * for a non-letter, an archived one, or a trashed project. Every write route and the writing page ask
  * this; the brief alone stays the manager's (`letterForManager`, in the
  * app). Before the send the title on the tab opens the writer's preview
  * (Austin, 2026-10-21: it always opens what the reader would see). */
@@ -708,8 +764,9 @@ export async function resolveLetterForWriter(
   // An Organization's letter is its starter's alone (`mayWriteOrgLetter`).
   if (place.kind === "org") return (await mayWriteOrgLetter(file, place.orgId, actor._id)) ? { file, place, project: null, writer: "guide" } : null;
   const viewer = letterViewerOf(actor._id, await getProjectRole(place.project, actor._id));
-  if (!mayWriteLetter(viewer, file, await houseMembers(place.project))) return null;
-  return { file, place, project: place.project, writer: viewer.house === "clients" ? "client" : "guide" };
+  const writer = letterWriterKind(viewer);
+  if (!writer || !mayWriteLetter(viewer, file, await houseMembers(place.project))) return null;
+  return { file, place, project: place.project, writer };
 }
 
 /** The Vault's back room asks this before it changes a letter's file

@@ -52,14 +52,17 @@ import { ChipPicker } from "../components/stamps-candidates/ChipPicker";
 import { HamburgerNeqIcon } from "stamps/HamburgerNeqIcon";
 import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
+import { LetterIcon } from "stamps/LetterIcon";
 import { LayoutFlipIcon } from "stamps/LayoutFlipIcon";
 import { ActionBar, ActionBarGroup, ActionBarButton } from "stamps/ActionBar";
 import { PageRail } from "stamps/PageRail";
 import { Modal } from "stamps/Modal";
 import { MoreMenu, MoreIcon } from "stamps/MoreMenu";
+import { StatusStrip } from "stamps/StatusStrip";
 import { SearchCollection } from "stamps/SearchCollection";
 import { SearchField } from "stamps/SearchField";
-import { Disclosure } from "stamps/Disclosure";
+import { Disclosure, DisclosureCaret } from "stamps/Disclosure";
+import * as ledgerParts from "stamps/ledgerParts.css";
 import { Ledger, LedgerRow, LedgerShare, LedgerReach, LedgerUnder } from "stamps/Ledger";
 import { ink, margin as marginText, pen, paidInk } from "stamps/ink.css";
 import { Switch } from "stamps/Switch";
@@ -70,11 +73,11 @@ import { Grid } from "stamps/Grid";
 import { FileDirectiveLayout, PlayGlyph } from "../components/OxRenderer";
 import { FileTypePdfIcon, FileTypeDocIcon, FileTypeDocxIcon, FileTypeTxtIcon, FileTypeZipIcon, FileSmileIcon } from "../components/FileKindIcon";
 import { useScrollSpy } from "stamps/useScrollSpy";
-import { link } from "stamps/link.css";
+import { link, linkOff } from "stamps/link.css";
 import { navLink } from "stamps/navLink.css";
 import { toggleButton } from "stamps/drawerContent.css";
 import { button, type ButtonVariants } from "stamps/button.css";
-import { textSize, truncate } from "stamps/typography.css";
+import { textSize, textTone, truncate } from "stamps/typography.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { semanticColors } from "stamps/tokens";
 import { withRequestPerf } from "robustness-core/data/requestPerf.server";
@@ -1057,6 +1060,14 @@ function IconsSection() {
                 as <Code>SidebarToggleIcon</Code>'s own stroke. Vault's
                 website-page split editor uses this for its Expand button
                 (rotates 180° when already expanded).
+              </LabeledCard>
+              <Cluster gap={3} style={{ color: semanticColors.textBrand }}>
+                <LetterIcon />
+              </Cluster>
+              <LabeledCard label="LetterIcon — stamps/LetterIcon">
+                A letter, sealed. <Code>currentColor</Code>-based and
+                one size. On a camps project's rail it marks a camp that
+                has letters.
               </LabeledCard>
             </Stack>
           </Surface>
@@ -2083,11 +2094,11 @@ const BADGE_VARIANTS: Array<{ variant: NonNullable<BadgeVariants>["variant"]; la
 
 /** Self-contained — owns its own active state so it can drop into this
  * page without wiring anything up, same idea as `HamburgerNeqDemo`. */
-function ChipDemo() {
+function ChipDemo({ tone }: { tone?: "warning" }) {
   const [active, setActive] = useState(false);
   return (
-    <Chip active={active} onClick={() => setActive((a) => !a)}>
-      {active ? "Active filter" : "Click to activate"}
+    <Chip active={active} tone={tone} onClick={() => setActive((a) => !a)}>
+      {tone ? (active ? "Asking (warning)" : "Click to ask") : active ? "Active filter" : "Click to activate"}
     </Chip>
   );
 }
@@ -2121,11 +2132,15 @@ function BadgesSection() {
             chip is outlined — not filled — while unselected, so it never
             gets mistaken for the plain read-only tag at rest (cursor
             alone isn't enough: it's invisible without a mouse, and
-            doesn't exist at all on touch).
+            doesn't exist at all on touch). <Code>tone="warning"</Code>{" "}
+            makes a pressed chip yellow, for a choice that asks something
+            of other people while it is on (No.3's "I need"); it changes
+            nothing on a chip that isn't pressed.
           </p>
           <Cluster gap={3} align="center">
             <Chip>Read-only tag</Chip>
             <ChipDemo />
+            <ChipDemo tone="warning" />
           </Cluster>
         </Stack>
       </Stack>
@@ -2191,6 +2206,19 @@ function MoreMenuDemo() {
   );
 }
 
+function StatusStripDemo() {
+  return (
+    <StatusStrip
+      label="Order status"
+      items={[
+        { id: "a", label: "Drawings", note: "Done", mark: "full" },
+        { id: "b", label: "Permit", note: "Waiting on the city", mark: "dashed", strong: true, loud: true },
+        { id: "c", label: "Materials", note: "Not started", mark: "faint", strong: true },
+      ]}
+    />
+  );
+}
+
 function MenusSection() {
   return (
     <Section id="menus" title="Menus">
@@ -2205,6 +2233,12 @@ function MenusSection() {
           all handled for you; you only supply <Code>items</Code>.
         </p>
         <MoreMenuDemo />
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>StatusStrip</Code> from <Code>stamps/StatusStrip</Code>: a fixed few things and where each stands. A name, a word of
+          status and a rule over it (<Code>full</Code>, <Code>dashed</Code>, <Code>faint</Code>). No counts. Its labels can be links
+          or buttons of your own. It stacks on a narrow window.
+        </p>
+        <StatusStripDemo />
       </Stack>
     </Section>
   );
@@ -2249,6 +2283,23 @@ function SearchCollectionDemo() {
         height={180}
       />
     </div>
+  );
+}
+
+function CaretDemo() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Stack gap={1}>
+      <Cluster gap={2} align="center">
+        <DisclosureCaret open={open} onToggle={() => setOpen(!open)} label="Note and date for site" />
+        <span>site</span>
+        <span className={textTone.subtle}>$41,000</span>
+        <button type="button" className={`${link} ${linkOff}`} disabled>
+          Edit
+        </button>
+      </Cluster>
+      {open && <p className={`${textSize.sm} ${textTone.danger} ${sprinkles({ m: 0 })}`}>What opens is the caller's to draw.</p>}
+    </Stack>
   );
 }
 
@@ -2432,6 +2483,57 @@ function CollectionsSection() {
           </Ledger>
         </Surface>
         <SpecimenCaption>{'<LedgerReach><LedgerUnder note="85%">$71,500</LedgerUnder></LedgerReach>, in a figure with align: "center"'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          A row's name is words, in the app's own type; only the figures are
+          typed. <Code>rowWords</Code> from <Code>stamps/ledger.css</Code> is
+          that type on its own, for a name that is not a <Code>LedgerRow</Code>'s.
+        </p>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          What sits around a ledger's rows, from <Code>stamps/ledgerParts.css</Code>,
+          each one a class on an element you already have: <Code>inset()</Code>,
+          the ruled block that opens under a row (<Code>{"inset({ indent: true })"}</Code> sets
+          it in under the row's name); <Code>part</Code>, a labelled part
+          inside it; <Code>group</Code>, a group of rows ruled off from the one
+          above; <Code>plainRow</Code>, a row with nothing to open;{" "}
+          <Code>editRow</Code>, <Code>editName</Code>, <Code>editFigures</Code> and{" "}
+          <Code>editCell</Code>, a row a ledger is edited in; <Code>foot</Code> and{" "}
+          <Code>scroll</Code>, a panel of such rows; <Code>short</Code> and{" "}
+          <Code>fill</Code>, a box for a short number and one that takes the
+          room left; <Code>timeline</Code>, <Code>timelineButton</Code>,{" "}
+          <Code>timelineDay</Code> and <Code>timelineSlider</Code>, a day and a
+          slider over it; <Code>frame</Code>, a document in a window. The
+          Budget is drawn with all of them (<Code>BudgetView.tsx</Code>).
+        </p>
+        <Surface className={sprinkles({ p: 3 })} style={{ maxWidth: "640px" }}>
+          <Ledger columns={["12ch"]} label="A row opened">
+            <LedgerRow name="a row, opened" figures={[{ value: "$9,000" }]} />
+            <div className={ledgerParts.inset()}>
+              <div className={`${marginText} ${ledgerParts.part}`}>
+                <span>payments</span>
+                <span>paid $9,000 directly · Jul 20, 2026</span>
+              </div>
+              <div className={`${marginText} ${ledgerParts.part}`}>
+                <span>history</span>
+                <span>Apr 22, 2026 · $11,000 at 90% · guess</span>
+              </div>
+            </div>
+            <div className={ledgerParts.plainRow}>
+              <LedgerRow name="a row with nothing to open" figures={[{ value: "$2,500" }]} />
+            </div>
+          </Ledger>
+        </Surface>
+        <SpecimenCaption>{'<div className={inset()}><div className={`${margin} ${part}`}><span>payments</span><span>…</span></div></div>'}</SpecimenCaption>
+        <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
+          <Code>DisclosureCaret</Code> from <Code>stamps/Disclosure</Code>: the
+          twirl-down's chevron as a button of its own, for a row that holds
+          boxes to type in and so can't be one big click. <Code>textTone</Code> from{" "}
+          <Code>stamps/typography.css</Code>: <Code>subtle</Code> for what is
+          read second, <Code>danger</Code> for what went wrong. <Code>linkOff</Code> from{" "}
+          <Code>stamps/link.css</Code>, beside <Code>link</Code>, on a button
+          that can't be pressed just now.
+        </p>
+        <CaretDemo />
+        <SpecimenCaption>{'<DisclosureCaret open={open} onToggle={() => setOpen(!open)} label="Note and date for site" />'}</SpecimenCaption>
         <p className={textSize.sm} style={{ color: semanticColors.textSubtle, maxWidth: "480px" }}>
           <Code>Switch</Code> from <Code>stamps/Switch</Code>: on or off,
           taking effect as it is flipped. A <Code>Checkbox</Code> is a choice

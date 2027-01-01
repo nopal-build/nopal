@@ -419,6 +419,325 @@ export function nextCardNumber(project: ProjectN03): number {
   return Math.max(-1, ...allCards(project).map((card) => card.number)) + 1;
 }
 
+/** The front matter fields of a card that say who added it: the name
+ * they went by then, to be read as it is, and their id. A card added
+ * before these were written, or outside the app, has neither. */
+export const CARD_AUTHOR_FIELD = "added-by";
+export const CARD_AUTHOR_ID_FIELD = "added-by-id";
+
+/** Someone, as a card or a check keeps them: their id, and the name
+ * they went by when it was written down. */
+export type Person = { id: string; name: string };
+
+/** Who added the card whose file says `content`, as it was written down
+ * then; null for a card that doesn't say. */
+export function cardAuthor(content: string | null): string | null {
+  return said(readDocument(content).meta[CARD_AUTHOR_FIELD]);
+}
+
+// ─── Checks ──────────────────────────────────────────────────────────────────
+//
+// What somebody has deliberately looked at on a camp, meant for before
+// its work starts, though nothing here ties a check to when: it can be
+// set on a camp already reached, and holds nothing up. Every camp
+// carries the same five, in this order, and a side-quest
+// carries none. A check is its `key`, not its words: what was set on it
+// is kept under the key in the camp's `camp.md`, so its name can be
+// rewritten here and nothing set is lost. The order is also where each
+// check sits on a camp's dot (`CampStateIcon`), clockwise from the top,
+// so moving one here moves it there.
+//
+//   checks:
+//     client-decisions:
+//       is: open                  (or clear, or not-looked-at)
+//       by: Austin Trautman       who last set where it stands, as they
+//                                 were called then
+//       by-id: humans:abc
+//       at: 2026-12-24T18:00:00.000Z
+//
+// The first build of this also kept `cards` under a check, the cards it
+// pointed at. Nothing reads that list now (a card says what it is filed
+// under itself, `CARD_FILED_FIELD`), and a file that still has one opens
+// as if it didn't.
+//
+// A check nobody has set has no entry, and a camp nobody has set one on
+// has no `checks` at all: both read as not looked at.
+
+export const CHECKS_FIELD = "checks";
+
+/** The five checks. `covers` says what the name takes in, for a reader
+ * who hasn't met it. `short` is the name in one word, for where the five
+ * stand side by side on a card: the part of it that matters most, enough
+ * to tie it to the name on the camp's strip, which is in the same order
+ * (Austin, 2026-12-28: "Client" since that's the key part, "Sequencing"
+ * since it's more about timing than outside trades; 2026-12-31: "Drawings
+ * and specs" for what was "Information", which could have meant any of
+ * the five, and its key went with it while only samples held any). The
+ * words are Austin's to change. A key is what a camp's checks and a
+ * card's filing are stored under, so changing one orphans what was
+ * stored: fine before anybody's project holds any, a migration after. */
+export const CHECKS = [
+  { key: "drawings-and-specs", name: "Drawings and specs", short: "Specs", covers: "design" },
+  { key: "existing-conditions", name: "Existing conditions", short: "Conditions", covers: "" },
+  { key: "client-decisions", name: "Client decisions", short: "Client", covers: "" },
+  { key: "materials", name: "Materials", short: "Materials", covers: "in hand, or lead time known" },
+  {
+    key: "trades-and-sequence",
+    name: "Trades and sequence",
+    short: "Sequencing",
+    covers: "who is on site, what has to come first, permits and inspections",
+  },
+] as const;
+
+export type CheckKey = (typeof CHECKS)[number]["key"];
+
+/** Where a check stands. "Clear" takes in "none apply here": the point
+ * is that somebody looked. */
+export const CHECK_POSITIONS = ["not-looked-at", "open", "clear"] as const;
+export type CheckPosition = (typeof CHECK_POSITIONS)[number];
+
+/** What each position is called on the page. */
+export const POSITION_WORDS: Record<CheckPosition, string> = {
+  "not-looked-at": "Not looked at",
+  open: "Something open",
+  clear: "Clear",
+};
+
+export function isCheckKey(value: string): value is CheckKey {
+  return CHECKS.some((check) => check.key === value);
+}
+
+export function isCheckPosition(value: string): value is CheckPosition {
+  return (CHECK_POSITIONS as readonly string[]).includes(value);
+}
+
+/** One of a camp's five checks, as its `camp.md` has it. */
+export type CampCheck = {
+  key: CheckKey;
+  position: CheckPosition;
+  /** Who last set where it stands, and when; null for one nobody has
+   * set. Kept, and shown nowhere yet. It is what the page's action
+   * wrote, not proof: the file can be edited in the Vault. */
+  by: Person | null;
+  at: string | null;
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** The five checks of the camp whose `camp.md` says `content`, in their
+ * order. Whatever the file doesn't say, or says in a way that can't be
+ * read, is not looked at. */
+export function campChecks(content: string | null): CampCheck[] {
+  const written = record(readDocument(content).meta[CHECKS_FIELD]);
+  return CHECKS.map(({ key }) => {
+    const entry = record(written[key]);
+    const is = said(entry.is);
+    const name = said(entry.by);
+    const id = said(entry["by-id"]);
+    return {
+      key,
+      position: is && isCheckPosition(is) ? is : "not-looked-at",
+      by: name ? { id: id ?? "", name } : null,
+      at: time(entry.at),
+    };
+  });
+}
+
+/** Which of a camp's five checks are clear, in their order: what its dot
+ * draws. Something open and not looked at are both not clear. */
+export function clearChecks(content: string | null): boolean[] {
+  return campChecks(content).map((check) => check.position === "clear");
+}
+
+/**
+ * A `camp.md` with one check changed (`changes`: the entry's fields, set
+ * or, with null, taken out) and every other check, field and word as it
+ * was. An entry left with nothing in it goes, and so does `checks` once
+ * it holds none. As with `withFields`, front matter that can't be read
+ * at all is replaced by what is set here.
+ */
+export function withCheck(markdown: string, key: CheckKey, changes: Record<string, unknown>): string {
+  const checks = { ...record(readDocument(markdown).meta[CHECKS_FIELD]) };
+  const entry = { ...record(checks[key]) };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) delete entry[name];
+    else entry[name] = value;
+  }
+  if (Object.keys(entry).length) checks[key] = entry;
+  else delete checks[key];
+  return withFields(markdown, { [CHECKS_FIELD]: Object.keys(checks).length ? checks : null });
+}
+
+// ─── Filing a card under a check ─────────────────────────────────────────────
+//
+// Saying that a card bears on one of its camp's checks, done afterwards
+// by whoever works the camp, never while the card is written. A card
+// sits under none, one or several, and says so itself, by the checks'
+// keys, so it goes wherever the card goes and an edit to the card's
+// words leaves it alone:
+//
+//   filed-under: [client-decisions, materials]
+//
+// A card under none has no such field, so a card nobody has filed is
+// stored as it was. Filing is not a call: it moves no check, and a check
+// called moves no card.
+
+export const CARD_FILED_FIELD = "filed-under";
+
+/** The checks the card whose file says `content` is filed under, in the
+ * checks' order, each once. A key that isn't a check is passed over. */
+export function cardFiling(content: string | null): CheckKey[] {
+  const written = readDocument(content).meta[CARD_FILED_FIELD];
+  const keys = new Set(Array.isArray(written) ? written : typeof written === "string" ? [written] : []);
+  return CHECKS.map((check) => check.key).filter((key) => keys.has(key));
+}
+
+/** A card's file filed under `keys` and nothing else, its words and its
+ * other fields as they were. Under none, the field goes. */
+export function withFiling(markdown: string, keys: readonly CheckKey[]): string {
+  const filed = CHECKS.map((check) => check.key).filter((key) => keys.includes(key));
+  return withFields(markdown, { [CARD_FILED_FIELD]: filed.length ? filed : null });
+}
+
+// ─── What a card is said to be: a need ───────────────────────────────────────
+//
+// Whoever writes a card can say it is an *I need*, with a chip, as they
+// write it or later on their own card (Austin, 2026-12-30). It is the one
+// thing a card can be said to be. *I found* and *Progress* were built
+// beside it and cut the same day: a tag nobody acts on was clutter. They
+// are the architect's to bring back or not, and the list below
+// (`CARD_KINDS`) is where one would go.
+//
+//   need: waiting                 *I need*: it wants an answer. Loud: the
+//                                 card is first among its place's cards
+//                                 and its place's row on the route shows it.
+//
+// A need that has been answered keeps the answer on the card, and is
+// quiet for everyone:
+//
+//   need: answered
+//   need-answer: Sheet 3 has it.  the latest answer. Typed in a plain box
+//                                 and drawn as markdown, as a card's
+//                                 words are. Who
+//                                 gave it is not written down (Austin,
+//                                 2026-12-29: we need the answer, not who
+//                                 said it).
+//
+// Pressing *I need* again on an answered card makes it wait again, with
+// the answer that didn't solve it still on the card until a new one takes
+// its place. Taking a waiting need off (pressing its chip again) makes an
+// ordinary card of one that was never answered,
+// and puts one that was back to answered, with its answer: the chip is a
+// toggle, so a second press has to undo the first, and an answer is
+// somebody else's words (the first build dropped it there; the cold read
+// of 2026-12-30 found that two presses lost a Guide's answer). An answer
+// only ever goes by a new one taking its place, or with the card. The
+// new one may be the writer's own: raised again and answered by them,
+// the earlier answer is gone from the card (the file's versions keep it).
+//
+// A card that says nothing has none of these fields, so a card nobody
+// said anything about is stored as it always was. None of this is read
+// from the card's words: "I need the faucet model" typed on a card says
+// nothing here.
+
+export const CARD_NEED_FIELD = "need";
+export const CARD_ANSWER_FIELD = "need-answer";
+
+/** What a card can be said to be, in the order of the chips: one thing,
+ * so one chip. The words are Austin's to change, the `key` is what the
+ * code goes by. `need` is stored as `need: waiting`, and reads back as
+ * the kind `need` only while it waits (`cardSaying`). */
+export const CARD_KINDS = [{ key: "need", name: "I need" }] as const;
+export type CardKind = (typeof CARD_KINDS)[number]["key"];
+
+export function isCardKind(value: string): value is CardKind {
+  return CARD_KINDS.some((kind) => kind.key === value);
+}
+
+/** What a card says it is. `kind` is the chip that is pressed: `need`
+ * only while the need is waiting. `need` is where a need stands, if the
+ * card is or was one, and `answer` the latest answer written on it. */
+export type CardSaying = { kind: CardKind | null; need: "waiting" | "answered" | null; answer: string | null };
+
+/** What the card whose file says `content` says it is. A value that
+ * isn't one of the ones above reads as nothing said. */
+export function cardSaying(content: string | null): CardSaying {
+  const meta = readDocument(content).meta;
+  const written = meta[CARD_NEED_FIELD];
+  const need = written === "waiting" || written === "answered" ? written : null;
+  return { kind: need === "waiting" ? "need" : null, need, answer: need ? said(meta[CARD_ANSWER_FIELD]) : null };
+}
+
+/** A card's file said to be `kind`, or to be nothing (null); its words
+ * and its other fields as they were. See the top of this section for
+ * what happens to a need and its answer. */
+export function withKind(markdown: string, kind: CardKind | null): string {
+  const was = cardSaying(markdown);
+  if (kind === "need") return withFields(markdown, { [CARD_NEED_FIELD]: "waiting" });
+  // Not waiting: nothing to take off. Waiting: back to answered if it
+  // has an answer, else never a need.
+  if (was.need !== "waiting") return markdown;
+  return withFields(markdown, { [CARD_NEED_FIELD]: was.answer ? "answered" : null });
+}
+
+/** A card's file with its need answered by `answer`, in place of any
+ * answer before it. */
+export function withAnswer(markdown: string, answer: string): string {
+  return withFields(markdown, { [CARD_NEED_FIELD]: "answered", [CARD_ANSWER_FIELD]: answer });
+}
+
+/** The id of whoever added the card whose file says `content`; null for
+ * a card that doesn't say. */
+export function cardAuthorId(content: string | null): string | null {
+  return said(readDocument(content).meta[CARD_AUTHOR_ID_FIELD]);
+}
+
+/** `cards` with the ones whose need is waiting first, each group in the
+ * order it came in (number order: `readCards`). The order on the page,
+ * not in the project as read, which a Plan route draft compares
+ * (`planRevision`). */
+export function waitingFirst<T extends { need?: string | null }>(cards: readonly T[]): T[] {
+  return [...cards.filter((card) => card.need === "waiting"), ...cards.filter((card) => card.need !== "waiting")];
+}
+
+/**
+ * What a Plan route draft cares about in a camp's or a card's file, as
+ * one line to compare: its fields other than where its checks stand
+ * (`CHECKS_FIELD`), what it is filed under (`CARD_FILED_FIELD`) and what
+ * a card is said to be (`CARD_NEED_FIELD`,
+ * `CARD_ANSWER_FIELD`), then its words. None of those is the route's,
+ * and the route's save writes over none of them, so a call, a filing, a
+ * chip pressed or an answer given while a draft is open leaves the draft
+ * good to save (`planRevision`). The fields are read
+ * and written out again here, not cut out of the text, so a file whose
+ * front matter was written by hand reads the same before and after the
+ * app first rewrites it. Front matter that can't be read is taken as it
+ * is, with the rest of the file.
+ */
+export function routeText(content: string): string {
+  const { frontmatter } = splitFrontmatter(content);
+  // No fields at all: the same as none left once those are set aside,
+  // so a card with no front matter reads the same once it is filed.
+  if (frontmatter === null) return JSON.stringify([{}, content]);
+  let meta: unknown;
+  try {
+    meta = parseYaml(frontmatter);
+  } catch {
+    return JSON.stringify([null, content]);
+  }
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return JSON.stringify([null, content]);
+  const {
+    [CHECKS_FIELD]: _checks,
+    [CARD_FILED_FIELD]: _filed,
+    [CARD_NEED_FIELD]: _need,
+    [CARD_ANSWER_FIELD]: _answer,
+    ...fields
+  } = meta as Record<string, unknown>;
+  return JSON.stringify([fields, documentBody(content)]);
+}
+
 // ─── Changing the map ────────────────────────────────────────────────────────
 //
 // What may be done to the path, worked out here from the project as read,
@@ -433,11 +752,11 @@ export function sideQuestRef(ref: SideQuestRef): string {
 }
 
 /**
- * A document with some of its front matter fields set (a string) or
+ * A document with some of its front matter fields set (a value) or
  * taken out (null), every other field and all of its text as they were.
  * Front matter that can't be read is replaced by the fields set here.
  */
-export function withFields(markdown: string, changes: Record<string, string | null>): string {
+export function withFields(markdown: string, changes: Record<string, unknown>): string {
   const { meta, body } = readDocument(markdown);
   const fields: Record<string, unknown> = { ...meta };
   for (const [name, value] of Object.entries(changes)) {

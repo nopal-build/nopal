@@ -15,6 +15,7 @@
 // Same Tailwind step names on purpose (`xs`/`sm`/`lg`/`2xl`, …) — no new
 // mental model, same reasoning as the color/spacing scales.
 import { style, styleVariants } from "@vanilla-extract/css";
+import { semanticColors } from "./tokens";
 
 export const textSize = styleVariants({
   xs: { fontSize: "0.75rem", lineHeight: "1rem" },
@@ -32,4 +33,14 @@ export const truncate = style({
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
+});
+
+/** A tone for words that are not the page's main ink: `subtle` for what
+ * is read second (a unit, a figure beside the one a row is about),
+ * `danger` for what went wrong. From the semantic colours, so both
+ * follow the scheme. (2026-12-31: these were inline `color` styles on
+ * the Budget.) */
+export const textTone = styleVariants({
+  subtle: { color: semanticColors.textSubtle },
+  danger: { color: semanticColors.textDanger },
 });

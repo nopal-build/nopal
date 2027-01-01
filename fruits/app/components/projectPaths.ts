@@ -16,6 +16,12 @@ export function projectN03GardenPath(projectFolderId: string): string {
   return `${projectN03Path(projectFolderId)}/garden`;
 }
 
+// Where a `project-n03` project's letter is written
+// (`routes/project-n03.$folderId_.letter.$fileId.tsx`).
+export function projectN03LetterPath(projectFolderId: string, fileId: string): string {
+  return `${projectN03Path(projectFolderId)}/letter/${fileId}`;
+}
+
 // A project's page: a website is its files in the Vault, a `project-n03`
 // has its own page, every other project is the Newspaper.
 export function projectPath(folder: { _id: string; folder_type?: string | null }): string {

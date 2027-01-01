@@ -18,3 +18,8 @@ export const link = style({
     },
   },
 });
+
+/** A link-styled `<button>` that can't be pressed just now: add beside
+ * `link` while it is `disabled`. It stays where it is, so the row
+ * doesn't move when it comes back. */
+export const linkOff = style({ opacity: 0.5, cursor: "default" });

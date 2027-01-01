@@ -32,10 +32,10 @@
 // write it (`row.writes`: a draft's sheet opens it for writing, with Keep
 // writing and Shred under it; a sent letter has Edit). Replacing a
 // letter's file in place is no longer offered here; its route stands. The
-// server refuses all of it for anyone else; the props only hide. Crafters
-// and Observers read here and do not write. A client's form is a title
-// alone (Austin, 2026-11-05: no purpose line, no brief, and theirs always
-// goes to the team).
+// server refuses all of it for anyone else; the props only hide. Anyone but
+// a Guide has a shorter form (Austin, 2026-11-05: no purpose line, no
+// brief): a Client's is a title alone, and theirs goes to everyone; a
+// Crafter's or an Observer's asks who it is for as well (2027-01-01).
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { LetterRow } from "robustness-core/data/letters.server";
 import type { LetterPdfState } from "robustness-core/data/letterPdf.server";
@@ -49,7 +49,8 @@ import { LETTER_SHRED } from "./letterWords";
 export type LetterTabRow = LetterRow & { pdf: LetterPdfState | null; from?: string | null; writes: boolean; /** The viewer wrote it themself (`isOwnLetter`). */ own?: boolean; /** Where it went, as a person reads it, for a house beyond the project's two sides (`houseNames`). */ toLabel?: string | null };
 
 // Words a person reads (Nopal's voice; listed in the round's return leg).
-export const LETTER_TO_TEAM_NOTE = "Your letter goes to the team. Say what's on your mind first, and an outline comes back to write from.";
+export const LETTER_TO_EVERYONE_NOTE = "Your letter goes to everyone on the project. Say what's on your mind first, and an outline comes back to write from.";
+export const LETTER_MIND_FIRST_NOTE = "Say what's on your mind first, and an outline comes back to write from.";
 export const DESK_EMPTY = "Nothing on the desk yet.";
 export const LETTER_FROM_YOU = "From you";
 export const LETTER_KEEP_WRITING = "Keep writing";
@@ -82,7 +83,7 @@ export function envelopeToLine(row: Pick<LetterTabRow, "houses" | "toHouse" | "s
  * before houses). The viewer is "you". Each name is said once, so two
  * writers who are both gone are one "someone no longer here". A stack of
  * one says nothing. */
-export function stackLine(letters: readonly LetterTabRow[], writerIds: readonly string[]): string | null {
+export function stackLine(letters: readonly Pick<LetterTabRow, "houses" | "from" | "own">[], writerIds: readonly string[]): string | null {
   if (letters.length < 2) return null;
   const names: string[] = [];
   for (const id of writerIds) {
@@ -136,7 +137,7 @@ import { link } from "stamps/link.css";
 import { sprinkles } from "stamps/sprinkles.css";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
-import { houseLabel, HOUSE_NOT_CHOSEN, type House } from "robustness-core/data/letterHouses";
+import { houseLabel, HOUSE_NOT_CHOSEN, type House, type LetterWriterKind } from "robustness-core/data/letterHouses";
 import { Select } from "stamps/Select";
 import { ShareLinkControl } from "./ShareLinkControl";
 import { dayLabel } from "./dayLabel";
@@ -162,7 +163,7 @@ export function LettersView({
   desk,
   manage,
   writes,
-  asClient = false,
+  writer = "guide",
   asksHouse = false,
   sides = ["clients", "guides"],
   ownHouses,
@@ -181,8 +182,9 @@ export function LettersView({
   manage: boolean;
   /** New letter (`mayStartLetter`). */
   writes: boolean;
-  /** The viewer is a client: the form asks a title and nothing else. */
-  asClient?: boolean;
+  /** Who the viewer is as a letter's writer (`letterWriterKind`): what
+   * the form asks them. */
+  writer?: LetterWriterKind;
   /** A new letter says who it is for: the project has clients, or
    * houses beyond it (`otherHouses`) to pick from. */
   asksHouse?: boolean;
@@ -317,9 +319,9 @@ export function LettersView({
             setStarting(false);
             setFrom(null);
           }}
-          asksHouse={asksHouse && !asClient}
+          asksHouse={asksHouse}
           houses={[...(ownHouses ?? sides.map((side) => ({ key: side, label: LETTER_FOR_LABEL[side] }))), ...otherHouses]}
-          asClient={asClient}
+          writer={writer}
           startFrom={from}
           onStart={(name, purpose, withBrief, to) => void create(name, purpose, withBrief, to)}
         />
@@ -384,7 +386,7 @@ export function NewLetterModal({
     { key: "clients", label: LETTER_FOR_LABEL.clients },
     { key: "guides", label: LETTER_FOR_LABEL.guides },
   ],
-  asClient = false,
+  writer = "guide",
   startFrom = null,
   onClose,
   onStart,
@@ -396,10 +398,11 @@ export function NewLetterModal({
   asksHouse?: boolean;
   /** What it may be for: the project's sides, then any house beyond it. */
   houses?: readonly HouseOption[];
-  /** A client's letter: a title, and it goes to the team. No purpose
-   * line (it feeds the brief, which a client doesn't get), no house to
-   * pick, no brief to choose (Austin, 2026-11-05). */
-  asClient?: boolean;
+  /** Whose letter. Anyone's but a guide's has no purpose line (it feeds
+   * the brief, which they don't get) and no brief to choose (Austin,
+   * 2026-11-05). A client's has no house to pick either: it goes to
+   * everyone. */
+  writer?: LetterWriterKind;
   /** The letter this one is started from what the writer said about. The
    * same three questions, nothing picked for them; no brief to choose,
    * since the letter they read stands where a brief would. */
@@ -413,8 +416,9 @@ export function NewLetterModal({
   const defaultTo = houses[0]?.key ?? null;
   const [to, setTo] = useState<string | null>(defaultTo);
   const [unpicked, setUnpicked] = useState(false);
-  // A client's letter has nowhere to pick: it goes to the team.
-  const picksHouse = asksHouse && !asClient;
+  const guides = writer === "guide";
+  // A client's letter has nowhere to pick: it goes to everyone.
+  const picksHouse = asksHouse && writer !== "client";
   // A form opened again starts on the default.
   useEffect(() => {
     if (!open) {
@@ -430,7 +434,7 @@ export function NewLetterModal({
           const form = new FormData(e.currentTarget);
           const name = String(form.get("name") ?? "").trim();
           const purpose = String(form.get("purpose") ?? "").trim();
-          if (!name || (!purpose && !asClient)) return;
+          if (!name || (!purpose && guides)) return;
           if (picksHouse && !to) {
             setUnpicked(true);
             return;
@@ -446,7 +450,7 @@ export function NewLetterModal({
             </p>
           )}
           <Input name="name" label="Title" required autoFocus />
-          {!asClient && (
+          {guides && (
             <>
               <Input type="textarea" name="purpose" label="What is this letter for?" required />
               <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }}>
@@ -454,9 +458,9 @@ export function NewLetterModal({
               </p>
             </>
           )}
-          {asClient && (
-            <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }} data-letter-to-team>
-              {LETTER_TO_TEAM_NOTE}
+          {!guides && (
+            <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }} data-letter-mind-first>
+              {writer === "client" ? LETTER_TO_EVERYONE_NOTE : LETTER_MIND_FIRST_NOTE}
             </p>
           )}
           {picksHouse && (
@@ -482,7 +486,7 @@ export function NewLetterModal({
               )}
             </fieldset>
           )}
-          {!startFrom && !asClient && (
+          {!startFrom && guides && (
             <p className={textSize.xs} style={{ margin: 0, color: semanticColors.textSubtle }} data-brief-run-note>
               {BRIEF_RUN_NOTE}
             </p>
@@ -499,7 +503,7 @@ export function NewLetterModal({
             <button type="button" className={`${link} ${textSize.sm}`} disabled={busy} onClick={onClose}>
               Cancel
             </button>
-            {startFrom || asClient ? (
+            {startFrom || !guides ? (
               <button type="submit" name="start" value="skip" className={button({ variant: "purple" })} style={{ whiteSpace: "nowrap", padding: "8px 16px" }} disabled={busy} data-letter-start>
                 {busy ? "Starting…" : LETTER_START}
               </button>
@@ -527,7 +531,7 @@ export function NewLetterModal({
 
 /** How far a paper leans, in degrees: about one, by where it sits, so a
  * desk of them is never a grid. */
-const LEANS = [-0.9, 0.7, -0.4, 1, -0.6, 0.5];
+export const LEANS = [-0.9, 0.7, -0.4, 1, -0.6, 0.5];
 /** A thing to do under a paper: Stamps' small outlined button, one size
  * and one look for all of them. */
 const ACTION = `${button({ variant: "outline", size: "compact" })} ${sprinkles({ whiteSpace: "nowrap" })}`;
@@ -535,7 +539,7 @@ const ACTION = `${button({ variant: "outline", size: "compact" })} ${sprinkles({
  * Shred, sit on one line under it (Austin, 2026-11-30). */
 const SHEET_WIDTH = 204;
 /** How far one envelope in a stack lies over the one before it. */
-const OVERLAP = 22;
+export const OVERLAP = 22;
 /** A stack is a grid of columns, one a letter: full width where the desk
  * is wide, and narrow enough for two across on a phone, so a stack
  * still reads as letters lying over each other and not as a list. No
@@ -545,7 +549,7 @@ const OVERLAP = 22;
  * 2026-11-30: "the text underneath needs better alignment with the
  * letter next to it and to avoid overlap"). The paper alone runs past
  * its column, under the next one. */
-const STACK_COLUMN = "clamp(140px, 44%, 210px)";
+export const STACK_COLUMN = "clamp(140px, 44%, 210px)";
 
 /** The desk: the open sheets that are on no stack, then each stack. A
  * stack is its envelopes left to right in the order they were sent,

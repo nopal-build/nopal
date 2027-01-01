@@ -120,11 +120,20 @@ export const row = recipe({
 });
 export type LedgerRowVariants = NonNullable<RecipeVariants<typeof row>>;
 
-export const name = style({
-  minWidth: 0,
-  overflowWrap: "anywhere",
-  "@media": { [phone]: { flex: "1 0 100%" } },
-});
+/** A row's name is words, in the app's own type, like every name
+ * elsewhere in the app; only the figures are typed (Austin, 2026-12-31,
+ * standardizing the Budget's look). On its own for a name that is not a
+ * `LedgerRow`'s (a row the ledger is edited in). */
+export const rowWords = style({ fontFamily: fonts.sans, fontSize: "0.9375rem", letterSpacing: "0.3px" });
+
+export const name = style([
+  rowWords,
+  {
+    minWidth: 0,
+    overflowWrap: "anywhere",
+    "@media": { [phone]: { flex: "1 0 100%" } },
+  },
+]);
 
 export const figure = style({
   textAlign: "right",

@@ -9,8 +9,8 @@ import { saveTalkDraft, sendTalkThrough } from "robustness-core/data/outline.ser
  *                                             outline is asked for, with or
  *                                             without a brief
  *
- * Whoever may write the letter (`letterForWriter`: a guide, or a client
- * on their own). Nothing goes on the project's record
+ * Whoever may write the letter (`letterForWriter`: a guide, or anyone
+ * else on the project for their own). Nothing goes on the project's record
  * here: the talk waits for the letter to be sent (`sendLetter`,
  * `landTalkThrough`), and its Card then follows the daily log's own
  * rules (`appendToCard`: `dailyLog` to write, a suggestion without

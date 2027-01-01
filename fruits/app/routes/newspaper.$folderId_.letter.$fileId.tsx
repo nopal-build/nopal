@@ -9,7 +9,8 @@
 //
 // Who it opens for is one function's to say (`letterWritingFor`,
 // `letterDesk.server.ts`): someone who may write this letter here
-// (`mayWriteLetter`: a Guide on the project, or a client for their own).
+// (`mayWriteLetter`: a Guide on the project, or anyone else there for
+// their own).
 // Anyone else gets the 404 of
 // a letter that isn't there, and nothing of a draft leaves the server
 // for them. Everyone the page opens for can write, so there is no
@@ -29,6 +30,8 @@ import { resolveProjectManifest } from "robustness-core/data/project.server";
 import { getFolderById } from "robustness-core/data/vault.server";
 import { LetterDesk } from "../components/LetterDesk";
 import { deskPath } from "../components/letterPaths";
+import { projectN03LetterPath } from "../components/projectPaths";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [{ title: data ? `O.No · ${data.letter.title}` : "O.No" }];
 
@@ -36,6 +39,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const user = await getUser(request);
   if (!user) return redirect("/login");
   const project = params.folderId ? await getFolderById(params.folderId) : null;
+  // A letter on a `project-n03` project is written there.
+  if (project && params.fileId && isProjectN03Folder(project)) return redirect(projectN03LetterPath(project._id, params.fileId));
   // The gate, before anything of the letter is read for the page.
   const writing = project ? await letterWritingFor(project, params.fileId, user) : null;
   if (!project || !writing) throw new Response("Not found", { status: 404 });

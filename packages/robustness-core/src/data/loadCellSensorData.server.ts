@@ -358,6 +358,11 @@ export async function resolveLoadCellGraphByFileId(fileId: string): Promise<Reso
   };
 }
 
+/** The file ids those directives name, whether or not one resolves. */
+export function loadCellGraphFileIds(body: string): string[] {
+  return findLeafDirectiveOccurrences(body).flatMap((d) => (d.name === "LoadCellGraph" && d.attrs.fileId ? [d.attrs.fileId] : []));
+}
+
 /** Every `::LoadCellGraph{fileId="..."}` leaf directive occurrence in a
  * piece of markdown, resolved into a `Record<fileId, ResolvedLoadCellGraph>`
  * — the shared scanning step both `project.server.ts`'s
@@ -367,12 +372,14 @@ export async function resolveLoadCellGraphByFileId(fileId: string): Promise<Reso
  * whose `fileId` doesn't resolve (missing file, wrong CSV shape) is simply
  * left out of the map, same "renders nothing" fallback
  * `resolveLoadCellGraphByFileId` itself already documents. */
-export async function resolveLoadCellGraphsInBody(body: string): Promise<Record<string, ResolvedLoadCellGraph>> {
+export async function resolveLoadCellGraphsInBody(body: string, may?: (fileId: string) => Promise<boolean>): Promise<Record<string, ResolvedLoadCellGraph>> {
   const graphs: Record<string, ResolvedLoadCellGraph> = {};
   for (const directive of findLeafDirectiveOccurrences(body)) {
     if (directive.name !== "LoadCellGraph") continue;
     const fileId = directive.attrs.fileId;
     if (!fileId || fileId in graphs) continue;
+    // Asked first: resolving one writes its cleaned file beside it.
+    if (may && !(await may(fileId))) continue;
     const resolved = await resolveLoadCellGraphByFileId(fileId);
     if (resolved) graphs[fileId] = directive.attrs.title ? { ...resolved, title: directive.attrs.title } : resolved;
   }

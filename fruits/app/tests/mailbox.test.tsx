@@ -102,8 +102,12 @@ describe("the mailbox", () => {
     // sends them only to whoever keeps the budget.
     const project = readFileSync(path.join(here, "../components/ProjectMailbox.tsx"), "utf8");
     expect(project).toContain("pennantUp={signals.length > 0}");
-    const page = route("newspaper.$folderId.tsx");
-    expect(page).toMatch(/sheet && features\.includes\("budget"\) \? budgetSignals\(sheet\) : \[\]/);
+    // The signals are worked out in the one function both pages that show
+    // the Budget read it through; this page hands them on to the pack.
+    // (The `project-n03` page's use of it is in `projectN03Backpack.test.tsx`.)
+    const read = readFileSync(path.join(here, "../data/budgetPage.server.ts"), "utf8");
+    expect(read).toMatch(/sheet && features\.includes\("budget"\) \? budgetSignals\(sheet\) : \[\]/);
+    expect(route("newspaper.$folderId.tsx")).toContain("const budgetSignalList: BudgetSignal[] = budgetRead.signals;");
   });
 
   it("lists each signal above the mail in words, each opening the Budget; nothing when there are none", () => {
@@ -182,13 +186,12 @@ describe("who a letter is for, picked when it is started", () => {
     expect(modal(false)).not.toContain("data-letter-for");
   });
 
-  it("the route refuses a new letter with nobody picked, keeps the pick on the draft, and is the only writer of it besides Send; a client's goes to the team and says who it is from", () => {
+  it("the route refuses a new letter with nobody picked, keeps the pick on the draft, and is the only writer of it besides Send; anyone's but a guide's says who it is from", () => {
     const src = route("api.projects.$folderId.letters.tsx");
     // The pick, and only a house the form offered beyond the project's sides
     // (the whole project, its Organization and teams, for a Guide).
-    expect(src).toMatch(/: houseAtStart\(\{\s*projectHasClients: [^}]*asked: form\.get\("to"\),\s*(?:\/\/[^\n]*\n\s*)?others: viewer\.guiding \? \[projectHouseKey\(project\._id\), \.\.\.\(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\)\] : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
-    expect(src).toContain('{ ok: true, toHouse: "guides" } as const');
-    expect(src).toContain('await merge("file_refs", fileRef._id, { to_house: address.toHouse, ...(asClient ? { from_human_id: user._id } : {}) });');
+    expect(src).toMatch(/houseAtStart\(\{\s*writer,\s*projectId: project\._id,\s*projectHasClients: [^}]*asked: form\.get\("to"\) \?\? \(camps \? projectHouseKey\(project\._id\) : null\),\s*(?:\/\/[^\n]*\n\s*)?others: viewer\.guiding \? \[projectHouseKey\(project\._id\), \.\.\.\(await projectOrgChoices\(project\)\)\.map\(\(c\) => c\.key\)\] : \[\],\s*\}\);\s*if \(!address\.ok\) return Response\.json\(\{ error: address\.error \}, \{ status: address\.status \}\);/);
+    expect(src).toMatch(/await merge\("file_refs", fileRef\._id, \{\s*to_house: address\.toHouse,/);
     expect((src.match(/to_house/g) ?? []).length).toBe(1);
     expect(src).not.toMatch(/from_house/);
     expect(readFileSync(path.join(here, "../components/LettersView.tsx"), "utf8")).toContain('if (to) form.append("to", to);');
@@ -337,7 +340,7 @@ describe("the desk", () => {
   it("the page builds the desk through the one function that filters for the viewer, hands it every letter and link, and sends on only its rows and its desk", () => {
     const page = route("newspaper.$folderId.tsx");
     // Every row and every link go in; what the viewer is shown is decided inside (`letterStacks.test.ts`).
-    expect(page).toContain("const viewerDesk = tab === \"letters\" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id)) : null;");
+    expect(page).toContain("const viewerDesk = tab === \"letters\" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id), { projectId: folder._id }) : null;");
     expect((page.match(/listLetterLinks\(/g) ?? []).length).toBe(1);
     // The tab's rows and the desk both come out of it, and nothing else builds either.
     expect(page).toMatch(/viewerDesk\s*\?\s*await Promise\.all\(\s*viewerDesk\.rows\.map\(/);
@@ -356,19 +359,18 @@ describe("the desk", () => {
     expect(html).toMatch(/aria-hidden="true"[^>]*data-desk-stack-line/);
   });
 
-  it("a crafter and an observer read the desk and get no way to start, send or share a letter; the server refuses each of those anyway", () => {
+  it("someone who may not write gets no way to start, send or share a letter; upload, the link and the brief stay a manager's", () => {
     const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows.map((r) => ({ ...r, writes: false }))} manage={false} writes={false} onChanged={() => {}} />);
     expect(html).not.toMatch(/New letter|Upload a letter|>Replace<|>Edit<|>Read<|Share link/);
     for (const group of ["Crafter", "Observer", "Client"]) {
       expect(canManageLetters({ role: "Human" }, resolveRole(group)), group).toBe(false);
       expect(letterShareRefusal({ manages: false, inLetters: true, isMarkdown: true, sent: true, on: true })).toMatchObject({ status: 403 });
     }
-    // Starting a letter is a Guide's or a client's (`mayStartLetter`);
-    // the talk box, the outline, the recording and the send sit behind
-    // the writer's gate (`letterForWriter`, `mayWriteLetter`: nothing
-    // for a Crafter or an Observer); the brief's own writing stays the
-    // manager's.
-    expect(route("api.projects.$folderId.letters.tsx")).toMatch(/if \(!mayStartLetter\(viewer\)\) \{\s*return Response\.json\(\{ error: LETTER_START_REFUSED \}, \{ status: 403 \}\);/);
+    // Starting a letter is for everyone with a group on the project
+    // (`letterWriterKind`); the talk box, the outline, the recording and
+    // the send sit behind the writer's gate (`letterForWriter`,
+    // `mayWriteLetter`); the brief's own writing stays the manager's.
+    expect(route("api.projects.$folderId.letters.tsx")).toMatch(/if \(!writer\) \{\s*return Response\.json\(\{ error: LETTER_START_REFUSED \}, \{ status: 403 \}\);/);
     for (const name of ["talk", "outline", "recording", "send"]) {
       expect(route(`api.letter.$fileId.${name}.tsx`), name).toMatch(/letterForWriter\(request, (params\.)?fileId\)/);
     }
@@ -389,13 +391,13 @@ describe("one letter, alone", () => {
   });
 
   it("opening it is what lowers the flag: once the link-on door or the member's door has let the reader in, never for a render, a preview, a prefetch or an admin looking as someone", () => {
-    expect(page).toContain("if (shared) return opened(shared, await resolveLetterPage(shared.file, origin), user, person, asThemself);");
-    expect(page).toContain("if (sent) return opened(sent, await resolveLetterPage(sent.file, origin), user, person, asThemself);");
-    expect(page).toContain("if (printing) return opened(printing, await resolveLetterPage(printing.file, origin), null, false, false);");
+    expect(page).toContain("if (shared) return opened(shared, await resolveLetterPage(shared.file, origin), user, person, asThemself, asked);");
+    expect(page).toContain("if (sent) return opened(sent, await resolveLetterPage(sent.file, origin), user, person, asThemself, asked);");
+    expect(page).toContain("if (printing) return opened(printing, await resolveLetterPage(printing.file, origin), null, false, false, asked);");
     expect(page).toContain("const user = rendering ? null : await getUser(request);");
     expect(page).toContain("const asThemself = !!user && !(await isImpersonating(request));");
     expect(page).toMatch(/const person = asThemself && request\.method === "GET" && [^;]*prefetch[^;]*;/);
-    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };");
+    expect(page).toContain("return { ...(await resolveLetterPage(mine.file, origin, true, user!._id)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null, camps:");
   });
 
   it("has no Reply: writing back is a new letter started at the desk, never a button on the letter (Austin, 2026-11-05)", () => {
@@ -410,7 +412,7 @@ describe("one letter, alone", () => {
     // The box is outside the reading column, which is capped and has no room in it.
     expect(page.indexOf("</WebsitePageContent>")).toBeLessThan(page.indexOf("data-reflection-column"));
     expect(page).toContain("const reading = await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role });");
-    expect(page).toContain('return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };');
+    expect(page).toContain('return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null, camps: null as CampsReading | null };');
     // "Edit" on a sent letter, for whoever may write it and nobody else (2026-12-15).
     expect(page).toContain("if (!viewer || !(await resolveLetterForWriter(found.file._id, viewer))) return null;");
     // The way back to the desk, for a reader who has the Letters tab and

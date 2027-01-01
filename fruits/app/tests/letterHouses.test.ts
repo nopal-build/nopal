@@ -100,7 +100,7 @@ describe("the table's rows: whose flag goes up, who is shown the letter where, a
 });
 
 describe("where a letter goes at Send", () => {
-  const ask = (over: Partial<Parameters<typeof houseAtSend>[0]>) => houseAtSend({ current: houseless, senderHouse: "guides", projectHasClients: true, ...over });
+  const ask = (over: Partial<Parameters<typeof houseAtSend>[0]>) => houseAtSend({ current: houseless, writer: "guide", projectId: "p1", projectHasClients: true, ...over });
 
   it("a guide on a project with clients says which house, and there is no default", () => {
     expect(ask({})).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
@@ -116,8 +116,19 @@ describe("where a letter goes at Send", () => {
     expect(sendAsksForHouse({ current: houseless, projectHasClients: false })).toBe(false);
   });
 
-  it("a client's letter always goes to the guides", () => {
-    expect(ask({ senderHouse: "clients", asked: "clients" })).toEqual({ ok: true, toHouse: "guides" });
+  it("a client's letter goes to everyone, other clients included, whatever is asked and wherever its draft was addressed (Austin, 2027-01-01)", () => {
+    for (const current of [houseless, { to_house: "guides" }]) expect(ask({ writer: "client", current, asked: "clients" })).toEqual({ ok: true, toHouse: "project:p1" });
+    // With no clients counted, too: it is still everyone.
+    expect(ask({ writer: "client", projectHasClients: false })).toEqual({ ok: true, toHouse: "project:p1" });
+  });
+
+  it("a client's letter already sent to the team stays there when it is sent again", () => {
+    expect(ask({ writer: "client", current: { from_human_id: "clientA", from_house: "clients", to_house: "guides" } })).toEqual({ ok: true, toHouse: "guides" });
+  });
+
+  it("a crafter or an observer can't send one to the clients alone", () => {
+    expect(ask({ writer: "crew", asked: "clients" })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
+    expect(ask({ writer: "crew", asked: "guides" })).toEqual({ ok: true, toHouse: "guides" });
   });
 
   it("a draft addressed when it was started goes there, and Send has nothing to ask", () => {
@@ -139,14 +150,21 @@ describe("where a letter goes at Send", () => {
 
 describe("who a letter is for, picked when it is started", () => {
   it("on a project with clients the guide says which, and there is no default", () => {
-    expect(houseAtStart({ projectHasClients: true })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
-    expect(houseAtStart({ projectHasClients: true, asked: "" })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
-    expect(houseAtStart({ projectHasClients: true, asked: "clients" })).toEqual({ ok: true, toHouse: "clients" });
-    expect(houseAtStart({ projectHasClients: true, asked: "guides" })).toEqual({ ok: true, toHouse: "guides" });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: true })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: true, asked: "" })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: true, asked: "clients" })).toEqual({ ok: true, toHouse: "clients" });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: true, asked: "guides" })).toEqual({ ok: true, toHouse: "guides" });
+  });
+  it("a crafter or an observer picks the team or everyone, and nothing else; a client's goes to everyone with nothing to pick (Austin, 2027-01-01)", () => {
+    const crew = (asked?: unknown, over = {}) => houseAtStart({ writer: "crew", projectId: "p1", projectHasClients: true, asked, ...over });
+    expect(crew("guides")).toEqual({ ok: true, toHouse: "guides" });
+    expect(crew("project:p1")).toEqual({ ok: true, toHouse: "project:p1" });
+    for (const asked of [undefined, "", "clients", "project:p2", "project:p1:clients", "org:nopal"]) expect(crew(asked, { others: ["org:nopal"] }), String(asked)).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
+    for (const asked of [undefined, "guides", "clients"]) expect(houseAtStart({ writer: "client", projectId: "p1", projectHasClients: true, asked })).toEqual({ ok: true, toHouse: "project:p1" });
   });
   it("with no clients there is nothing to pick: it is the team's", () => {
-    expect(houseAtStart({ projectHasClients: false })).toEqual({ ok: true, toHouse: "guides" });
-    expect(houseAtStart({ projectHasClients: false, asked: "clients" })).toEqual({ ok: true, toHouse: "guides" });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: false })).toEqual({ ok: true, toHouse: "guides" });
+    expect(houseAtStart({ writer: "guide", projectId: "p1", projectHasClients: false, asked: "clients" })).toEqual({ ok: true, toHouse: "guides" });
   });
 });
 
@@ -236,9 +254,10 @@ vi.mock("robustness-core/data/letterPdf.server", () => ({ enqueueLetterPdfIfSent
 // The talk-through landing at Send has its own tests (`letterTalk.test.ts`).
 vi.mock("robustness-core/data/outline.server", () => ({ landTalkThrough: vi.fn(async () => ({ landed: false })) }));
 
-const { sendLetter, letterSendStateFor } = await import("robustness-core/data/letterSend.server");
+const { sendLetter, letterSendStateFor, LETTER_FILE_NOT_YOURS } = await import("robustness-core/data/letterSend.server");
 const { flaggedLetterIds, lowerLetterFlag } = await import("robustness-core/data/letterFlags.server");
-const { resolveSentLetterForHouse, resolveReadableLetter, letterPageFile, mailboxLines, listLetters } = await import("robustness-core/data/letters.server");
+const { resolveSentLetterForHouse, resolveReadableLetter, letterPageFile, mailboxLines, listLetters, resolveLetterPage } = await import("robustness-core/data/letters.server");
+const { resolveLoadCellGraphsInBody } = await import("robustness-core/data/loadCellSensorData.server");
 const { readLetter } = await import("robustness-core/data/letterReading.server");
 const { writesInFolder, resolveRole } = await import("robustness-core/data/projectSharing.server");
 
@@ -337,6 +356,62 @@ describe("sendLetter writes who a letter is from and its houses, once", () => {
     expect(moved.ok && moved.toHouse).toBe("clients");
     expect(files.l4).toMatchObject({ from_human_id: "guideA", from_house: "guides", to_house: "clients" });
     expect(await flagsOf("clientA")).toEqual(["l4"]);
+  });
+
+  it("a letter that names a file its sender can't open is not sent; their own is, and so is one the sent copy already named", async () => {
+    files.theirs = { _id: "theirs", name: "p.jpg", human_id: "guideA", s3_key: "vault/guideA/x/p.jpg" };
+    files.hidden = { _id: "hidden", name: "contract.pdf", human_id: "someoneElse", s3_key: "vault/someoneElse/x/contract.pdf" };
+    const words = (id: string) => `# A letter\n\n![p](/api/vault/view/${id})\n`;
+    for (const content of [words("hidden"), '# A letter\n\n::video{fileId="hidden"}\n', '# A letter\n\n::LoadCellGraph{fileId="hidden"}\n']) {
+      expect(await sendLetter(guide("guideA"), draft("l1", { content }), { date: "2026-11-05", toHouse: "guides" })).toEqual({ ok: false, status: 403, error: LETTER_FILE_NOT_YOURS });
+    }
+    expect(merged).toEqual([]);
+    expect((await sendLetter(guide("guideA"), draft("l1", { content: words("theirs") }), { date: "2026-11-05", toHouse: "guides" })).ok).toBe(true);
+    // Sent again by another Guide, who can't open the first one's picture.
+    expect((await sendLetter(guide("guideB"), files.l1 as never, { date: "2026-11-06" })).ok).toBe(true);
+    // What a Client put beside their letter is filed under the folder's owner.
+    files.beside = { _id: "beside", name: "b.jpg", human_id: "someoneElse", folder_id: "letters", s3_key: "vault/clientA/letters/b.jpg" };
+    expect((await sendLetter(guide("clientA"), draft("l8", { from_human_id: "clientA", content: words("beside") }), { date: "2026-11-05" })).ok).toBe(true);
+    expect((await sendLetter(guide("clientB"), draft("l9", { from_human_id: "clientB", content: words("beside") }), { date: "2026-11-05" })).ok).toBe(false);
+    // Its link on and never sent: there is no sent copy to go by.
+    expect((await sendLetter(guide("guideA"), draft("l3", { shared_at: "2026-10-01T10:00:00Z", content: words("hidden") }), { date: "2026-11-05", toHouse: "guides" })).ok).toBe(false);
+    // An id of no file opens nothing.
+    expect((await sendLetter(guide("guideA"), draft("l2", { content: words("gone") }), { date: "2026-11-05", toHouse: "guides" })).ok).toBe(true);
+  });
+
+  it("a graph in a draft is asked about before its file is read, and isn't read when the writer may not", async () => {
+    files.hidden = { _id: "hidden", name: "run.csv", human_id: "someoneElse", folder_id: "elsewhere", content: "x" };
+    files.theirs = { _id: "theirs", name: "run.csv", human_id: "guideA", folder_id: null, content: "x" };
+    const asked: string[] = [];
+    const graphs = await resolveLoadCellGraphsInBody('::LoadCellGraph{fileId="hidden"}\n\n::LoadCellGraph{fileId="theirs"}\n', async (id) => (asked.push(id), false));
+    expect([asked, graphs]).toEqual([["hidden", "theirs"], {}]);
+    // The page's own reading of a draft asks it, by the same rule as Send:
+    // the file refused is looked up once, to be judged, and not again.
+    const { getFileRefById } = await import("robustness-core/data/vault.server");
+    const looked = vi.mocked(getFileRefById);
+    const times = async (id: string) => {
+      const file = draft("g1", { content: `# A letter\n\n::LoadCellGraph{fileId="${id}"}\n` });
+      looked.mockClear();
+      await resolveLetterPage(file, "https://x", true, "guideA");
+      return looked.mock.calls.filter(([asked]) => asked === id).length;
+    };
+    expect([await times("hidden"), await times("theirs")]).toEqual([1, 2]);
+  });
+
+  it("a Client's letter says it goes to everyone on the project, where the project's name alone wouldn't", async () => {
+    const state = await letterSendStateFor(draft("l5", { from_human_id: "clientA", to_house: "guides" }), guide("clientA"));
+    expect(state.toLabel).toMatch(/^everyone on /);
+    expect(state.choices).toHaveLength(1);
+  });
+
+  it("a draft sent by someone who was a Guide when they started it is theirs alone from then", async () => {
+    const sent = await sendLetter(guide("crafter"), draft("l6", { from_human_id: "crafter", to_house: "guides" }), { date: "2026-11-05" });
+    expect(sent.ok).toBe(true);
+    expect(files.l6).toMatchObject({ from_human_id: "crafter", writers_own: true });
+    expect(await sendLetter(guide("guideA"), files.l6 as never, { date: "2026-11-06" })).toMatchObject({ ok: false, status: 403 });
+    expect((await sendLetter(guide("crafter"), files.l6 as never, { date: "2026-11-06" })).ok).toBe(true);
+    // Addressed to the clients while they were a Guide: not one of their two now.
+    expect(await sendLetter(guide("crafter"), draft("l7", { from_human_id: "crafter", to_house: "clients" }), { date: "2026-11-05" })).toEqual({ ok: false, status: 400, error: HOUSE_NOT_CHOSEN });
   });
 
   it("the send control is told when to ask and where a decided letter goes", async () => {

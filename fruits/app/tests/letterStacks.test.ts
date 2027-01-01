@@ -50,7 +50,7 @@ const draft = (fileId: string, by: string, to: House): Row => ({ ...base, fileId
 const link = (letterFileId: string, readLetterFileId: string, startedByHumanId: string): LetterLink => ({ letterFileId, readLetterFileId, startedByHumanId });
 
 /** The desk one person is shown: the desk's filter, then the stacks. */
-const deskOf = (who: string, rows: Row[], links: LetterLink[]) => buildDesk(deskRows(rows, viewer(who), members), links, { humanId: who });
+const deskOf = (who: string, rows: Row[], links: LetterLink[]) => buildDesk(deskRows(rows, viewer(who), members, { projectId: "proj" }), links, { humanId: who });
 const ids = (rows: { fileId: string }[]) => rows.map((r) => r.fileId);
 const shape = (desk: ReturnType<typeof deskOf>) => ({ drafts: ids(desk.drafts), stacks: desk.stacks.map((s) => ({ letters: ids(s.letters), writers: s.writerIds, drafts: ids(s.drafts) })) });
 
@@ -163,7 +163,7 @@ describe("whose letters", () => {
   const rows = [sent("byA", "guideA", "clients", 1), sent("byB", "guideB", "guides", 2), sent("byClient", "clientA", "guides", 3), { ...sent("before", "guideA", "clients", 0), houses: null, fromHumanId: null, toHouse: null }];
 
   it("yours are the ones you wrote yourself; your house's letters by others are not", () => {
-    const own = (who: string) => deskRows(rows, viewer(who), members).filter((r) => isOwnLetter(r, { humanId: who })).map((r) => r.fileId);
+    const own = (who: string) => deskRows(rows, viewer(who), members, { projectId: "proj" }).filter((r) => isOwnLetter(r, { humanId: who })).map((r) => r.fileId);
     expect(own("guideA")).toEqual(["byA"]);
     expect(own("guideB")).toEqual(["byB"]);
     expect(own("clientA")).toEqual(["byClient"]);
@@ -174,7 +174,7 @@ describe("whose letters", () => {
     const team = shape(deskOf("guideB", rows, []));
     for (const reader of ["crafter", "observer"]) {
       expect(shape(deskOf(reader, rows, [])), reader).toEqual(team);
-      expect(deskRows(rows, viewer(reader), members).some((r) => isOwnLetter(r, { humanId: reader })), reader).toBe(false);
+      expect(deskRows(rows, viewer(reader), members, { projectId: "proj" }).some((r) => isOwnLetter(r, { humanId: reader })), reader).toBe(false);
     }
   });
 
@@ -200,7 +200,7 @@ describe("the desk as the page is handed it", () => {
   const links = [link("t", "l1", "guideA"), link("l3", "t", "guideB"), link("teamDraft", "l3", "guideA"), link("clientDraft", "l3", "clientA")];
 
   it("does its own filtering: handed everything, a client's rows and desk hold only what that client is shown", () => {
-    const { rows, desk } = deskForViewer(all, viewer("clientB"), members, links);
+    const { rows, desk } = deskForViewer(all, viewer("clientB"), members, links, { projectId: "proj" });
     expect(ids(rows)).toEqual(["l1", "l3"]);
     expect(desk).toEqual({ drafts: [], stacks: [{ letters: ["l3"], writerIds: ["guideB"], drafts: [] }, { letters: ["l1"], writerIds: ["guideB"], drafts: [] }] });
     // Nothing of the team's letter, the team's draft or the other client's draft, by id or by writer.
@@ -210,8 +210,8 @@ describe("the desk as the page is handed it", () => {
   it("is the same desk as the builder makes from the viewer's rows, by letter id, for everyone on the project", () => {
     for (const who of sharing.map((s) => s.human)) {
       const built = deskOf(who, all, links);
-      expect(deskForViewer(all, viewer(who), members, links).desk, who).toEqual({ drafts: ids(built.drafts), stacks: built.stacks.map((st) => ({ letters: ids(st.letters), writerIds: st.writerIds, drafts: ids(st.drafts) })) });
+      expect(deskForViewer(all, viewer(who), members, links, { projectId: "proj" }).desk, who).toEqual({ drafts: ids(built.drafts), stacks: built.stacks.map((st) => ({ letters: ids(st.letters), writerIds: st.writerIds, drafts: ids(st.drafts) })) });
     }
-    expect(deskForViewer(all, viewer("guideA"), members, links).desk.stacks).toEqual([{ letters: ["l1", "t", "l3"], writerIds: ["guideB", "guideA"], drafts: ["teamDraft"] }]);
+    expect(deskForViewer(all, viewer("guideA"), members, links, { projectId: "proj" }).desk.stacks).toEqual([{ letters: ["l1", "t", "l3"], writerIds: ["guideB", "guideA"], drafts: ["teamDraft"] }]);
   });
 });

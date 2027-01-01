@@ -8,8 +8,8 @@
  *
  * Who: both of
  * - someone who may write the letter (`resolveLetterForWriter`, the one
- *   rule: a Guide on the project for any letter but a client's, a client
- *   for a letter from them; a markdown letter, not archived, its project
+ *   rule: a Guide on the project for any letter that isn't its writer's
+ *   alone, anyone else there for their own; a markdown letter, not archived, its project
  *   not trashed). Staff who are not on the project get the same 404 the
  *   project's own page gives them (Austin, 2026-11-06: they join the
  *   project to write there);

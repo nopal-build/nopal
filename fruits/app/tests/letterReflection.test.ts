@@ -379,11 +379,12 @@ describe("the letter's page is handed the viewer's own reflection and nobody els
     expect(reading).toMatchObject({ from: null, toHouse: null, reflection: { draft: null, kept: null } });
   });
 
-  it("only someone who may start a letter here is told where one can be started from it: a guide, and a client since clients write (2026-11-06)", async () => {
+  it("only someone who may start a letter here is told where one can be started from it: everyone with a group on the project, since they all write (2027-01-01)", async () => {
     const letter = sent("c2g", fromClient);
     expect((await readLetter(letter, project, as("guideB"), here)).writeBackIn).toBe("proj");
     expect((await readLetter(letter, project, as("clientB"), here)).writeBackIn).toBe("proj");
-    for (const reader of ["crafter", "observer"]) expect((await readLetter(letter, project, as(reader), here)).writeBackIn, reader).toBeNull();
+    for (const reader of ["crafter", "observer"]) expect((await readLetter(letter, project, as(reader), here)).writeBackIn, reader).toBe("proj");
+    expect((await readLetter(letter, project, as("stranger"), here)).writeBackIn).toBeNull();
   });
 });
 
@@ -450,8 +451,7 @@ describe("starting a letter from a kept reflection", () => {
     asUser("guideB");
     sent("elsewhere", { ...fromClient, folder_id: "lettersOther" });
     expect(await startLetter({ from: "elsewhere" })).toMatchObject({ status: 400 });
-    await keepReflection(project, letter, speaker("crafter"), { text: WORDS, date: "2026-11-06" });
-    asUser("crafter");
+    asUser("stranger");
     expect(await startLetter({ from: "c2g" })).toMatchObject({ status: 403 });
     // None of the refusals left a letter behind.
     expect(Object.keys(files).filter((id) => id.startsWith("new"))).toEqual([]);

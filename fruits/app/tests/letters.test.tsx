@@ -161,7 +161,8 @@ describe("the sent copy (2026-10-28)", () => {
   it("the PDF and the source are offered on any sent copy, link on or off, never on a preview (2026-10-29)", () => {
     expect(letterPage({ ...SENT, shared_at: null }, "https://o.nopal.build").linkOn).toBe(false);
     const src = readFileSync(path.join(here, "../routes/public.letter.$fileId.tsx"), "utf8");
-    expect(src).toContain("{!preview && (");
+    // Nor to someone reading it on a camps project (2027-01-01).
+    expect(src).toContain("{!preview && !camps && (");
     expect(src).not.toContain("linkOn &&");
     expect(src).toContain("Sent ${updated}");
   });
@@ -411,7 +412,7 @@ describe("the brief on the letter's page (2026-10-28)", () => {
 
   it("going straight to the letter skips the brief: the route asks for one only without brief=skip", () => {
     const src = readFileSync(path.join(here, "../routes/api.projects.$folderId.letters.tsx"), "utf8");
-    expect(src).toMatch(/if \(!asClient && String\(form\.get\("brief"\) \?\? ""\) !== "skip"\) \{\s*try \{\s*const asked = await requestBrief/);
+    expect(src).toMatch(/if \(withPurpose && String\(form\.get\("brief"\) \?\? ""\) !== "skip"\) \{\s*try \{\s*const asked = await requestBrief/);
     expect((src.match(/requestBrief\(/g) ?? []).length).toBe(1);
     expect(readFileSync(path.join(here, "../components/LettersView.tsx"), "utf8")).toContain('form.append("brief", "skip")');
   });
@@ -621,7 +622,7 @@ describe("the brief on the letter's page (2026-10-28)", () => {
 
   it("the page hands the workings to the letter's writer only, and the public page and the tab carry none of it", () => {
     const vault = readFileSync(path.join(here, "../routes/vault.tsx"), "utf8");
-    expect(vault).toMatch(/resolveLetterForWriter\(file\._id, user\)\);\s*if \(writes\) \{\s*letterBrief = /);
+    expect(vault).toMatch(/resolveLetterForWriter\(file\._id, user\)\);\s*(?:\/\/.*\s*)*if \(writes\?\.writer === "guide" && !\(writes\.project && isProjectN03Folder\(writes\.project\)\)\) \{\s*letterBrief = /);
     // Drawn by the writing component, only when the loader handed one over.
     expect(vault).toContain("brief={letterBrief}");
     expect(readFileSync(path.join(here, "../components/LetterWriting.tsx"), "utf8")).toMatch(/brief \? \(\s*<LetterBrief\s/);
@@ -744,15 +745,17 @@ describe("read only", () => {
     const shared = src.indexOf("resolveSharedLetter(");
     const printing = src.indexOf("requestHasRenderPass(request, params.fileId)");
     // The member's door is any house the letter went to or came from (2026-12-14).
-    const member = src.indexOf("resolveSentLetterForReader(");
-    const manager = src.indexOf("resolveLetterForWriter(");
+    // Read from the loader: `opened` asks about the writer too.
+    const loader = src.indexOf("export async function loader");
+    const member = src.indexOf("resolveSentLetterForReader(", loader);
+    const manager = src.indexOf("resolveLetterForWriter(", loader);
     expect(shared).toBeGreaterThan(-1);
     expect(shared).toBeLessThan(printing);
     expect(printing).toBeLessThan(member);
     expect(member).toBeLessThan(manager);
     expect(src).toContain("resolveLetterPage(printing.file, origin)");
     expect(src).toContain("resolveLetterPage(sent.file, origin)");
-    expect(src).toContain("resolveLetterPage(mine.file, origin, true)");
+    expect(src).toContain("resolveLetterPage(mine.file, origin, true, user!._id)");
     // The letter's file routes open the same doors.
     for (const file of ["api.letter.$fileId.view.$id.tsx", "api.letter.$fileId.rendition.$id.tsx"]) {
       expect(readFileSync(path.join(here, "../routes", file), "utf8"), file).toContain("letterPageFile(fileId, id, viewer?._id ?? null, rendering)");

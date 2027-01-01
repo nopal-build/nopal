@@ -8,7 +8,10 @@ import { getProjectRole, isProjectFolder } from "robustness-core/data/projectSha
 import { createMark, markDate } from "robustness-core/data/graphLogMarks.server";
 import { requestBrief } from "robustness-core/data/brief.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
-import { carryReflectionIntoLetter } from "robustness-core/data/letterStart.server";
+import { carryReflectionIntoLetter, startedFromReading } from "robustness-core/data/letterStart.server";
+import { campOn } from "robustness-core/data/letterCamp.server";
+import { mayWriteBackTo } from "robustness-core/data/projectN03Letters.server";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
 import {
   canManageLetters,
   letterFileName,
@@ -21,7 +24,7 @@ import {
   type UploadedPicture,
 } from "robustness-core/data/letters.server";
 import { merge } from "robustness-core/data/generic.server";
-import { houseAtStart, mayStartLetter, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
+import { houseAtStart, letterWriterKind, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
 import { houseMembers, projectOrgChoices } from "robustness-core/data/letterHouses.server";
 import type { FileRef } from "robustness-core/data/vault.types";
 
@@ -59,13 +62,23 @@ const MAX_INLINE_MARKDOWN_BYTES = 5 * 1024 * 1024;
  *   2026-11-03) runs nothing; the letter's page offers the brief later.
  *   The upload path does not; "Write it again" on the letter's page does.
  *
- * A client starts a letter too (Austin, 2026-11-05: both houses write;
- * `mayStartLetter`), never uploads one. Theirs goes to the team whatever
- * the form says, is from them from this moment (`from_human_id` on the
- * draft, which is what makes it theirs: `mayWriteLetter`), takes no
- * purpose line and gets no brief ("A client is not offered the purpose
- * line... and does not get the brief"). A kept talk-through (`from`)
- * starts theirs as it starts a guide's.
+ * Everyone with a group on the project starts a letter (`mayStartLetter`;
+ * a client since 2026-11-05, a Crafter and an Observer since 2027-01-01)
+ * and only a manager uploads one. Anyone's but a guide's is from them
+ * from this moment (`from_human_id` and `writers_own`, which are what
+ * make it theirs: `mayWriteLetter`), takes
+ * no purpose line and gets no brief ("A client is not offered the purpose
+ * line... and does not get the brief"). A client's goes to everyone,
+ * whatever the form says. A kept talk-through (`from`) starts theirs as
+ * it starts a guide's.
+ *
+ * On a `project-n03` project (2027-01-01) a letter starts from a title,
+ * as the Organization's page starts one: nobody is asked for a purpose
+ * line and no brief is run, for a guide either. It goes to everyone until
+ * its writer picks again beside Send. `camp` is the camp they were in,
+ * kept if it is on the route (`campOn`); none is the whole project.
+ * `from` there is a letter they have written their thoughts on
+ * (`mayWriteBackTo`): nothing was kept on a record, so none is asked for.
  * Bringing one in is a manager's (`canManageLetters`). Replacing an
  * existing one is `/api/vault/replace/:fileId`, which keeps the id and so
  * the link. Nothing is shared by this route: the link is a separate
@@ -85,20 +98,25 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const role = await getProjectRole(project, user._id);
   const viewer = letterViewerOf(user._id, role);
   const manages = canManageLetters(user, role);
-  // Starting a letter is a Guide's or a client's (`mayStartLetter`), the
-  // same rule as the desk that opens it next; staff off the project,
-  // who manage but do not write, start none (they could not open it).
-  // Bringing a letter in from outside stays the manager's.
-  const asClient = viewer.house === "clients";
-  if (!mayStartLetter(viewer)) {
+  // Starting a letter is for everyone with a group here
+  // (`letterWriterKind`), the same rule as the desk that opens it next;
+  // staff off the project, who manage but do not write, start none (they
+  // could not open it). Bringing a letter in from outside stays the
+  // manager's.
+  const writer = letterWriterKind(viewer);
+  if (!writer) {
     return Response.json({ error: LETTER_START_REFUSED }, { status: 403 });
   }
 
   const form = await request.formData();
+  const camps = isProjectN03Folder(project);
+  // A guide's letter says what it is for and may have a brief; nobody
+  // else's does, and nothing on a project with no record to read does.
+  const withPurpose = writer === "guide" && !camps;
   const files = form.getAll("file").filter((f): f is File => f instanceof File);
   const name = typeof form.get("name") === "string" ? String(form.get("name")).trim() : "";
-  // A client's letter has no purpose line, whatever the form carried.
-  const purpose = !asClient && typeof form.get("purpose") === "string" ? String(form.get("purpose")).trim() : "";
+  // No other letter has a purpose line, whatever the form carried.
+  const purpose = withPurpose && typeof form.get("purpose") === "string" ? String(form.get("purpose")).trim() : "";
   // Bringing a letter from outside is a manager's (the file, its pictures).
   if (files.length > 0 && !manages) return Response.json({ error: LETTER_START_REFUSED }, { status: 403 });
   const date = markDate(typeof form.get("date") === "string" ? String(form.get("date")) : undefined);
@@ -119,23 +137,25 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
   if (files.length === 0) {
     if (!name) return Response.json({ error: "No file provided" }, { status: 400 });
-    if (!purpose && !asClient) return Response.json({ error: "Say what this letter is for first." }, { status: 400 });
+    if (!purpose && withPurpose) return Response.json({ error: "Say what this letter is for first." }, { status: 400 });
     // Who it is for, picked on the same form (Austin, 2026-11-05: "what's
     // the title, why are you writing it, and who are you writing it to"):
     // the clients or the team, no default; nothing to pick on a project
     // with no clients (`houseAtStart`). Kept on the draft, and Send
-    // delivers it there. A client's goes to the team, always, and the
-    // form has nothing to pick.
+    // delivers it there. A client's goes to everyone, always, and the
+    // form has nothing to pick; a Crafter and an Observer pick the team or
+    // everyone.
     // A Guide may also address the project's Organization or a team in it
     // (2026-12-14), and only one the form was offered (`projectOrgChoices`).
-    const address = asClient
-      ? ({ ok: true, toHouse: "guides" } as const)
-      : houseAtStart({
-          projectHasClients: projectHasClients(await houseMembers(project)),
-          asked: form.get("to"),
-          // The whole project too (2026-12-15), named absolutely.
-          others: viewer.guiding ? [projectHouseKey(project._id), ...(await projectOrgChoices(project)).map((c) => c.key)] : [],
-        });
+    const address = houseAtStart({
+      writer,
+      projectId: project._id,
+      projectHasClients: projectHasClients(await houseMembers(project)),
+      // Started from a title alone, it is to everyone until picked again.
+      asked: form.get("to") ?? (camps ? projectHouseKey(project._id) : null),
+      // The whole project too (2026-12-15), named absolutely.
+      others: viewer.guiding ? [projectHouseKey(project._id), ...(await projectOrgChoices(project)).map((c) => c.key)] : [],
+    });
     if (!address.ok) return Response.json({ error: address.error }, { status: address.status });
     // Started from what this guide said about a letter they read (`from`,
     // that letter's id; Austin, 2026-11-06: "spending the time to sit
@@ -145,8 +165,13 @@ export async function action({ request, params }: ActionFunctionArgs) {
     // still open, in this project; and never for an admin looking as
     // them, since it carries their words into a letter.
     const fromLetterId = typeof form.get("from") === "string" ? String(form.get("from")) : "";
-    const startFrom = fromLetterId && !(await isImpersonating(request)) ? await reflectionToStartFrom(project, fromLetterId, user._id) : null;
-    if (fromLetterId && !startFrom) return Response.json({ error: LETTER_FROM_GONE }, { status: 400 });
+    const asThemself = !!fromLetterId && !(await isImpersonating(request));
+    const startFrom = asThemself && !camps ? await reflectionToStartFrom(project, fromLetterId, user._id) : null;
+    const writesBack = asThemself && camps && (await mayWriteBackTo(project, fromLetterId, user._id));
+    if (fromLetterId && !startFrom && !writesBack) return Response.json({ error: LETTER_FROM_GONE }, { status: 400 });
+    // Read before the letter is made, so nothing stands between the file
+    // and the record of whose it is.
+    const camp = camps ? { letter_camp_id: await campOn(project, form.get("camp")) } : {};
     const folder = await ensureLettersFolder(project);
     const content = newLetterContent(name);
     const fileRef = await createFileRef({
@@ -160,10 +185,17 @@ export async function action({ request, params }: ActionFunctionArgs) {
     });
     if (!fileRef) return Response.json({ error: "The letter didn't save. Try again." }, { status: 500 });
     // `merge`: the address is not one of the fields a save may set. A
-    // client's draft also says who it is from, which is what makes it
-    // theirs and nobody else's (`mayWriteLetter`); a guide's says so at
-    // its first send (`sendLetter`).
-    await merge("file_refs", fileRef._id, { to_house: address.toHouse, ...(asClient ? { from_human_id: user._id } : {}) });
+    // draft by anyone but a guide also says who it is from and that it is
+    // theirs and nobody else's (`mayWriteLetter`); a guide's says who at its
+    // first send (`sendLetter`), except on a `project-n03`, whose desk
+    // shows each person their own drafts.
+    await merge("file_refs", fileRef._id, {
+      to_house: address.toHouse,
+      ...(writer !== "guide" || camps ? { from_human_id: user._id } : {}),
+      ...(writer !== "guide" ? { writers_own: true } : {}),
+      ...camp,
+    });
+    if (writesBack) await startedFromReading({ letterFileId: fileRef._id, projectFolderId: project._id, humanId: user._id, readLetterFileId: fromLetterId });
     if (purpose) await recordPurpose(fileRef);
     if (startFrom) {
       // Their reflection is this letter's talk-through, and it is already
@@ -179,7 +211,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     // The brief starts as the letter opens. A queue that refuses leaves a
     // letter with no brief and the page's own button; never a lost letter.
     let briefJobId: string | null = null;
-    if (!asClient && String(form.get("brief") ?? "") !== "skip") {
+    if (withPurpose && String(form.get("brief") ?? "") !== "skip") {
       try {
         const asked = await requestBrief(project, { ...fileRef, purpose }, user._id);
         if (asked.ok) briefJobId = asked.jobId;
