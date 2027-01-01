@@ -118,6 +118,7 @@ export async function createFileRef(data: {
   content?: string | null;
   content_type: string;
   content_hash?: string | null;
+  pdf_signing?: FileRef["pdf_signing"];
   folder_id?: string | null;
   size?: number | null;
   source?: "daily_log" | "daily_log_card";
@@ -144,6 +145,7 @@ export async function createFileRef(data: {
     md_versions: [],
     content_type: data.content_type,
     content_hash: data.content_hash ?? null,
+    ...(data.pdf_signing ? { pdf_signing: data.pdf_signing } : {}),
     folder_id: data.folder_id ?? null,
     size: data.size ?? null,
     ...(data.source ? { source: data.source } : {}),

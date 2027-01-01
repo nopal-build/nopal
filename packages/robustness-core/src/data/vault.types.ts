@@ -28,6 +28,15 @@ export type FileRef = {
   /** sha256 hex of the file's bytes — set on upload/replace; the basis for
    * sync change detection. Null on records that predate hashing. */
   content_hash?: string | null;
+  /** Creation receipt, not an assertion about later replacements. */
+  pdf_signing?: {
+    signer_id: string;
+    signed_at: string;
+    source_id: string;
+    source_hash: string;
+    signed_hash: string;
+    consent: string;
+  };
   content_type: string;
   folder_id: string | null;
   size: number | null;

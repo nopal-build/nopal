@@ -18,6 +18,8 @@
     "./CircleButton": "./src/CircleButton.tsx",
     "./MoreMenu": "./src/MoreMenu.tsx",
     "./StatusStrip": "./src/StatusStrip.tsx",
+    "./PageRail": "./src/PageRail.tsx",
+    "./pageRail.css": "./src/pageRail.css.ts",
     "./SearchCollection": "./src/SearchCollection.tsx",
     "./searchCollection.css": "./src/searchCollection.css.ts",
     "./SearchField": "./src/SearchField.tsx",

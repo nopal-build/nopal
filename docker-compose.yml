@@ -137,6 +137,10 @@ services:
       - fruits_worker_node_modules:/app/packages/worker/node_modules
       - fruits_stamps_node_modules:/app/packages/stamps/node_modules
       - fruits_pnpm_store:/pnpm-store
+    # Optional per-project HEY pilot; keep secrets outside the bind-mounted checkout.
+    env_file:
+      - path: "${HOME}/.config/nopal-hey/${COMPOSE_PROJECT_NAME}.env"
+        required: false
     environment:
       NODE_ENV: development
       CI: "true"

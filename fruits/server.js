@@ -2,6 +2,7 @@ import { createRequestHandler } from "@react-router/express";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { createServer } from "http";
+import { randomBytes } from "node:crypto";
 import { attachDictationRelay } from "./dictation/relay.js";
 
 const app = express();
@@ -135,6 +136,33 @@ function withJitter(baseMs, jitterMs = 5 * 60 * 1000) {
 
 httpServer.listen(3000, () => {
   console.log("App listening on http://localhost:3000");
+
+  // Only this process calls its own tick. Do not reuse the general cron secret:
+  // a calendar-only pilot must not also start unrelated maintenance jobs.
+  if (process.env.CALENDAR_POLLING_ENABLED === "true" && process.env.CALENDAR_SYNC_ENABLED === "true") {
+    const calendarSecret = randomBytes(32).toString("hex");
+    process.env.CALENDAR_TICK_SECRET = calendarSecret;
+    const runCalendarSync = async () => {
+      try {
+        const response = await fetch("http://localhost:3000/api/calendar/sync", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${calendarSecret}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!response.ok) console.error("[cron] calendar/sync HTTP", response.status);
+        else {
+          const { synced, failed } = await response.json();
+          if (synced || failed) console.log("[cron] calendar/sync", { synced, failed });
+        }
+      } catch {
+        console.error("[cron] calendar/sync failed");
+      } finally {
+        setTimeout(runCalendarSync, 60_000);
+      }
+    };
+    setTimeout(runCalendarSync, withJitter(10_000, 20_000));
+  }
 
   // ── Daily archive cleanup ─────────────────────────────────────────────────
   // Calls the protected cleanup endpoint once per day. Requires CRON_SECRET
