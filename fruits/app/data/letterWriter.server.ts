@@ -1,9 +1,10 @@
 // The one gate for writing a letter from a route: the person may write
 // this letter (`resolveLetterForWriter`, `mayWriteLetter` in
-// `letterHouses.ts`: a Guide on the project for any letter but a
-// client's, a client for a letter from them). Anyone else gets the 404
-// of a letter that isn't there: Crafters, Observers, staff off the
-// project, a guide at a client's draft, a client at anyone else's.
+// `letterHouses.ts`: a Guide on the project for any letter that
+// isn't its writer's alone, anyone else there for their own). Anyone
+// else gets the 404 of a letter that isn't there: staff off the project,
+// a guide at a Client's, a Crafter's or an Observer's, and any of those
+// at somebody else's.
 // Shared by the `api.letter.$fileId.{talk,outline,send,recording}`
 // routes, the workings read, the letter's own save and dictation, so
 // the rule is in one place. Writing the brief stays the manager's

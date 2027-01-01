@@ -120,11 +120,12 @@ describe("camp folder and file names", () => {
 describe("what a group gets on a project-n03", () => {
   it("only what the project has so far; every other kind of project keeps the whole list", () => {
     // The Budget came over on 2026-12-31: everyone reads it, a Guide writes it.
-    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["edit", "people", "budgetSheet", "budget", "campCards"]);
-    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["edit", "budgetSheet", "campCards"]);
-    expect(featuresForProject(featuresOf("Observer"), "project-n03")).toEqual(["budgetSheet"]);
-    // A Client writes cards in a camp, reads the Budget, and nothing else (2026-12-29).
-    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual(["budgetSheet", "campCards"]);
+    // Letters on 2027-01-01, for all four.
+    expect(featuresForProject(featuresOf("Guide"), "project-n03")).toEqual(["letters", "edit", "people", "budgetSheet", "budget", "campCards"]);
+    expect(featuresForProject(featuresOf("Crafter"), "project-n03")).toEqual(["letters", "edit", "budgetSheet", "campCards"]);
+    expect(featuresForProject(featuresOf("Observer"), "project-n03")).toEqual(["letters", "budgetSheet"]);
+    // A Client writes cards in a camp, reads the Budget, and nothing else of the rest (2026-12-29).
+    expect(featuresForProject(featuresOf("Client"), "project-n03")).toEqual(["letters", "budgetSheet", "campCards"]);
     for (const type of ["project-n02", "website", null, undefined]) {
       expect(featuresForProject(featuresOf("Client"), type)).toEqual(featuresOf("Client"));
     }
@@ -140,7 +141,7 @@ describe("what a group gets on a project-n03", () => {
       const { features } = resolveRoleOn(n03, group);
       expect(features.every((f) => PROJECT_N03_FEATURES.includes(f))).toBe(true);
       expect(features).not.toContain("dailyLog");
-      expect(features).not.toContain("letters");
+      expect(features).toContain("letters");
       // The Budget is a Guide's to write, as on every other project, and
       // nothing that leans on cost files came with it.
       expect(features.includes("budget")).toBe(group === "Guide");

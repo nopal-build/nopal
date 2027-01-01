@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Camp, CampState, ProjectN03 } from "robustness-core/data/projectN03";
+import { LetterIcon } from "stamps/LetterIcon";
 import { navLink } from "stamps/navLink.css";
-import { colors } from "stamps/tokens";
+import { colors, semanticColors } from "stamps/tokens";
 import { textSize } from "stamps/typography.css";
 import { CampStateIcon, clearCount } from "./PlaceTools";
 import "./projectMap.css";
@@ -31,6 +32,8 @@ export function ProjectMap({
   selectedId,
   clear,
   waiting,
+  letters,
+  lettersTo,
   campTo,
   sideQuestTo,
 }: {
@@ -40,6 +43,10 @@ export function ProjectMap({
   /** The places where a need is waiting, by folder id: each one's row
    * shows it. Plan route's rail (`RouteRail`) is given none. */
   waiting?: readonly string[];
+  /** The camps with a letter this person is shown, by folder id, and
+   * where a camp's letters are. Plan route's rail is given none. */
+  letters?: readonly string[];
+  lettersTo?: (campId: string) => string;
   campTo: (camp: Camp) => string;
   sideQuestTo: (sideQuestId: string) => string;
 }) {
@@ -49,6 +56,8 @@ export function ProjectMap({
       selectedId={selectedId}
       clear={clear}
       waiting={waiting}
+      letters={letters}
+      lettersTo={lettersTo}
       stateOf={(camp) => camp.state}
       numberOf={(camp) => camp.number}
       to={(camp, questId) => (questId === undefined ? campTo(camp) : sideQuestTo(questId))}
@@ -63,26 +72,55 @@ export function RouteRail({ stateOf, ...props }: RouteRailProps) {
 type RailProps<C extends RailCamp> = Pick<RouteRailProps, "selectedId" | "clear" | "previewIds" | "children"> & {
   camps: C[];
   waiting?: readonly string[];
+  letters?: readonly string[];
+  lettersTo?: (campId: string) => string;
   stateOf: (camp: C) => CampState;
   numberOf?: (camp: C) => number;
 } & ({ to: (camp: C, questId?: string) => string } | Pick<RouteRailProps, "onSelect">);
+
+/** The two columns a row of the project's page ends in, in px. */
+const LETTER_COLUMN = 30;
+const NEED_COLUMN = 24;
 
 function Rail<C extends RailCamp>(props: RailProps<C>) {
   const { camps, selectedId, previewIds, children } = props;
   const previewing = previewIds !== undefined;
   const titles = new Map(camps.map((camp) => [camp.id, camp.title]));
-  // A need waiting in a place: one small mark at the end of its row, the
-  // only spot a camp's row, the focus row and a side-quest's row share.
-  // It is not on the dot: it changes no check. One for any number
-  // waiting. Yellow is what a waiting need is drawn in everywhere.
+  // The project's page ends every row in two columns, one for letters and
+  // one for needs, kept where there is neither, so the marks line up down
+  // the rail (Austin, 2027-01-01: "letters don't line up with other
+  // letters on the rail"). "Here" follows the camp's name, out of their
+  // way. Plan route's rail has neither mark and no columns.
+  //
+  // A need waiting in a place: one small mark, on a camp's row, the focus
+  // row and a side-quest's row alike. It is not on the dot: it changes no
+  // check. One for any number waiting. Yellow is what a waiting need is
+  // drawn in everywhere.
+  const columns = "to" in props;
   const needs = (id: string) => !!props.waiting?.includes(id);
-  const need = (
-    <span
-      aria-hidden="true"
-      data-n03-need-waiting
-      style={{ marginLeft: "auto", flex: "none", width: 9, height: 9, marginRight: 6, transform: "rotate(45deg)", borderRadius: 1, background: colors.yellow, outline: "1.5px solid currentColor" }}
-    />
-  );
+  const marks = (id: string) =>
+    columns && (
+      <span aria-hidden="true" style={{ marginLeft: "auto", flex: "none", width: LETTER_COLUMN + NEED_COLUMN, display: "flex", justifyContent: "flex-end" }}>
+        <span style={{ width: NEED_COLUMN, display: "flex", justifyContent: "center" }}>
+          {needs(id) && <span data-n03-need-waiting style={{ width: 9, height: 9, transform: "rotate(45deg)", borderRadius: 1, background: colors.yellow, outline: "1.5px solid currentColor" }} />}
+        </span>
+      </span>
+    );
+  // A camp's letters: one icon for any number, over its column. Its own
+  // link beside the row's, since it goes somewhere else.
+  const letters = (camp: C) =>
+    props.lettersTo &&
+    props.letters?.includes(camp.id) && (
+      <Link
+        to={props.lettersTo(camp.id)}
+        preventScrollReset
+        aria-label={`Letters from ${camp.title}`}
+        data-n03-letters={camp.id}
+        style={{ position: "absolute", top: 0, bottom: 0, right: NEED_COLUMN + 8, width: LETTER_COLUMN, display: "flex", alignItems: "center", justifyContent: "center", color: semanticColors.textBrand }}
+      >
+        <LetterIcon />
+      </Link>
+    );
 
   function place(camp: C, label: string, content: ReactNode, questId?: string) {
     const id = questId ?? camp.id;
@@ -116,18 +154,21 @@ function Rail<C extends RailCamp>(props: RailProps<C>) {
         return (
           <div className="n03-rail__stop" key={camp.id} data-preview={draft || undefined} data-state={state}>
             {camp.phaseStart && <h2 className={textSize.sm} data-n03-phase={camp.phaseStart}>{camp.phaseStart}</h2>}
+            <div style={{ position: "relative" }}>
             {place(
               camp,
               `Camp ${number}: ${camp.title}, ${status}${clearCount(state, cleared)}${needs(camp.id) ? ", a need waiting" : ""}`,
               <>
                 <span aria-hidden="true" className="n03-rail__mark"><CampStateIcon state={state} clear={cleared} /></span>
                 <span>{camp.title}</span>
-                {needs(camp.id) && need}
                 {(draft || state === "focus") && (
-                                  <span className={`n03-rail__status ${textSize.xs}`} /* The mark takes the row's end (its own `margin-left: auto`); this follows it, not pushed there itself. */ style={needs(camp.id) ? { marginLeft: 0 } : undefined}><strong>{draft ? "New" : "Here"}</strong></span>
-                                )}
+                  <span className={`n03-rail__status ${textSize.xs}`} style={columns ? { marginLeft: 0 } : undefined}><strong>{draft ? "New" : "Here"}</strong></span>
+                )}
+                {marks(camp.id)}
               </>,
             )}
+            {letters(camp)}
+            </div>
             {camp.sideQuests.map((quest) => {
               const target = quest.ledTo && titles.get(quest.ledTo);
               return place(
@@ -136,7 +177,7 @@ function Rail<C extends RailCamp>(props: RailProps<C>) {
                 <>
                   <span aria-hidden="true">↳</span>
                   <span>{quest.title}{target && <span className="n03-rail__fork"> → {target}</span>}</span>
-                  {needs(quest.id) && need}
+                  {marks(quest.id)}
                 </>,
                 quest.id,
               );

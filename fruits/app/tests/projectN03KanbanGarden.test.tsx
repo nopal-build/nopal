@@ -262,12 +262,11 @@ describe("the Kanban Garden in the backpack", () => {
   const add = { key: "garden", name: "Kanban Garden", add: { label: "Add a Kanban Garden", busyLabel: "Adding…", onAdd: () => {}, busy: false, error: null as string | null } };
   const neither = { key: "garden", name: "Kanban Garden" };
 
-  it("the small box links directly to the board for everyone", () => {
-    const html = render({ tools: [link] });
-    expect(html).toMatch(/<a[^>]*data-n03-backpack-tool="garden"[^>]*href="\/project-n03\/proj\/garden"/);
-    expect(html).toContain("Kanban Garden");
-    expect(html).toContain('data-n03-backpack="small"');
+  it("opened, it links directly to the board for everyone; closed, it shows no tool", () => {
+    const html = render({ tools: [link], defaultOpen: true });
+    expect(html).toMatch(/data-n03-backpack-tool="garden"[^>]*>.*<a[^>]*href="\/project-n03\/proj\/garden"[^>]*>Kanban Garden<\/a>/);
     expect(count(html, /<a /g)).toBe(1);
+    expect(render({ tools: [link] })).not.toMatch(/<a |Kanban Garden/);
   });
 
   it("opened, the link is at the top, and nothing offers to add another", () => {
@@ -278,18 +277,15 @@ describe("the Kanban Garden in the backpack", () => {
     expect(html).not.toContain("Add a Kanban Garden");
   });
 
-  it("a Guide setting up a project with none adds it from the opened box; the small box has no row for it yet", () => {
+  it("a Guide setting up a project with none adds it from the opened box", () => {
     const opened = render({ tools: [add], defaultOpen: true });
     expect(opened).toMatch(/data-n03-backpack-tool="garden" data-n03-backpack-way="add"><button[^>]*>Add a Kanban Garden<\/button>/);
     expect(opened).not.toContain("<a ");
-    expect(render({ tools: [add] })).not.toContain("data-n03-backpack-tool");
   });
 
   it("adding is never drawn for someone who isn't handed it, and a project with neither has no place for it", () => {
-    for (const defaultOpen of [true, false]) {
-      expect(render({ tools: [neither], defaultOpen })).not.toContain("data-n03-backpack-tool");
-      expect(render({ tools: [], defaultOpen })).not.toContain("data-n03-backpack-tool");
-    }
+    expect(render({ tools: [neither], defaultOpen: true })).not.toContain("data-n03-backpack-tool");
+    expect(render({ tools: [], defaultOpen: true })).not.toContain("data-n03-backpack-tool");
     // The page hands the way to add to a Guide alone, and only with no board.
     const page = readFileSync(path.join(here, "../routes/project-n03.$folderId.tsx"), "utf8");
     expect(page).toContain("canAddKanbanGarden: role.guiding && !kanbanGarden,");

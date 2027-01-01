@@ -52,6 +52,7 @@ import { ChipPicker } from "../components/stamps-candidates/ChipPicker";
 import { HamburgerNeqIcon } from "stamps/HamburgerNeqIcon";
 import { SidebarToggleIcon } from "stamps/SidebarToggleIcon";
 import { ExpandIcon } from "stamps/ExpandIcon";
+import { LetterIcon } from "stamps/LetterIcon";
 import { LayoutFlipIcon } from "stamps/LayoutFlipIcon";
 import { ActionBar, ActionBarGroup, ActionBarButton } from "stamps/ActionBar";
 import { PageRail } from "stamps/PageRail";
@@ -1059,6 +1060,14 @@ function IconsSection() {
                 as <Code>SidebarToggleIcon</Code>'s own stroke. Vault's
                 website-page split editor uses this for its Expand button
                 (rotates 180° when already expanded).
+              </LabeledCard>
+              <Cluster gap={3} style={{ color: semanticColors.textBrand }}>
+                <LetterIcon />
+              </Cluster>
+              <LabeledCard label="LetterIcon — stamps/LetterIcon">
+                A letter, sealed. <Code>currentColor</Code>-based and
+                one size. On a camps project's rail it marks a camp that
+                has letters.
               </LabeledCard>
             </Stack>
           </Surface>

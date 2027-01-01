@@ -74,7 +74,7 @@ import {
   type ProjectN03,
   type RouteCamp,
 } from "./projectN03";
-import { isProjectN03Folder } from "./vaultFolderTypes";
+import { isLettersFolderType, isProjectN03Folder } from "./vaultFolderTypes";
 
 const README_NAME = "README.md";
 
@@ -127,7 +127,9 @@ export async function applyProjectN03Shape(folder: VaultFolder, now: Date = new 
  *
  * The project's Kanban Garden, if it has one, comes back too: it stands
  * beside the camps, so it is found among them at no further cost. Its
- * columns and cards are a board's, not the path's, and are not read.
+ * columns and cards are a board's, not the path's, and are not read. Nor
+ * is the folder its letters are kept in, which stands there too: a
+ * letter is no part of the route (`projectN03Letters.server.ts`).
  */
 export async function loadProjectN03(
   projectFolder: VaultFolder,
@@ -143,7 +145,7 @@ export async function loadProjectN03(
   };
   const inProject = await childrenOf([projectFolder._id]);
   const kanbanGarden = kanbanGardenAmong(inProject);
-  const camps = inProject.filter((f) => !isKanbanGarden(f));
+  const camps = inProject.filter((f) => !isKanbanGarden(f) && !isLettersFolderType(f.folder_type));
   const sideQuests = await childrenOf(camps.map((f) => f._id));
   const folders = [...camps, ...sideQuests];
 

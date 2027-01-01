@@ -77,7 +77,7 @@ export async function readLetter(
   const reflects = !!viewer && !!role && opts.reflects && role.features.includes("dailyLog") && mayReflect(file, house, !!sentCopyOf(file), others);
   const reflection = reflects ? reflectionForPage(await getReflection(file._id, viewer._id)) : null;
   // "Write a letter from this": for whoever may start a letter here
-  // (`mayStartLetter`: a Guide, or a client), as the route that starts
+  // (`mayStartLetter`: everyone with a group), as the route that starts
   // one asks again.
   const writeBackIn = reflection && viewer && mayStartLetter(letterViewerOf(viewer._id, role)) ? project._id : null;
 

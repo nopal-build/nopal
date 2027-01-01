@@ -9,8 +9,7 @@
  * Two houses on a project, read from the group a person already holds
  * (`features.ts`), nothing stored about people:
  * - the clients' house: everyone in the Client group;
- * - the guides' house: Guides, plus Crafters and Observers, who read and
- *   do not write.
+ * - the guides' house: Guides, plus Crafters and Observers.
  *
  * A sent letter keeps who it is from and its two houses on its record
  * (`FileRef.from_human_id`, `from_house`, `to_house`). Where it is going
@@ -27,23 +26,38 @@
  * 2026-11-05 has none of the three: nothing can tell who it was for, so
  * it is outside every rule here and shows to everyone, as it did.
  *
- * On screen the guides' house is "the team": Guides write, and Crafters
- * and Observers read every letter in both directions and reply to none.
+ * On screen the guides' house is "the team".
  *
- * Who writes which letter (`mayWriteLetter`, Austin 2026-11-05/06): a
- * Guide on the project writes any letter that is not a client's; a
- * client writes a letter that is from them and nothing else; everyone
- * else, Crafters, Observers and staff with no role on the project
- * included, writes nothing ("staff join the project to write there").
- * A client's letter is from them from the moment it is started: the
- * route that starts it writes `from_human_id` on the draft, so the draft
- * is theirs before it has a house. A guide's draft says who it is from
- * only once sent. The rule reads `from_house` on a sent letter and, for
- * a draft, whether the person it is from is in the clients' house now.
+ * Who writes which letter (`mayWriteLetter`, Austin 2026-11-05/06, and
+ * 2027-01-01: "Crafters should be able to write letters. Observers
+ * probably also"): everyone with a group on the project writes. A Guide
+ * writes any letter that isn't its writer's alone. A Client's, a
+ * Crafter's and an Observer's are theirs alone: nobody else changes or
+ * removes one. Staff with no role on the project write nothing ("staff
+ * join the project to write there").
  *
- * Every housed letter has the guides' house on one side (a client writes
- * the guides; a guide writes the clients or the guides), so the one
- * refusal there is: a Client and a letter the guides sent to the guides.
+ * How a letter is known to be its writer's alone (`isWritersAlone`):
+ * - a Client's: it came from the clients' house or, for a draft, the
+ *   person it is from is in that house now;
+ * - a Crafter's or an Observer's: `writers_own` on the letter. It can't
+ *   be read off the houses: theirs come from the guides' house, as a
+ *   Guide's do.
+ * `writers_own` is written when anyone but a Guide starts a letter, a
+ * Client included, so it stays theirs if they change group; and at its
+ * first send by anyone but a Guide, for one that hadn't it.
+ * Both say who they are from (`from_human_id`) from the start. A draft
+ * whose writer has left the project is a Guide's to write, so it isn't
+ * stuck; a sent one stays as it was sent. A Guide who becomes
+ * a Crafter or an Observer goes on writing the drafts that say they are
+ * from them, which the other Guides may write too until it is sent.
+ *
+ * Where each may send one (`houseAtStart`, `houseAtSend`): a Guide
+ * anywhere they are offered; a Crafter or an Observer to the team or to
+ * everyone; a Client to everyone, with nothing to pick ("A clients letter
+ * goes to everyone, including other clients", 2027-01-01). A Client's
+ * letter sent before that day went to the team and stays there, sent
+ * again or not; one not yet sent goes to everyone, whatever its draft
+ * says (`letterGoesTo`).
  *
  * Plain module, pure: the tests read every branch without a database.
  * Who is in a house on a given project is `letterHouses.server.ts`.
@@ -143,6 +157,8 @@ export type LetterHouseFields = {
   from_human_id?: string | null;
   from_house?: string | null;
   to_house?: string | null;
+  /** Started, or first sent, by anyone but a Guide: its writer's alone. */
+  writers_own?: boolean | null;
 };
 
 export type LetterHouses = { fromHumanId: string; fromHouse: HouseKey; toHouse: HouseKey };
@@ -162,11 +178,33 @@ export function addressedTo(file: LetterHouseFields): HouseKey | null {
   return housesOf(file)?.toHouse ?? (isHouseKey(file.to_house) ? file.to_house : null);
 }
 
-/** Where a new letter is going, picked on the form that starts it. On a
- * project with clients the guide says which house, and there is no
- * default; with no clients there is nothing to pick and it is the
- * guides'. */
-export function houseAtStart(input: { projectHasClients: boolean; asked?: unknown; others?: readonly string[] }): { ok: true; toHouse: HouseKey } | ({ ok: false } & HouseRefusal) {
+/** Where a letter on a project is going, as `addressedTo` says it, except
+ * that a Client's goes to everyone until it is sent (Austin, 2027-01-01),
+ * whatever a draft started before that day was addressed to. */
+export function letterGoesTo(file: LetterHouseFields, projectId: string, members: readonly { human: string; house: House | null }[]): HouseKey | null {
+  if (!housesOf(file) && isClientsLetter(file, members)) return projectHouseKey(projectId);
+  return addressedTo(file);
+}
+
+/** Where a new letter is going, picked on the form that starts it. A
+ * Client's goes to everyone on the project, whatever the form says. A
+ * Crafter or an Observer picks the team or everyone, and there is no
+ * default. A guide, on a project with clients, says which house, and
+ * there is no default; with no clients there is nothing to pick and it
+ * is the guides'. */
+export function houseAtStart(input: {
+  writer: LetterWriterKind;
+  projectId: string;
+  projectHasClients: boolean;
+  asked?: unknown;
+  others?: readonly string[];
+}): { ok: true; toHouse: HouseKey } | ({ ok: false } & HouseRefusal) {
+  const everyone = projectHouseKey(input.projectId);
+  if (input.writer === "client") return { ok: true, toHouse: everyone };
+  if (input.writer === "crew") {
+    const toHouse = [everyone, "guides" as const].find((house) => house === input.asked);
+    return toHouse ? { ok: true, toHouse } : { ok: false, status: 400, error: HOUSE_NOT_CHOSEN };
+  }
   // A house beyond the project (its Organization, a team in it): only one
   // the form was offered (`others`, worked out on the server).
   if (typeof input.asked === "string" && !isHouse(input.asked) && input.others?.includes(input.asked) && isHouseKey(input.asked)) return { ok: true, toHouse: input.asked };
@@ -219,20 +257,49 @@ export function isClientsLetter(file: LetterHouseFields, members: readonly { hum
   return members.some((m) => m.human === file.from_human_id && m.house === "clients");
 }
 
+/** Whether a letter is its writer's alone: a Client's, or a Crafter's or
+ * an Observer's (`writers_own`). A draft of either whose writer is no
+ * longer on the project is not, so a Guide can pick it up. */
+export function isWritersAlone(file: LetterHouseFields, members: readonly { human: string; house: House | null }[]): boolean {
+  if (isClientsLetter(file, members)) return true;
+  if (!file.writers_own || !file.from_human_id) return false;
+  return housesOf(file) !== null || members.some((m) => m.human === file.from_human_id);
+}
+
+/** Who someone is as a letter's writer: a Guide; `crew`, a Crafter or an
+ * Observer; a Client. Null for anyone with no role on the project, who
+ * writes nothing. */
+export type LetterWriterKind = "guide" | "crew" | "client";
+export function letterWriterKind(viewer: Pick<LetterViewer, "house" | "guiding">): LetterWriterKind | null {
+  if (viewer.house === "clients") return "client";
+  if (viewer.guiding) return "guide";
+  return viewer.house === "guides" ? "crew" : null;
+}
+
 /** Whether `viewer` may write this letter: its words, its talk-through
  * and outline, its pictures and recording, its send, and its delete
  * while a draft. See the header. */
 export function mayWriteLetter(viewer: LetterViewer, file: LetterHouseFields, members: readonly { human: string; house: House | null }[]): boolean {
-  if (viewer.house === "clients") return !!file.from_human_id && file.from_human_id === viewer.humanId;
-  if (viewer.guiding) return !isClientsLetter(file, members);
-  return false;
+  const mine = !!file.from_human_id && file.from_human_id === viewer.humanId;
+  switch (letterWriterKind(viewer)) {
+    case "client":
+      return mine;
+    case "crew":
+      // Or one not sent yet that says it is from them: started as a Guide
+      // or a Client, whose group changed since.
+      return mine && (!!file.writers_own || !housesOf(file));
+    case "guide":
+      // A Crafter who became a Guide still has the letters they wrote.
+      return !isWritersAlone(file, members) || (mine && !!file.writers_own);
+    default:
+      return false;
+  }
 }
 
-/** Whether `viewer` may start a letter on the project: a Guide there, or
- * someone in the clients' house. Crafters, Observers and staff with no
- * role start none. */
+/** Whether `viewer` may start a letter on the project: everyone with a
+ * group there (Austin, 2027-01-01). Staff with no role start none. */
 export function mayStartLetter(viewer: Pick<LetterViewer, "house" | "guiding">): boolean {
-  return viewer.guiding || viewer.house === "clients";
+  return letterWriterKind(viewer) !== null;
 }
 
 /** A tab row as the desk filter reads it (`LetterRow` has all of it). */
@@ -241,6 +308,8 @@ export type DeskRowFields = {
   houses: LetterHouses | null;
   fromHumanId: string | null;
   toHouse: HouseKey | null;
+  /** `writers_own`, as stored. */
+  writersOwn?: boolean;
   editedSinceSent: boolean;
   purpose: string | null;
 };
@@ -249,7 +318,11 @@ export type DeskRowFields = {
  * what you are writing, what your house has sent and what your house has
  * received"; a client's desk is "the same place with less on it"):
  * - a draft shows to whoever may write it, and to the rest of the guides'
- *   house as it always did; a client's draft shows to that client alone;
+ *   house as it always did; one that is its writer's alone (a Client's, a
+ *   Crafter's, an Observer's) shows to that person and nobody else. With
+ *   `ownDrafts` (a No.3 project's desk, Austin 2027-01-01: hidden, not
+ *   locked) every draft shows to its own writer alone, and one nobody on
+ *   the project is writing to whoever may take it up;
  * - a sent letter shows to both of its houses (`houseMayOpen`), and a
  *   letter with no house to everyone, as before;
  * - each row says whether the viewer may write it (`writes`: Edit,
@@ -258,16 +331,22 @@ export type DeskRowFields = {
  *   alone;
  * - a client is told no purpose line: it is the guide's own line, kept
  *   off the letter's page on purpose, and a client's letters have none.
+ * - a draft says where it will go (`letterGoesTo`), which for a Client's
+ *   is everyone.
  * Pure. */
-export function deskRows<R extends DeskRowFields>(rows: readonly R[], viewer: LetterViewer, members: readonly { human: string; house: House | null }[]): (R & { writes: boolean })[] {
+export function deskRows<R extends DeskRowFields>(rows: readonly R[], viewer: LetterViewer, members: readonly { human: string; house: House | null }[], desk: { projectId: string; ownDrafts?: boolean }): (R & { writes: boolean })[] {
   const asClient = viewer.house === "clients";
   const out: (R & { writes: boolean })[] = [];
   for (const row of rows) {
-    const fields: LetterHouseFields = { from_human_id: row.fromHumanId, from_house: row.houses?.fromHouse ?? null, to_house: row.houses?.toHouse ?? row.toHouse };
+    const fields: LetterHouseFields = { from_human_id: row.fromHumanId, from_house: row.houses?.fromHouse ?? null, to_house: row.houses?.toHouse ?? row.toHouse, writers_own: row.writersOwn };
     const writes = mayWriteLetter(viewer, fields, members);
-    const shown = row.sentDate ? houseMayOpen(fields, viewer.house, { humanId: viewer.humanId, keys: viewer.keys }) : asClient ? writes : !isClientsLetter(fields, members);
+    const draftShown = () => {
+      if (desk.ownDrafts) return writes && (row.fromHumanId === viewer.humanId || !members.some((m) => m.human === row.fromHumanId));
+      return writes || (!asClient && !isWritersAlone(fields, members));
+    };
+    const shown = row.sentDate ? houseMayOpen(fields, viewer.house, { humanId: viewer.humanId, keys: viewer.keys }) : draftShown();
     if (!shown) continue;
-    out.push({ ...row, writes, editedSinceSent: writes && row.editedSinceSent, purpose: asClient ? null : row.purpose });
+    out.push({ ...row, writes, toHouse: row.sentDate ? row.toHouse : letterGoesTo(fields, desk.projectId, members), editedSinceSent: writes && row.editedSinceSent, purpose: asClient ? null : row.purpose });
   }
   return out;
 }
@@ -324,24 +403,32 @@ export type HouseRefusal = { status: 400; error: string };
 /** Where a letter goes at Send. In order:
  * - a letter that has a house keeps it, whoever sends it again and
  *   whatever they ask for;
+ * - a client's letter goes to everyone on the project, always;
  * - a draft addressed when it was started goes where it was addressed;
- * - a client's letter goes to the guides, always;
- * - a guide's goes to the guides when the project has no clients;
+ * - any other goes to the guides when the project has no clients;
  * - otherwise (an upload, or a draft from before letters were addressed
  *   at the start) the guide says which at Send, and there is no default.
+ *   A Crafter or an Observer can't say the clients: that is not one of
+ *   their two (`letterAddressChoices` offers them).
  * Writing back to a letter is none of these: it is a new letter, started
  * and addressed like any other (Austin, 2026-11-05). */
 export function houseAtSend(input: {
   current: LetterHouseFields;
-  senderHouse: House;
+  writer: LetterWriterKind;
+  projectId: string;
   projectHasClients: boolean;
   asked?: unknown;
 }): { ok: true; toHouse: HouseKey } | ({ ok: false } & HouseRefusal) {
-  const decided = addressedTo(input.current);
+  const kept = housesOf(input.current);
+  if (kept) return { ok: true, toHouse: kept.toHouse };
+  if (input.writer === "client") return { ok: true, toHouse: projectHouseKey(input.projectId) };
+  const addressed = addressedTo(input.current);
+  // A Crafter's or an Observer's two, for a draft addressed elsewhere when
+  // its writer was a Guide.
+  const decided = input.writer === "crew" && addressed !== "guides" && addressed !== projectHouseKey(input.projectId) ? null : addressed;
   if (decided) return { ok: true, toHouse: decided };
-  if (input.senderHouse === "clients") return { ok: true, toHouse: "guides" };
   if (!input.projectHasClients) return { ok: true, toHouse: "guides" };
-  if (!isHouse(input.asked)) return { ok: false, status: 400, error: HOUSE_NOT_CHOSEN };
+  if (!isHouse(input.asked) || (input.writer === "crew" && input.asked === "clients")) return { ok: false, status: 400, error: HOUSE_NOT_CHOSEN };
   return { ok: true, toHouse: input.asked };
 }
 
@@ -355,5 +442,5 @@ export function sendAsksForHouse(input: { current: LetterHouseFields; projectHas
 // Words a person reads (Nopal's voice; listed in the round's return leg).
 export const HOUSE_NOT_CHOSEN = "Pick who this letter is for first.";
 // The guides' house reads as "the team": it is the Guides with the
-// Crafters and Observers who read along (Austin, 2026-11-05).
+// Crafters and Observers (Austin, 2026-11-05).
 export const HOUSE_LABEL: Record<House, string> = { guides: "the team", clients: "the clients" };

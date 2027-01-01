@@ -25,13 +25,13 @@
 import { merge } from "./generic.server";
 import { markDate } from "./graphLogMarks.server";
 import { raiseLetterFlags } from "./letterFlags.server";
-import { addressedTo, flagRecipients, HOUSE_NOT_CHOSEN, houseAtSend, houseLabel, houseOf, housesOf, isHouse, isHouseKey, mayWriteLetter, orgHouseKey, projectHasClients, projectHouseKey, sendAsksForHouse, type HouseKey } from "./letterHouses";
+import { addressedTo, flagRecipients, HOUSE_NOT_CHOSEN, houseAtSend, houseLabel, housesOf, isClientsLetter, isHouse, isHouseKey, letterGoesTo, letterWriterKind, mayWriteLetter, orgHouseKey, projectHasClients, projectHouseKey, sendAsksForHouse, type HouseKey } from "./letterHouses";
 import { houseExists, houseMemberIds, houseMembers, houseNames, houseOfActor, letterPlace, mayWriteOrgLetter, orgAddressBook, placeIsClosed, projectChoices, projectOrgChoices, type HouseChoice, type LetterPlace } from "./letterHouses.server";
 import { isStaff } from "./humans.server";
 import { enqueueLetterPdfIfSent } from "./letterPdf.server";
 import { syncLettersProjection } from "./letterSync.server";
 import { landTalkThrough } from "./outline.server";
-import { contentFingerprint, isMarkdownFileName, letterEditedSinceSent, letterSendRefusal, letterViewerOf, sentCopyOf, type LetterRefusal } from "./letters.server";
+import { contentFingerprint, isMarkdownFileName, namesFileNotTheirs, letterEditedSinceSent, letterSendRefusal, letterViewerOf, sentCopyOf, type LetterRefusal } from "./letters.server";
 import { getProjectRole } from "./projectSharing.server";
 import type { Human } from "./humans.server";
 import type { FileRef, VaultFolder } from "./vault.types";
@@ -49,17 +49,17 @@ export type SendFollowUp = "flags" | "projection" | "talk" | "pdf";
  * editor keyed on it doesn't remount and the tab doesn't reorder.
  *
  * Who may send is who may write the letter (`mayWriteLetter`): a Guide
- * on the project for the guides' letters, a client for their own, and a
- * client's letter is sent again only by that client (Austin,
- * 2026-11-05).
+ * on the project for the guides' letters, anyone else for their own, and
+ * a letter that is its writer's alone is sent again only by them (Austin,
+ * 2026-11-05 and 2027-01-01).
  *
  * The house (Austin, 2026-11-05; `houseAtSend` has the order): a letter
  * that has one keeps it; a draft goes where it was addressed when it was
- * started (the New letter form; a client's is always the team); only a
+ * started (the New letter form; a client's is always everyone); only a
  * draft with no address (an upload, or one from before the form asked)
  * has the guide say which at Send (`toHouse`), with no default. The
  * first send that has a house writes `from_human_id`, `from_house` and
- * `to_house`, and no later send touches them: a send again by someone
+ * `to_house` (and `writers_own`, when anyone but a Guide sends it), and no later send touches them: a send again by someone
  * else leaves the letter from whoever first sent it. A letter sent
  * before houses is asked like any other the next time it is sent, and
  * is from whoever last sent it.
@@ -79,6 +79,7 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
   const picked = typeof input.toHouse === "string" && isHouseKey(input.toHouse) && (await letterAddressChoices(actor, file, place)).some((c) => c.key === input.toHouse) ? input.toHouse : null;
   const decision = place.kind === "org" ? await orgSendDecision(actor, file, place, picked) : await projectSendDecision(actor, file, place, input.toHouse, picked);
   if (!decision.ok) return decision;
+  if (await namesFileNotTheirs(file, actor._id)) return { ok: false, status: 403, error: LETTER_FILE_NOT_YOURS };
   const { senderHouse, members, toHouse } = decision;
   const kept = housesOf(file);
   const fromHumanId = kept?.fromHumanId ?? file.from_human_id ?? file.sent_by_human_id ?? actor._id;
@@ -102,7 +103,7 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
     // Where it goes: where it went, or the house picked this time.
     to_house: toHouse,
     // Once: who it is from and the house it came from never change.
-    ...(kept ? {} : { from_human_id: fromHumanId, from_house: senderHouse }),
+    ...(kept ? {} : { from_human_id: fromHumanId, from_house: senderHouse, ...(decision.writersOwn ? { writers_own: true } : {}) }),
   };
   await merge("file_refs", file._id, sent);
   const after: FileRef = { ...file, ...sent };
@@ -146,7 +147,7 @@ export async function sendLetter(actor: Pick<Human, "_id" | "role">, file: FileR
   return { ok: true, sentAt, count: sent.sent_count, toHouse, missed };
 }
 
-type SendDecision = { ok: true; senderHouse: HouseKey; toHouse: HouseKey; members: { human: string; house: HouseKey }[] } | ({ ok: false } & LetterRefusal);
+type SendDecision = { ok: true; senderHouse: HouseKey; writersOwn?: boolean; toHouse: HouseKey; members: { human: string; house: HouseKey }[] } | ({ ok: false } & LetterRefusal);
 
 /** A project's letter: who may send is who may write it (`mayWriteLetter`),
  * and where it goes is `houseAtSend`'s. */
@@ -155,13 +156,15 @@ async function projectSendDecision(actor: Pick<Human, "_id" | "role">, file: Fil
   const members = await houseMembers(place.project);
   const refusal = letterSendRefusal({ writes: mayWriteLetter(letterViewerOf(actor._id, role), file, members), inLetters: true, isMarkdown: isMarkdownFileName(file.name) });
   if (refusal) return { ok: false, ...refusal };
-  // Whoever may send is a Guide on the project (the guides' house) or a
-  // client (theirs).
+  // Whoever may send has a group on the project: a Client's letter comes
+  // from the clients' house, anyone else's from the guides'.
   const senderHouse = houseOfActor(actor, role) ?? "guides";
-  if (picked) return { ok: true, senderHouse, toHouse: picked, members };
-  const decided = houseAtSend({ current: file, senderHouse, projectHasClients: projectHasClients(members), asked });
+  const writer = letterWriterKind(letterViewerOf(actor._id, role)) ?? "guide";
+  const writersOwn = writer !== "guide";
+  if (picked) return { ok: true, senderHouse, writersOwn, toHouse: picked, members };
+  const decided = houseAtSend({ current: file, writer, projectId: place.project._id, projectHasClients: projectHasClients(members), asked });
   if (!decided.ok) return decided;
-  return { ok: true, senderHouse, toHouse: decided.toHouse, members };
+  return { ok: true, senderHouse, writersOwn, toHouse: decided.toHouse, members };
 }
 
 /** An Organization's letter: sent by the Guide who started it, from the
@@ -179,7 +182,9 @@ async function orgSendDecision(actor: Pick<Human, "_id" | "role">, file: FileRef
 /** Where this writer may send this letter, as the editing page's "To:"
  * dropdown offers it (2026-12-15). A project's letter: the project's
  * sides (the clients when it has some), and for a Guide its Organization
- * and teams; a client's letter goes to the team only. An Organization's
+ * and teams; a Crafter's or an Observer's, the team or everyone; a
+ * Client's goes to everyone, or stays where it went if it was sent before
+ * that was the rule. An Organization's
  * letter: everywhere its Guides may write (`orgAddressBook`). */
 export async function letterAddressChoices(actor: Pick<Human, "_id" | "role">, file: FileRef, known?: LetterPlace | null): Promise<HouseChoice[]> {
   const place = known ?? (await letterPlace(file));
@@ -188,9 +193,25 @@ export async function letterAddressChoices(actor: Pick<Human, "_id" | "role">, f
   const role = await getProjectRole(place.project, actor._id);
   const members = await houseMembers(place.project);
   const own = ownProjectChoices(place.project, projectHasClients(members));
-  // A client writes to the team, and nowhere else.
-  if (houseOf(role?.role) === "clients") return own.filter((c) => c.key === "guides");
-  return [...own, ...(role?.guiding ? await projectOrgChoices(place.project) : [])];
+  switch (letterWriterKind(letterViewerOf(actor._id, role))) {
+    case "client": {
+      const to = letterGoesTo(file, place.project._id, members);
+      return own.filter((c) => c.key === to);
+    }
+    case "crew":
+      return own.filter((c) => c.key !== "clients");
+    case "guide":
+      return [...own, ...(await projectOrgChoices(place.project))];
+    default:
+      return own;
+  }
+}
+
+/** Where a Client's letter goes, said so the other Clients are in it: the
+ * project's name alone didn't say that. Null for one sent to the team
+ * before a Client's went to everyone. */
+function clientsToLabel(project: Pick<VaultFolder, "_id" | "name">, to: HouseKey | null): string | null {
+  return to === projectHouseKey(project._id) ? `everyone on ${project.name}` : null;
 }
 
 /** A project's own three houses, as its letters store them: the whole
@@ -199,6 +220,9 @@ export async function letterAddressChoices(actor: Pick<Human, "_id" | "role">, f
 export function ownProjectChoices(project: Pick<VaultFolder, "_id" | "name">, hasClients: boolean): HouseChoice[] {
   return projectChoices(project.name, hasClients, (side) => side ?? projectHouseKey(project._id));
 }
+
+// Words a person reads (Nopal's voice; listed in the round's return leg).
+export const LETTER_FILE_NOT_YOURS = "This letter has a picture or a file in it that you can't open. Take it out, then send.";
 
 // ─── Re-addressing a letter whose house is gone ──────────────────────────────
 
@@ -264,9 +288,10 @@ export async function letterSendStateFor(
   const members = place?.kind === "project" ? await houseMembers(place.project) : [];
   const hasClients = projectHasClients(members);
   // An Organization's letter was addressed when it was started; nothing is asked.
-  const asksHouse = place?.kind === "project" && sendAsksForHouse({ current: file, projectHasClients: hasClients });
-  const decided = asksHouse ? null : place?.kind === "org" ? addressedTo(file) : (() => {
-    const at = houseAtSend({ current: file, senderHouse: "guides", projectHasClients: hasClients });
+  const clients = isClientsLetter(file, members);
+  const asksHouse = place?.kind === "project" && !clients && sendAsksForHouse({ current: file, projectHasClients: hasClients });
+  const decided = asksHouse ? null : place?.kind !== "project" ? addressedTo(file) : (() => {
+    const at = houseAtSend({ current: file, writer: clients ? "client" : "guide", projectId: place.project._id, projectHasClients: hasClients });
     return at.ok ? at.toHouse : null;
   })();
   return {
@@ -276,7 +301,7 @@ export async function letterSendStateFor(
     sentCount: sentCopyOf(file)?.count ?? 0,
     editedSinceSent: letterEditedSinceSent(file),
     toHouse: decided,
-    toLabel: decided ? houseLabel(decided, await houseNames([decided])) : null,
+    toLabel: decided ? ((clients && place?.kind === "project" && clientsToLabel(place.project, decided)) || houseLabel(decided, await houseNames([decided]))) : null,
     asksHouse,
     choices: actor ? (await letterAddressChoices(actor, file, place)).map(({ key, label }) => ({ key, label })) : [],
   };

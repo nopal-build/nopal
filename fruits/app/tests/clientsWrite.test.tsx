@@ -69,14 +69,14 @@ vi.mock("robustness-core/data/projectSharing.server", async (importOriginal) => 
   };
 });
 vi.mock("robustness-core/data/featureAccess.server", () => ({
-  canReadFile: vi.fn(async (humanId: string, file: { _id: string }) => readable.has(`${humanId}:${file._id}`)),
+  readableFile: vi.fn(async (humanId: string, file: { _id: string }) => (readable.has(`${humanId}:${file._id}`) ? file : null)),
 }));
 
 const { mayWriteLetter, mayStartLetter, isClientsLetter, deskRows } = await import("robustness-core/data/letterHouses");
 const { resolveLetterForWriter, letterDraftFile, letterViewerOf, letterChangeRefusal } = await import("robustness-core/data/letters.server");
 const { canUploadToFolder } = await import("robustness-core/data/letterUpload.server");
 const { featuresOf } = await import("robustness-core/data/features");
-const { LettersView, NewLetterModal, LETTER_TO_TEAM_NOTE } = await import("../components/LettersView");
+const { LettersView, NewLetterModal, LETTER_TO_EVERYONE_NOTE, LETTER_MIND_FIRST_NOTE } = await import("../components/LettersView");
 const { LetterBrief } = await import("../components/LetterBrief");
 const { resolveRole } = await import("robustness-core/data/projectSharing.server");
 
@@ -122,7 +122,36 @@ describe("who writes which letter (mayWriteLetter, pure)", () => {
     expect(mayWriteLetter(viewer("clientB"), clientsDraft, members)).toBe(false);
   });
 
-  it("a Crafter, an Observer and staff with no role on the project write nothing (Austin, 2026-11-06: they join the project to write there)", () => {
+  it("a Crafter and an Observer write their own and nothing else, and theirs is theirs alone, draft or sent (Austin, 2027-01-01)", () => {
+    for (const who of ["crafter", "observer"]) {
+      const draft = { from_human_id: who, writers_own: true };
+      const sent = { ...draft, from_house: "guides", to_house: "project:proj" };
+      for (const letter of [draft, sent]) {
+        expect(mayWriteLetter(viewer(who), letter, members), who).toBe(true);
+        for (const other of ["guideA", "crafter", "observer", "clientA"].filter((o) => o !== who)) expect(mayWriteLetter(viewer(other), letter, members), `${other} on ${who}'s`).toBe(false);
+        // Not a client's, so nothing that asks that is answered yes.
+        expect(isClientsLetter(letter, members)).toBe(false);
+      }
+      // Gone from the project: the draft is a Guide's to take up, and the sent one stays as it was sent.
+      const without = members.filter((m) => m.human !== who);
+      expect(mayWriteLetter(viewer("guideA"), draft, without)).toBe(true);
+      expect(mayWriteLetter(viewer("guideA"), sent, without)).toBe(false);
+    }
+    // Made a Guide since, they still have what they wrote; the other Guides still don't.
+    expect(mayWriteLetter({ humanId: "crafter", house: "guides", guiding: true }, { from_human_id: "crafter", writers_own: true }, members)).toBe(true);
+    // A Guide who became a Crafter has not: their letters were the guides'.
+    expect(mayWriteLetter(viewer("crafter"), { from_human_id: "crafter", from_house: "guides", to_house: "clients" }, members)).toBe(false);
+    // A Client who became a Crafter: what they had not sent is theirs alone still.
+    const wasClients = { from_human_id: "crafter", to_house: "project:p", writers_own: true };
+    expect(mayWriteLetter(viewer("crafter"), wasClients, members)).toBe(true);
+    expect(mayWriteLetter(viewer("guideA"), wasClients, members)).toBe(false);
+    // One they had not sent stays theirs to finish, on their own desk.
+    const unsent = { from_human_id: "crafter", to_house: "guides" };
+    expect(mayWriteLetter(viewer("crafter"), unsent, members)).toBe(true);
+    expect(mayWriteLetter(viewer("observer"), unsent, members)).toBe(false);
+  });
+
+  it("a Crafter, an Observer and staff with no role on the project write no letter of anyone else's (Austin, 2026-11-06: staff join the project to write there)", () => {
     for (const who of ["crafter", "observer", "stranger"]) {
       const v = viewer(who);
       for (const letter of [guidesDraft, guidesSent, clientsDraft, clientsSent]) expect(mayWriteLetter(v, letter, members), who).toBe(false);
@@ -137,10 +166,9 @@ describe("who writes which letter (mayWriteLetter, pure)", () => {
     expect(isClientsLetter(guidesDraft, members)).toBe(false);
   });
 
-  it("starting a letter is a Guide's or a client's", () => {
-    expect(mayStartLetter(viewer("guideA"))).toBe(true);
-    expect(mayStartLetter(viewer("clientA"))).toBe(true);
-    for (const who of ["crafter", "observer", "stranger"]) expect(mayStartLetter(viewer(who)), who).toBe(false);
+  it("starting a letter is for everyone with a group on the project, and nobody else (Austin, 2027-01-01)", () => {
+    for (const who of ["guideA", "clientA", "crafter", "observer"]) expect(mayStartLetter(viewer(who)), who).toBe(true);
+    expect(mayStartLetter(viewer("stranger"))).toBe(false);
   });
 });
 
@@ -155,29 +183,30 @@ describe("the desk's rows (deskRows, pure)", () => {
     row("a2g", { sentDate: "2026-11-05", houses: { fromHumanId: "clientA", fromHouse: "clients", toHouse: "guides" }, fromHumanId: "clientA", toHouse: "guides", editedSinceSent: true }),
     row("old", { sentDate: "2026-10-12" }),
   ];
+  const on = { projectId: "proj" };
   const ids = (out: { fileId: string }[]) => out.map((r) => r.fileId);
 
   it("a client sees their own drafts and no other draft, and the letters between the houses; never a guide-to-guide letter", () => {
-    const a = deskRows(rows, viewer("clientA"), members);
+    const a = deskRows(rows, viewer("clientA"), members, on);
     expect(ids(a)).toEqual(["ad", "g2c", "a2g", "old"]);
-    const b = deskRows(rows, viewer("clientB"), members);
+    const b = deskRows(rows, viewer("clientB"), members, on);
     expect(ids(b)).toEqual(["bd", "g2c", "a2g", "old"]);
   });
 
   it("a guide's desk lists the guides' drafts and every sent letter, and never a client's draft", () => {
-    expect(ids(deskRows(rows, viewer("guideA"), members))).toEqual(["gd", "g2c", "g2g", "a2g", "old"]);
-    expect(ids(deskRows(rows, viewer("crafter"), members))).toEqual(["gd", "g2c", "g2g", "a2g", "old"]);
+    expect(ids(deskRows(rows, viewer("guideA"), members, on))).toEqual(["gd", "g2c", "g2g", "a2g", "old"]);
+    expect(ids(deskRows(rows, viewer("crafter"), members, on))).toEqual(["gd", "g2c", "g2g", "a2g", "old"]);
   });
 
   it("each row says whether the viewer may write it, and 'edited since' and the purpose line reach only who they are for", () => {
-    const a = deskRows(rows, viewer("clientA"), members);
+    const a = deskRows(rows, viewer("clientA"), members, on);
     expect(a.map((r) => [r.fileId, r.writes, r.editedSinceSent, r.purpose])).toEqual([
       ["ad", true, false, null],
       ["g2c", false, false, null],
       ["a2g", true, true, null],
       ["old", false, false, null],
     ]);
-    const g = deskRows(rows, viewer("guideA"), members);
+    const g = deskRows(rows, viewer("guideA"), members, on);
     expect(g.map((r) => [r.fileId, r.writes, r.editedSinceSent, r.purpose])).toEqual([
       ["gd", true, false, "Tell them about the floor."],
       ["g2c", true, true, "The attic."],
@@ -185,7 +214,31 @@ describe("the desk's rows (deskRows, pure)", () => {
       ["a2g", false, false, null],
       ["old", true, false, null],
     ]);
-    expect(deskRows(rows, viewer("crafter"), members).every((r) => !r.writes && !r.editedSinceSent)).toBe(true);
+    expect(deskRows(rows, viewer("crafter"), members, on).every((r) => !r.writes && !r.editedSinceSent)).toBe(true);
+  });
+
+  it("a Crafter's or an Observer's draft is on their own desk and nobody else's, as a client's is", () => {
+    const theirs = [...rows, row("cd", { fromHumanId: "crafter", toHouse: "guides", writersOwn: true })];
+    expect(ids(deskRows(theirs, viewer("crafter"), members, on))).toContain("cd");
+    for (const who of ["guideA", "observer", "clientA"]) expect(ids(deskRows(theirs, viewer(who), members, on)), who).not.toContain("cd");
+  });
+
+  it("a client's draft says it goes to everyone, even one started when theirs went to the team; a sent one says where it went", () => {
+    const a = deskRows(rows, viewer("clientA"), members, on);
+    expect(a.find((r) => r.fileId === "ad")!.toHouse).toBe("project:proj");
+    expect(a.find((r) => r.fileId === "a2g")!.toHouse).toBe("guides");
+    expect(deskRows(rows, viewer("guideA"), members, on).find((r) => r.fileId === "gd")!.toHouse).toBe("clients");
+  });
+
+  it("on a camps project's desk every draft is its writer's alone, a Guide's from the other Guides too; one nobody there is writing is a Guide's to take up", () => {
+    const desk = { projectId: "proj", ownDrafts: true };
+    const two = [...members, { human: "guideB", house: "guides" as const }];
+    const mine = [row("a", { fromHumanId: "guideA" }), row("b", { fromHumanId: "guideB" }), row("c", { fromHumanId: "crafter", writersOwn: true }), row("gone", { fromHumanId: "left", writersOwn: true }), row("upload")];
+    expect(ids(deskRows(mine, viewer("guideA"), two, desk))).toEqual(["a", "gone", "upload"]);
+    expect(ids(deskRows(mine, viewer("crafter"), two, desk))).toEqual(["c"]);
+    expect(ids(deskRows(mine, viewer("observer"), two, desk))).toEqual([]);
+    // What is sent shows as it does on any desk.
+    expect(ids(deskRows(rows, viewer("clientA"), members, desk))).toEqual(["ad", "g2c", "a2g", "old"]);
   });
 });
 
@@ -286,29 +339,43 @@ describe("the doors the rule stands behind", () => {
 });
 
 describe("starting a letter as a client", () => {
-  it("goes to the team whatever was asked, says who it is from, needs no purpose line, records none and runs no brief", () => {
+  it("says who it is from, needs no purpose line, records none and runs no brief; where it goes is `houseAtStart`'s, whatever was asked", () => {
     const src = app("routes/api.projects.$folderId.letters.tsx");
-    expect(src).toContain('const asClient = viewer.house === "clients";');
+    expect(src).toContain("const writer = letterWriterKind(viewer);");
+    expect(src).toContain('const withPurpose = writer === "guide" && !camps;');
     // Starting is the desk's rule, so nobody can start a letter they could not open.
-    expect(src).toMatch(/if \(!mayStartLetter\(viewer\)\) \{\s*return Response\.json\(\{ error: LETTER_START_REFUSED \}, \{ status: 403 \}\);/);
-    expect(src).toContain('const purpose = !asClient && typeof form.get("purpose") === "string" ? String(form.get("purpose")).trim() : "";');
-    expect(src).toContain('if (!purpose && !asClient) return Response.json({ error: "Say what this letter is for first." }');
-    expect(src).toMatch(/const address = asClient\s*\? \(\{ ok: true, toHouse: "guides" \} as const\)\s*: houseAtStart\(/);
-    expect(src).toContain("...(asClient ? { from_human_id: user._id } : {})");
+    expect(src).toMatch(/if \(!writer\) \{\s*return Response\.json\(\{ error: LETTER_START_REFUSED \}, \{ status: 403 \}\);/);
+    expect(src).toContain('const purpose = withPurpose && typeof form.get("purpose") === "string" ? String(form.get("purpose")).trim() : "";');
+    expect(src).toContain('if (!purpose && withPurpose) return Response.json({ error: "Say what this letter is for first." }');
+    expect(src).toMatch(/const address = houseAtStart\(\{\s*writer,/);
+    expect(src).toContain('...(writer !== "guide" || camps ? { from_human_id: user._id } : {})');
+    expect(src).toContain('...(writer !== "guide" ? { writers_own: true } : {})');
     expect(src).toContain("if (purpose) await recordPurpose(fileRef);");
-    expect(src).toContain('if (!asClient && String(form.get("brief") ?? "") !== "skip")');
+    expect(src).toContain('if (withPurpose && String(form.get("brief") ?? "") !== "skip")');
   });
 
   it("the form asks a client for a title and nothing else, and says where the letter goes", () => {
-    const html = renderToStaticMarkup(<NewLetterModal open busy={false} error={null} asClient asksHouse onClose={() => {}} onStart={() => {}} />);
+    const html = renderToStaticMarkup(<NewLetterModal open busy={false} error={null} writer="client" asksHouse onClose={() => {}} onStart={() => {}} />);
     expect(html).toContain('name="name"');
     expect(html).not.toContain('name="purpose"');
     expect(html).not.toContain("data-letter-for");
     expect(html).not.toContain("data-brief-run-note");
     expect(html).not.toContain("Write the brief first");
     expect(html).toContain("data-letter-start");
-    expect(html).toContain(LETTER_TO_TEAM_NOTE.replaceAll("'", "&#x27;"));
-    expect(LETTER_TO_TEAM_NOTE).not.toMatch(/—|\bhouse\b/);
+    expect(html).toContain(LETTER_TO_EVERYONE_NOTE.replaceAll("'", "&#x27;"));
+    for (const words of [LETTER_TO_EVERYONE_NOTE, LETTER_MIND_FIRST_NOTE]) expect(words).not.toMatch(/—|\bhouse\b/);
+  });
+
+  it("the form asks a Crafter or an Observer for a title and who it is for: everyone or the team, and nothing of a brief", () => {
+    const html = renderToStaticMarkup(
+      <NewLetterModal open busy={false} error={null} writer="crew" asksHouse houses={[{ key: "project:proj", label: "House" }, { key: "guides", label: "House → Team" }]} onClose={() => {}} onStart={() => {}} />,
+    );
+    expect(html).toContain("data-letter-for");
+    expect((html.match(/<option/g) ?? []).length).toBe(2);
+    expect(html).not.toMatch(/name="purpose"|data-brief-run-note|Write the brief first/);
+    expect(html).toContain(LETTER_MIND_FIRST_NOTE.replaceAll("'", "&#x27;"));
+    // The page offers them those two and never the clients.
+    expect(app("routes/newspaper.$folderId.tsx")).toContain("ownProjectChoices(folder, projectHasClients(members) && letterViewer.guiding)");
   });
 
   it("a client's desk has New letter and not Upload; their own draft opens at the desk and has Keep writing and Shred, a guide's letter to them has neither", () => {
@@ -317,7 +384,7 @@ describe("starting a letter as a client", () => {
       row({ fileId: "ad", title: "Mine", fromHumanId: "clientA", toHouse: "guides", writes: true }),
       row({ fileId: "g2c", title: "Theirs", sentDate: "2026-11-04", firstSentAt: "2026-11-04", sentCount: 1, from: "Lucas", houses: { fromHumanId: "guideA", fromHouse: "guides", toHouse: "clients" } }),
     ];
-    const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows as never} manage={false} writes asClient onChanged={() => {}} />);
+    const html = renderToStaticMarkup(<LettersView projectFolderId="p" rows={rows as never} manage={false} writes writer="client" onChanged={() => {}} />);
     expect(html).toContain("New letter");
     expect(html).not.toMatch(/Upload a letter|>Replace<|Share link|Send it first/);
     expect((html.match(/data-letter-write/g) ?? []).length).toBe(1);
@@ -333,7 +400,7 @@ describe("starting a letter as a client", () => {
     expect(client).not.toMatch(/The brief|Write the brief|Say what it is for first/);
     const guide = renderToStaticMarkup(<LetterBrief fileId="l1" initial={initial} hasPurpose={false} openByDefault startWith="brief" />);
     expect(guide).toContain("Write the brief");
-    expect(app("components/LetterWriting.tsx")).toContain('withBrief={writer !== "client"}');
+    expect(app("components/LetterWriting.tsx")).toContain('withBrief={writer === "guide"}');
     expect(app("routes/newspaper.$folderId_.letter.$fileId.tsx")).toContain("writer: writing.writer");
   });
 });

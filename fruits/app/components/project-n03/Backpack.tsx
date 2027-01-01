@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { Link } from "react-router";
 import { CenterContent } from "stamps/CenterContent";
 import { Cluster } from "stamps/Cluster";
-import { ExpandIcon } from "stamps/ExpandIcon";
 import { Stack } from "stamps/Stack";
 import { Surface } from "stamps/Surface";
 import { button } from "stamps/button.css";
@@ -22,11 +21,15 @@ import "./backpack.css";
  *   - `add`: the project doesn't, and this person may add it (a Guide);
  *   - neither: nothing of it is drawn for them.
  *
- * `mark`: something on it wants a Guide's look (the Budget's warnings).
+ * `mark`: something on it wants this person's look (the Budget's
+ * warnings, for a Guide; a letter they haven't opened).
  * It is there or it isn't: no number and no words, as the pennant on the
  * older pages' pack (`Pack.tsx`). It shows on the backpack itself,
- * closed or open, and on the tool's place wherever that is drawn: closed
- * on a phone the backpack is its head alone, so there it is the one mark.
+ * closed or open, and on the tool's place in the opened one.
+ *
+ * Closed, the backpack is its icon alone and shows none of its tools, at
+ * any width (Austin, 2027-01-01: "compress down to show none of the tools
+ * when it's not in use").
  */
 export type BackpackTool = {
   key: string;
@@ -40,7 +43,16 @@ export type BackpackTool = {
  * app's bar, as a letter on the desk has (`LetterDesk.tsx`; Austin,
  * 2026-12-31: "let the budget take the full screen everywhere"), with
  * its name and the way back to the place that was left. */
-export type BackpackOut = { key: string; name: string; back: { to: string; title: string }; children: ReactNode };
+export type BackpackOut = {
+  key: string;
+  name: string;
+  back: { to: string; title: string };
+  /** After its name (how many letters are new). */
+  beside?: ReactNode;
+  /** At the right of its heading: what can be done in it as a whole. */
+  actions?: ReactNode;
+  children: ReactNode;
+};
 
 export function Backpack({ tools = [], defaultOpen = false }: { tools?: BackpackTool[]; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -48,7 +60,6 @@ export function Backpack({ tools = [], defaultOpen = false }: { tools?: Backpack
   const held = tools.filter((tool) => tool.to);
   const offered = tools.filter((tool) => !tool.to && tool.add);
   const marked = held.some((tool) => tool.mark);
-  const compact = !open && held.length === 0;
   const closeOnEscape = (event: KeyboardEvent) => {
     if (!open || event.key !== "Escape") return;
     event.stopPropagation();
@@ -62,7 +73,7 @@ export function Backpack({ tools = [], defaultOpen = false }: { tools?: Backpack
       role="complementary"
       aria-label="Backpack"
       onKeyDown={closeOnEscape}
-      data-n03-backpack={open ? "open" : compact ? "empty" : "small"}
+      data-n03-backpack={open ? "open" : "closed"}
       data-n03-backpack-mark={marked ? "up" : undefined}
     >
       <button
@@ -72,17 +83,17 @@ export function Backpack({ tools = [], defaultOpen = false }: { tools?: Backpack
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={`${open ? "Close the backpack" : "Open the backpack"}${marked ? ". Something in it wants a look." : ""}`}
-        title={compact ? "Open the backpack" : undefined}
+        title={open ? undefined : "Open the backpack"}
       >
         <PackIcon marked={marked} />
-        {!compact && (
+        {open && (
           <>
             <strong className={textSize.sm}>Backpack</strong>
-            <span className={textSize.xs}>{open ? "Close" : <ExpandIcon />}</span>
+            <span className={textSize.xs}>Close</span>
           </>
         )}
       </button>
-      {open ? (
+      {open && (
         <Stack gap={3} className="n03-backpack__sheet">
           {held.length === 0 && <p className={`${textSize.sm} ${sprinkles({ m: 0 })} n03-backpack__quiet`}>Nothing packed yet.</p>}
           {/* Taking a tool out closes the backpack: it is not left open over the place come back to. */}
@@ -93,16 +104,8 @@ export function Backpack({ tools = [], defaultOpen = false }: { tools?: Backpack
             <BackpackToolEntry key={tool.key} tool={tool} />
           ))}
         </Stack>
-      ) : (
-        held.map((tool) => (
-          <Link key={tool.key} to={tool.to!} className="n03-backpack__row" preventScrollReset data-n03-backpack-tool={tool.key} data-n03-backpack-way="link">
-            <LinkIcon />
-            <span className={textSize.sm}>{tool.name}</span>
-            {tool.mark && <Pennant />}
-          </Link>
-        ))
       )}
-      {!compact && <Rivet />}
+      {open && <Rivet />}
     </Surface>
   );
 }
@@ -126,17 +129,21 @@ export function BackpackToolOut({ out }: { out: BackpackOut }) {
     <CenterContent maxWidth="none" className="n03-tool-out" role="region" aria-label={out.name} data-n03-tool-out={out.key}>
       <Stack gap={4}>
         <header>
-          <Stack gap={1}>
-            <Cluster gap={2} align="center">
-              <PackIcon marked={false} />
-              <h1 ref={heading} tabIndex={-1} className={`${textSize.xl} ${sprinkles({ fontWeight: "bold", m: 0 })} n03-tool-out__name`}>
-                {out.name}
-              </h1>
-            </Cluster>
-            <Link to={out.back.to} className={`${textSize.sm} n03-tool-out__back`} preventScrollReset data-n03-tool-back>
-              ← {out.back.title}
-            </Link>
-          </Stack>
+          <Cluster gap={3} align="flex-start" style={{ justifyContent: "space-between" }}>
+            <Stack gap={1}>
+              <Cluster gap={2} align="center">
+                <PackIcon marked={false} />
+                <h1 ref={heading} tabIndex={-1} className={`${textSize.xl} ${sprinkles({ fontWeight: "bold", m: 0 })} n03-tool-out__name`}>
+                  {out.name}
+                </h1>
+                {out.beside}
+              </Cluster>
+              <Link to={out.back.to} className={`${textSize.sm} n03-tool-out__back`} preventScrollReset data-n03-tool-back>
+                ← {out.back.title}
+              </Link>
+            </Stack>
+            {out.actions}
+          </Cluster>
         </header>
         {out.children}
       </Stack>
@@ -174,7 +181,7 @@ export function BackpackToolEntry({ tool, onTake }: { tool: BackpackTool; onTake
 }
 
 /** The backpack's own drawing, with the pennant off its shoulder while
- * something in it wants a Guide's look. */
+ * something in it wants a look. */
 function PackIcon({ marked }: { marked: boolean }) {
   return (
     <span className="n03-backpack__icon">
@@ -201,9 +208,8 @@ function Pennant({ className = "" }: { className?: string }) {
 
 /**
  * What holds the backpack to its corner: a rivet, with the stitching
- * that runs up to it along the two edges. It is drawn at the box's bottom
- * right in every one of its sizes, so it is the one thing on the page that
- * doesn't move when the backpack opens. The rivet is a ring around a
+ * that runs up to it along the two edges, at the opened box's bottom
+ * right, the corner it opens from. The rivet is a ring around a
  * centre dot, open between the two, so the stitching stops at its rim
  * instead of showing through it.
  */

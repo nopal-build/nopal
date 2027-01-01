@@ -134,7 +134,7 @@ async function signIn(context, email) {
       Object.fromEntries(
         [...document.querySelectorAll(".n03-rail [data-camp], .n03-rail [data-side-quest]")].map((row) => [
           row.getAttribute("data-camp") ?? row.getAttribute("data-side-quest"),
-          { label: row.getAttribute("aria-label"), mark: !!row.querySelector("[data-n03-need-waiting]"), state: row.parentElement.getAttribute("data-state"), html: row.innerHTML },
+          { label: row.getAttribute("aria-label"), mark: !!row.querySelector("[data-n03-need-waiting]"), state: row.closest("[data-state]").getAttribute("data-state"), html: row.innerHTML },
         ]),
       ),
     );

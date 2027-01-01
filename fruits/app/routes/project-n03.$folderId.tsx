@@ -54,6 +54,15 @@
 // show as one mark on its place and on the backpack. Nothing of the
 // Budget is on the route, the rail, a camp or a card.
 //
+// Letters (2027-01-01) are in every one of these projects' backpacks from
+// the start, for all four groups, and come out the same way
+// (`?tool=letters`; `LettersOut.tsx`). A letter is read and written on
+// pages of its own, which carry the place left. Its mark is for whoever
+// has a letter here they haven't opened. One thing of letters is on the
+// rail: a camp with a letter this person is shown has an icon, which takes
+// the desk out on that camp's letters (`&of=`). Nothing here posts a
+// letter through this page's action.
+//
 // The place looked at is in the address (`?camp=` or `?quest=`, a folder
 // id, which moving a camp doesn't change). With neither, or with one the
 // project doesn't have, it is the camp the project opens on
@@ -103,12 +112,14 @@ import {
   openingCamp,
   type Place,
 } from "robustness-core/data/projectN03";
+import { loadProjectN03Letters } from "robustness-core/data/projectN03Letters.server";
 import { navFor } from "../data/nav.server";
 import { openProjectN03 } from "../data/projectN03Page.server";
 import { AppLayout } from "../components/AppLayout";
 import { ActionBar } from "../components/project-n03/ActionBar";
 import { CampChecks, CheckLine, type CheckOnPage } from "../components/project-n03/CampChecks";
 import { Backpack, BackpackToolOut, type BackpackOut, type BackpackTool } from "../components/project-n03/Backpack";
+import { useLettersOut } from "../components/project-n03/LettersOut";
 import { BACKPACK_TOOLS, placeQuery, toolOut, withQuery } from "../components/project-n03/backpackTools";
 import { BudgetView } from "../components/BudgetView";
 import { localDateString } from "../components/TodayLog";
@@ -158,8 +169,14 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // taken out, and nobody is offered to add a second one.
   const budgetRead = await readBudget(folder._id, role.features);
   const budgetThere = !!budgetRead.sheet || budgetRead.down;
-  const out = budgetThere ? toolOut(asked.get("tool")) : null;
+  const wantsOut = toolOut(asked.get("tool"));
+  const out = wantsOut === "budget" && !budgetThere ? null : wantsOut;
   const budgetOut = out === "budget" ? await loadBudgetPage({ folder, features: role.features, read: budgetRead, asOf: budgetAsOf(asked.get("asOf")) }) : null;
+
+  // This person's letters here: the flag, the camps with one, and the desk
+  // when it is out. `of`: the camp whose icon took it out.
+  const letters = await loadProjectN03Letters(folder, { humanId: user._id, role }, map.camps, out === "letters");
+  const lettersOf = out === "letters" ? map.camps.find((c) => c.id === asked.get("of")) : undefined;
 
   const onPage = (card: { id: string; number: number }, where: string | null): CardDocument => ({
     id: card.id,
@@ -219,6 +236,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     },
     budgetOut,
     canBudget: role.features.includes("budget"),
+    letters: { mark: letters.unread, campIds: letters.campIds, desk: letters.desk, of: lettersOf ? { id: lettersOf.id, title: lettersOf.title } : null },
     ...(await navFor(user._id)),
   };
 }
@@ -389,7 +407,7 @@ function overline({ camp, sideQuest }: Place, ledTo: number | null): string {
 }
 
 export default function ProjectN03() {
-  const { project, map, plan, selected, summary, cards, checks, pressed, clear, waiting, canEdit, canWrite, canFocus, kanbanGarden, canAddKanbanGarden, budget, budgetOut, canBudget } =
+  const { project, map, plan, selected, summary, cards, checks, pressed, clear, waiting, canEdit, canWrite, canFocus, kanbanGarden, canAddKanbanGarden, budget, budgetOut, canBudget, letters } =
     useLoaderData<typeof loader>();
   const [planningId, setPlanningId] = useState<string | null>(null);
   const planning = planningId === project.id && !!plan;
@@ -435,27 +453,34 @@ export default function ProjectN03() {
   const here = placeQuery(selected, pressed);
   // One case per tool in the list: a tool added there with no case here
   // does not compile, so it can't be drawn as one of the others.
-  const tools: BackpackTool[] = BACKPACK_TOOLS.map(({ key, name, addLabel }): BackpackTool => {
-    switch (key) {
+  const tools: BackpackTool[] = BACKPACK_TOOLS.map((tool): BackpackTool => {
+    const { key, name } = tool;
+    switch (tool.key) {
       case "garden":
         if (kanbanGarden) return { key, name, to: withQuery(projectN03GardenPath(project.id), here) };
-        if (canAddKanbanGarden) return { key, name, add: { label: addLabel, busyLabel: "Adding…", onAdd: () => gardenWrite.post({ intent: "add-kanban-garden" }), busy: gardenWrite.busy, error: gardenWrite.error } };
+        if (canAddKanbanGarden) return { key, name, add: { label: tool.addLabel, busyLabel: "Adding…", onAdd: () => gardenWrite.post({ intent: "add-kanban-garden" }), busy: gardenWrite.busy, error: gardenWrite.error } };
         return { key, name };
       case "budget":
         if (budget.there) return { key, name, to: withQuery(base, here, "tool=budget"), mark: budget.mark };
-        if (budget.canAdd) return { key, name, add: { label: addLabel, busyLabel: "Adding…", onAdd: addBudget, busy: budgetAdd.busy, error: budgetAdd.error } };
+        if (budget.canAdd) return { key, name, add: { label: tool.addLabel, busyLabel: "Adding…", onAdd: addBudget, busy: budgetAdd.busy, error: budgetAdd.error } };
         return { key, name };
+      case "letters":
+        return { key, name, to: withQuery(base, here, "tool=letters"), mark: letters.mark };
       default: {
-        const unplaced: never = key;
-        throw new Error(`The backpack has a tool this page has no place for: ${unplaced}`);
+        const unplaced: never = tool;
+        throw new Error(`The backpack has a tool this page has no place for: ${String(unplaced)}`);
       }
     }
   });
-  const out: BackpackOut | null = budgetOut
+  const back = { to: withQuery(base, here), title: sideQuest?.title || camp?.title || project.name };
+  const lettersOut = useLettersOut({ projectId: project.id, desk: letters.desk, here, campId: camp?.id ?? null, of: letters.of });
+  const out: BackpackOut | null = lettersOut
+    ? { key: "letters", name: "Letters", back, ...lettersOut }
+    : budgetOut
     ? {
         key: "budget",
         name: "Budget",
-        back: { to: withQuery(base, here), title: sideQuest?.title || camp?.title || project.name },
+        back,
         children: <BudgetView projectFolderId={project.id} budget={budgetOut.budget} down={budgetOut.down} canStart={canBudget} names={budgetOut.names} onChanged={() => revalidator.revalidate()} />,
       }
     : null;
@@ -519,6 +544,8 @@ export default function ProjectN03() {
                   selectedId={selected ? (selected.sideQuestId ?? selected.campId) : null}
                   clear={clear}
                   waiting={waiting}
+                  letters={letters.campIds}
+                  lettersTo={(id) => withQuery(base, here, "tool=letters", `of=${id}`)}
                   campTo={(c) => `${base}?camp=${c.id}`}
                   sideQuestTo={(id) => `${base}?quest=${id}`}
                 />

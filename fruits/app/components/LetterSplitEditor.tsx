@@ -3,7 +3,7 @@
 // whole letters workflow shouldn't go to the vault, it should feel like
 // you are still in the project, at the desk and writing a letter"). It
 // is mounted by `LetterWriting`, at the desk and in the Vault's back room.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode, type Ref } from "react";
 import { textSize } from "stamps/typography.css";
 import { semanticColors } from "stamps/tokens";
 import { WebsitePageContent } from "stamps/WebsitePageContent";
@@ -40,7 +40,14 @@ export function LetterSplitEditor({
   recordable = false,
   papers,
   expandable,
+  withPhotos = true,
+  saveNow,
 }: {
+  /** False where a letter takes no pictures (a `project-n03` project has
+   * none to pick from): no "Add photos", no drop, no paste. */
+  withPhotos?: boolean;
+  /** See `MarkdownSplitEditor`'s `saveNow`. */
+  saveNow?: Ref<() => Promise<boolean>>;
   /** See `MarkdownSplitEditor`'s `expandable`. */
   expandable?: boolean;
   /** The papers kept at the top of the Preview side while writing: the
@@ -140,9 +147,10 @@ export function LetterSplitEditor({
       // The letter's workings stay in the pile; the photos open in a drawer
       // along the bottom of the screen from "Add photos" (2026-12-15).
       previewPapers={papers}
-      photoDrawer={editable ? ({ insert, upload, body }) => <PhotoPickerLoader photos={photos} error={photosError} load={loadPhotos} insert={insert} upload={upload} body={body} /> : undefined}
+      photoDrawer={editable && withPhotos ? ({ insert, upload, body }) => <PhotoPickerLoader photos={photos} error={photosError} load={loadPhotos} insert={insert} upload={upload} body={body} /> : undefined}
       expandable={expandable}
-      onInsertFiles={insertPictures}
+      onInsertFiles={withPhotos ? insertPictures : undefined}
+      saveNow={saveNow}
       spellCheck
       autosave
       showLength

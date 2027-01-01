@@ -22,9 +22,9 @@ export const FEATURE_NAMES = [
   "efforts",
   /** The Letters tab, which is the desk: where letters are written and
    * kept (`letters.server.ts`, `letterHouses.ts`). The tab alone: who
-   * writes which letter is `mayWriteLetter` (a Guide on the project, or
-   * a client for their own), and the Letters folder in the Vault stays a
-   * Guide's (`writesInFolder`). Crafters and Observers read. A Client
+   * writes which letter is `mayWriteLetter` (everyone with a group here
+   * since 2027-01-01, a Client, a Crafter and an Observer their own), and
+   * the Letters folder in the Vault stays a Guide's (`writesInFolder`). A Client
    * has the tab since 2026-11-06 (Austin, 2026-11-05: both houses
    * write), drawn with less on it (`deskRows`); mail reaches everyone at
    * the mailbox in the project's banner. */
@@ -120,8 +120,14 @@ export const GROUP_FEATURES: Record<Group, readonly Feature[]> = {
  * (`project-n03.$folderId.tsx`). `costs` did not come with it, so
  * nothing is offered to link there (`budgetPageFor`); and a
  * `project-n03` has no cost files, so nothing is linked or shown as
- * linked either (`budgetPage.server.ts`, `api.budget.tsx`). */
-export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people", "campCards", "budgetSheet", "budget"];
+ * linked either (`budgetPage.server.ts`, `api.budget.tsx`).
+ *
+ * Letters came over on 2027-01-01, the second: the desk in the backpack
+ * (`projectN03Letters.server.ts`), for all four groups. What letters lean
+ * on that isn't in this list stays behind: the Daily Log (a reader's
+ * thoughts go on no Card), the brief, the outline and the project's
+ * photos. */
+export const PROJECT_N03_FEATURES: readonly Feature[] = ["edit", "people", "campCards", "budgetSheet", "budget", "letters"];
 
 /** A group's features on a project of this folder type: all of them,
  * except on a `project-n03`, which keeps only what it has so far. */

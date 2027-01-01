@@ -79,6 +79,17 @@
 // Budget on and do the same steps as on a camps project, so the two can
 // be compared without writing to "Budget walk". It takes `--remove`.
 //
+// The letters row (2027-01-01) adds, to a walk already there too:
+//   - Two people: Gwen, a Guide who is not staff (austin@seed.local is),
+//     and Ben, a second Client. On every sample, `--older` included.
+//   - Letters, on "Camps walk" and its copy, where it has none
+//     (`campsWalkLetters.ts` says which and why). The samples with
+//     nothing in their backpack have none, so the flag can be seen going
+//     up from nothing there.
+// `--waiting` (with `--copy` for the copy) puts the last letter back on
+// everyone's pack but its writer's, after they have opened it, and does
+// nothing else.
+//
 // `--remove` also takes a project's Budget rows away, which removing its
 // folder does not (they are kept beside the project, not in it).
 //
@@ -117,7 +128,7 @@
 // Local only: it refuses a database that is not on this machine.
 //
 // From fruits/, with the dev stack up:
-//   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/camps-walk.ts [--copy] [--remove]
+//   DATABASE_USERNAME=root DATABASE_PASSWORD=root npx vite-node scripts/camps-walk.ts [--copy] [--remove | --waiting]
 import { createHash } from "node:crypto";
 import { createHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
 import {
@@ -149,6 +160,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { startProject } from "../app/data/startProject.server";
 import { APRIL_DAY, APRIL_ESTIMATE } from "./aprilEstimate";
+import { putLetterBack, removeLetters, seedLetters, type LetterPeople } from "./campsWalkLetters";
 
 const COPY = process.argv.includes("--copy");
 // A sample with neither tool in its backpack: `--bare=1`, `--bare=2`, `--bare=yours`.
@@ -168,6 +180,8 @@ const PEOPLE = [
   { email: "walk-crafter@example.com", name: "Cal Crafter", role: "Crafter" },
   { email: "walk-client-a@example.com", name: "Ana Client", role: "Client" },
   { email: "walk-observer@example.com", name: "Obi Observer", role: "Observer" },
+  { email: "walk-guide@example.com", name: "Gwen Guide", role: "Guide" },
+  { email: "walk-client-b@example.com", name: "Ben Client", role: "Client" },
 ] as const;
 
 // The cards that say what they are, where each is written (a camp's
@@ -642,6 +656,13 @@ async function seedCopiedBudget(folder: VaultFolder, guide: Human, copied: Copie
   return `Started a Budget on the copied figures (${FIGURES}): ${costs.length} costs, ${paid} payments${direct ? `, ${direct} of the costs written straight to the table` : ""}. Not in the repo; keep it that way.`;
 }
 
+/** The people a project was made with, and anyone this file has gained
+ * since (the Observer, Gwen, Ben): added, nobody taken off or changed. */
+async function withMissing(folder: VaultFolder, humans: Human[]) {
+  const sharing = await getProjectSharing(folder);
+  return [...sharing, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role as string })).filter((p) => !sharing.some((e) => e.human === p.human))];
+}
+
 async function main() {
   // A fake job with fake people: never anywhere but a database on this
   // machine.
@@ -667,9 +688,11 @@ async function main() {
     if (existing) {
       // The Budget is kept beside the project, not in it: its rows go too.
       await query(`DELETE budget_changes WHERE project_folder_id = $id; DELETE budget_links WHERE project_folder_id = $id`, { id: existing._id });
+      // So do its letters' flags, thoughts and links.
+      await removeLetters(existing);
       await deleteVaultFolderCascade(existing._id);
     }
-    console.log(existing ? `Removed ${NAME}, its Budget included. Its people stay.` : `There was no ${NAME} to remove.`);
+    console.log(existing ? `Removed ${NAME}, its Budget and letters included. Its people stay.` : `There was no ${NAME} to remove.`);
     process.exit(0);
   }
 
@@ -682,20 +705,25 @@ async function main() {
     crafter: { id: humans[0]._id, name: humans[0].name?.trim() || PEOPLE[0].name },
   };
 
+  const [cal, ana, obi, gwen, ben] = humans;
+  const writers: LetterPeople = { austin, gwen, cal, obi, ana, ben };
+
+  if (process.argv.includes("--waiting")) {
+    const back = existing ? await putLetterBack(existing, writers) : false;
+    console.log(back ? `A letter is waiting on ${NAME} again, for everyone but Ben, who wrote it.` : `${NAME} has no letter of this file's to put back. Run this with no flag first.`);
+    process.exit(back ? 0 : 1);
+  }
+
   if (OLDER) {
     const made = existing ?? (await createVaultFolder({ human_id: austin._id, name: NAME, parent_folder_id: root._id }))!;
-    if (!existing) await writeProjectSharing(made, [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))]);
+    await writeProjectSharing(made, existing ? await withMissing(made, humans) : [{ human: austin._id, role: "Guide" }, ...humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role }))]);
     console.log(`${NAME} ${existing ? "is already there" : "ready"}, a project of the older type with no Budget started: ${APP}/newspaper/${made._id}`);
     process.exit(0);
   }
 
   let folder = existing;
   if (folder) {
-    // The people it was made with, and anyone this file has gained since
-    // (the Observer): added, nobody taken off or changed.
-    const sharing = await getProjectSharing(folder);
-    const missing = humans.map((h, i) => ({ human: h._id, role: PEOPLE[i].role as string })).filter((p) => !sharing.some((e) => e.human === p.human));
-    if (missing.length) await writeProjectSharing(folder, [...sharing, ...missing]);
+    await writeProjectSharing(folder, await withMissing(folder, humans));
     console.log(`${NAME} is already there; its route and the cards it had were not changed, so what was set on it by hand is kept.\nRun with --remove, then again, for a fresh one.\n`);
   } else {
     const started = await startProject(austin, NAME, "project-n03");
@@ -739,6 +767,7 @@ async function main() {
   );
 
   console.log(`${await seedBackpack(folder, austin)}\n`);
+  console.log(`${await seedLetters(folder, (await loadProjectN03(folder)).project, writers)}\n`);
 
   console.log(`${NAME} ready: ${APP}/project-n03/${folder._id}
 
@@ -754,8 +783,11 @@ ${PEOPLE.map((p) => `    ${`${p.role}:`.padEnd(20)} ${p.email}`).join("\n")}
   Filed: four cards, one of them under two checks and one a side-quest's. The rest are yours to file.
   Said: a need waiting on Insulation and drywall, in Crawlspace moisture and on Demo (reached); one answered on
   Tile and cabinets. None on Rough-in.
+  Letters: eight. A stack of three that started at Design and selections, two at Tile and cabinets, one at Rough-in,
+  the rest about the whole project, one of those from the Organization. Ben's is waiting for everyone else;
+  --waiting puts it back.
   The Crafter stands in for the GC and can file and call. The Client writes cards and needs of their own.
-  The Observer reads.`);
+  The Observer reads. All of them write letters.`);
   process.exit(0);
 }
 

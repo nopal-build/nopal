@@ -55,15 +55,16 @@
  *    by staff for now (`creatableBy`), and is `writable: "owner"`: its
  *    Guides and Crafters write it through the ordinary vault routes and
  *    GraphLog never touches it. It carries none of `project-n02`'s
- *    machinery yet (no skills, syncs, graph, letters, Cards or budget), so
- *    no Space type may be created inside one. It may hold one
- *    `kanban-garden` board (tier 3).
+ *    machinery yet (no skills, syncs, graph or Cards), so the one Space
+ *    type it may hold is `letters` (2027-01-01), which the camps page
+ *    leaves out of the route. It may hold one `kanban-garden` board
+ *    (tier 3).
  *
  * 1. Space types (`SpaceFolderTypeKey`) — `skills`, `syncs`, `graph` and
  *    `letters` (stored as `deliverables` before 2026-10-27, see
  *    `LegacyLettersFolderTypeKey`).
  *    Creatable directly inside a `project-n02` folder (a project, or
- *    `personal`). SINGLETON per parent — at most one of each
+ *    `personal`); `letters` inside a `project-n03` project too. SINGLETON per parent — at most one of each
  *    (enforced server-side, `validateFolderTypeForParent` in
  *    `vault.server.ts`).
  *      - `skills` codifies the identity of that project/space — instructions
@@ -242,8 +243,8 @@ export const SPACE_FOLDER_TYPES: Record<SpaceFolderTypeKey, VaultFolderTypeDef> 
     shareable: false,
     publishable: false,
   },
-  // `letters` — the project's letters: a markdown page a guide writes
-  // for the client (`letters.server.ts`). Each file has its own share
+  // `letters` — the project's letters: a markdown page one person on
+  // the project writes to others there (`letters.server.ts`). Each file has its own share
   // switch (`file_refs.shared_at`) and public page
   // (`/public/letter/<fileId>`); `publishable: false` keeps the
   // Vault's Publish off it, so a letter is shared, never published

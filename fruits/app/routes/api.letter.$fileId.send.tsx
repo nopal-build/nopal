@@ -10,11 +10,12 @@ import { sendLetter } from "robustness-core/data/letterSend.server";
  * houses), its words go into the graph, the receiving house's flags go
  * up, and the PDF is remade if the link is on. Sending again replaces
  * the copy. Whoever may write the letter (`letterForWriter`: a guide for
- * the guides' letters, a client for their own; `sendLetter` asks the same
+ * any that isn't its writer's alone, anyone else for their own; `sendLetter` asks the same
  * again). `date` is the device's
- * day, clamped by `markDate`. `to` is the house a guide picked, "clients"
- * or "guides": needed the first time on a project with clients, ignored
- * once the letter has a house (`houseAtSend`).
+ * day, clamped by `markDate`. `to` is the house the writer picked,
+ * one of those they are offered (`letterAddressChoices`): needed when
+ * the letter was never addressed (`houseAtSend`), and otherwise it moves
+ * the letter there, one already sent included.
  */
 export async function action({ request, params }: ActionFunctionArgs) {
   if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });

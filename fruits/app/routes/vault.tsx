@@ -52,6 +52,7 @@ import {
   isFolderTypePublishable,
   isFolderTypeShareable,
   isLettersFolderType,
+  isProjectN03Folder,
   type SpaceFolderTypeKey,
   type SyncFolderTypeKey,
 } from "robustness-core/data/vaultFolderTypes";
@@ -300,10 +301,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   let viewerIsOrgGuideOnOrgFolder = false;
   // Runs its people (`people`, a Guide): the "People…" item goes to the Maker.
   let viewerGuidesProject = false;
-  // A letter's page in the back room, for whoever may write the letter
-  // (`resolveLetterForWriter`: a Guide on the project for the guides'
-  // letters; a client's draft is the client's alone, and a client never
-  // reaches the Vault): the workings and the controls around them. Null
+  // A letter's page in the back room, for a Guide who may write the letter
+  // (`resolveLetterForWriter`: a Guide on the project, for any letter that
+  // isn't its writer's alone): the workings and the controls around them. Null
   // on any other file, and for anyone else.
   let letterBrief: LetterBriefForPage | null = null;
   // The send's three states, read here (`sentCopyOf` is server-only) and
@@ -376,7 +376,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
     }
     if (fileFolderId && isLettersFolderType(ancestry[ancestry.length - 1]?.folder_type) && isMarkdownFile(file)) {
       const writes = await timeRequestPerf("fn", "resolveLetterForWriter", { fileId: file._id }, () => resolveLetterForWriter(file._id, user));
-      if (writes) {
+      // A Crafter's and an Observer's own, and any on a `project-n03`, are
+      // written at their desk: here the page is read and has no Send, as
+      // it is for anyone else.
+      if (writes?.writer === "guide" && !(writes.project && isProjectN03Folder(writes.project))) {
         letterBrief = await timeRequestPerf("fn", "getLetterBriefForPage", { fileId: file._id }, () => getLetterBriefForPage(file._id));
         // With where it goes: decided already, or the guide's to say (`houseAtSend`).
         letterSend = await letterSendStateFor(file, user);

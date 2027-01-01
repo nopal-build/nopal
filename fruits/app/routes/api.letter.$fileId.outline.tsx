@@ -8,8 +8,8 @@ import { requestOutline, saveOutlineEdit } from "robustness-core/data/outline.se
  * PUT  /api/letter/:fileId/outline  { content }   the guide's own edit; it
  *                                                 re-runs nothing
  *
- * Whoever may write the letter (`letterForWriter`: a guide, or a client
- * on their own). The outline is read with the rest of
+ * Whoever may write the letter (`letterForWriter`: a guide, or anyone
+ * else on the project for their own). The outline is read with the rest of
  * the letter's workings on `GET /api/letter/:fileId/brief`.
  */
 export async function action({ request, params }: ActionFunctionArgs) {

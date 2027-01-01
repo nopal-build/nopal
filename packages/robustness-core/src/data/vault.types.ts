@@ -116,6 +116,16 @@ export type FileRef = {
   from_human_id?: string | null;
   from_house?: string | null;
   to_house?: string | null;
+  /** A letter started by a Crafter or an Observer: its writer's alone to
+   * change and to remove, as a Client's is (`isWritersAlone`). Written
+   * once, when it is started. */
+  writers_own?: boolean | null;
+  /** A letter on a `project-n03` project: the camp its writer picked for
+   * it, by the camp's folder id, or null for one about the whole project
+   * (`letterCamp.server.ts`, the only writer after the start). Kept here
+   * and not in the camp, so a letter never changes the route. A camp that
+   * is gone reads as none. */
+  letter_camp_id?: string | null;
 };
 
 /**

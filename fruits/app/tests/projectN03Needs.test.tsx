@@ -27,11 +27,14 @@ const session = { user: { _id: "humans:gia", name: "Gia Guide", email: "gia@exam
 
 vi.mock("robustness-core/data/generic.server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("robustness-core/data/generic.server")>()),
-  query: vi.fn(async (sql: string, params: { parentIds?: string[]; folderIds?: string[] }) => {
+  query: vi.fn(async (sql: string, params: { parentIds?: string[]; folderIds?: string[]; folderId?: string }) => {
     if (sql.includes("FROM vault_folders")) {
-      return [db.folders.filter((f) => params.parentIds!.includes(f.parent_folder_id ?? "")).map((f) => raw("vault_folders", f))];
+      const parents = params.parentIds ?? [params.folderId!];
+      return [db.folders.filter((f) => parents.includes(f.parent_folder_id ?? "")).map((f) => raw("vault_folders", f))];
     }
-    if (sql.includes("FROM file_refs")) return [db.files.filter((f) => params.folderIds!.includes(f.folder_id)).map((f) => raw("file_refs", f))];
+    // No letter is addressed here.
+    if (sql.includes("to_house IN $keys")) return [[]];
+    if (sql.includes("FROM file_refs")) return [db.files.filter((f) => (params.folderIds ?? [params.folderId!]).includes(f.folder_id)).map((f) => raw("file_refs", f))];
     throw new Error(`unexpected query: ${sql}`);
   }),
 }));

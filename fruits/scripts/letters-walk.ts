@@ -56,6 +56,7 @@ import { cardFileName, removeCardDirectiveMarkdown } from "oxmarkdown-core";
 import { getDailyLogByDate, saveDailyLog } from "robustness-core/data/dailyLog.server";
 import { merge, query } from "robustness-core/data/generic.server";
 import { createHuman, deleteHuman, getHumanByEmail, getHumanById, type Human } from "robustness-core/data/humans.server";
+import { projectHouseKey } from "robustness-core/data/letterHouses";
 import { raiseLetterFlags } from "robustness-core/data/letterFlags.server";
 import { keepReflection, reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
 import { sendLetter } from "robustness-core/data/letterSend.server";
@@ -197,8 +198,9 @@ async function seedLetters(project: VaultFolder, who: { austin: Human; gwen: Hum
   const TOTAL = 21;
   const dayFor = (n: number) => new Date(Date.now() - (1 + Math.round(((TOTAL - n) * 27) / TOTAL)) * 86_400_000).toISOString().slice(0, 10);
 
-  /** A draft, as the route makes one: the file, where it is going, and for
-   * a client who it is from. Started from what its writer kept about
+  /** A draft, as the route makes one: the file, where it is going (a
+   * client's is everyone's, whatever `to` says), and for a client who it
+   * is from. Started from what its writer kept about
    * `from`, when given. */
   const draft = async (by: Human, title: string, to: House, body: string, opts: { from?: FileRef; purpose?: string } = {}): Promise<FileRef> => {
     const startFrom = opts.from ? await reflectionToStartFrom(project, opts.from._id, by._id) : null;
@@ -213,7 +215,7 @@ async function seedLetters(project: VaultFolder, who: { austin: Human; gwen: Hum
       size: Buffer.byteLength(content, "utf8"),
       folder_id: folder._id,
     }))!;
-    await merge("file_refs", file._id, { to_house: isClient(by) ? "guides" : to, ...(isClient(by) ? { from_human_id: by._id } : {}) });
+    await merge("file_refs", file._id, { to_house: isClient(by) ? projectHouseKey(project._id) : to, ...(isClient(by) ? { from_human_id: by._id, writers_own: true } : {}) });
     if (opts.purpose && !isClient(by)) await updateFileRef(file._id, { purpose: opts.purpose });
     if (startFrom && opts.from) await carryReflectionIntoLetter({ letterFileId: file._id, projectFolderId: project._id, humanId: by._id, reflection: startFrom.row, readLetterFileId: opts.from._id });
     return (await getFileRefById(file._id))!;
@@ -325,7 +327,7 @@ async function putLettersBack(project: VaultFolder, austin: Human, ana: Human) {
   const files = folder ? await getFileRefsByFolderIds([folder._id]) : [];
   const newestTo = (house: House, notFrom: string) =>
     files
-      .filter((f) => f.to_house === house && f.from_house && f.from_human_id !== notFrom && f.sent_at)
+      .filter((f) => (f.to_house === house || f.to_house === projectHouseKey(project._id)) && f.from_house && f.from_human_id !== notFrom && f.sent_at)
       .sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))[0];
   for (const [human, house] of [[austin, "guides"], [ana, "clients"]] as const) {
     const letter = newestTo(house, human._id);

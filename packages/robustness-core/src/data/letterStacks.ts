@@ -93,8 +93,11 @@ export function deskForViewer<R extends StackRowFields & DeskRowFields>(
   viewer: LetterViewer,
   members: readonly { human: string; house: House | null }[],
   links: readonly LetterLink[],
+  /** The project the desk is of, and whether it lists only the viewer's
+   * own drafts (`deskRows`). */
+  of: { projectId: string; ownDrafts?: boolean },
 ): { rows: (R & { writes: boolean })[]; desk: DeskIds } {
-  const shown = deskRows(rows, viewer, members);
+  const shown = deskRows(rows, viewer, members, of);
   const desk = buildDesk(shown, links, viewer);
   const ids = (list: readonly { fileId: string }[]) => list.map((r) => r.fileId);
   return { rows: shown, desk: { drafts: ids(desk.drafts), stacks: desk.stacks.map((s) => ({ letters: ids(s.letters), writerIds: s.writerIds, drafts: ids(s.drafts) })) } };
@@ -102,7 +105,7 @@ export function deskForViewer<R extends StackRowFields & DeskRowFields>(
 
 /** Whether this person wrote the letter themself. Their house's letters
  * by others are not theirs, and a letter from before houses is nobody's
- * on the desk. A crafter and an observer write nothing, so nothing is. */
+ * on the desk. */
 export function isOwnLetter(row: Pick<StackRowFields, "houses">, viewer: { humanId: string }): boolean {
   return !!row.houses && row.houses.fromHumanId === viewer.humanId;
 }

@@ -45,7 +45,7 @@ describe("an empty project backpack", () => {
   for (const [who, tools] of [["a Guide", offered], ["a reader", none]] as const) {
     it(`starts as a single icon button for ${who}`, () => {
       const html = render({ tools });
-      expect(html).toContain('data-n03-backpack="empty"');
+      expect(html).toContain('data-n03-backpack="closed"');
       expect(html).toContain('aria-label="Open the backpack"');
       expect(html).toContain('aria-expanded="false"');
       expect(html.match(/<button/g)).toHaveLength(1);
@@ -76,36 +76,36 @@ describe("an empty project backpack", () => {
 });
 
 describe("a backpack as a series of tools", () => {
-  it("the list is the Kanban Garden and then the Budget, and the backpack names neither", () => {
-    expect(BACKPACK_TOOLS.map((tool) => tool.key)).toEqual(["garden", "budget"]);
+  it("the list is the Kanban Garden, the Budget and then Letters, and the backpack names none of them", () => {
+    expect(BACKPACK_TOOLS.map((tool) => tool.key)).toEqual(["garden", "budget", "letters"]);
     const source = readFileSync(path.join(here, "../components/project-n03/Backpack.tsx"), "utf8");
     // Written for however many it is handed: no tool's name in it.
-    expect(source).not.toMatch(/Kanban Garden|"garden"|"budget"|Add a /);
+    expect(source).not.toMatch(/Kanban Garden|"garden"|"budget"|"letters"|Add a /);
   });
 
   it("shows each tool the project has, in the order it is handed them, by its name alone", () => {
-    for (const defaultOpen of [true, false]) {
-      const html = render({ tools: both, defaultOpen });
-      expect(count(html, /data-n03-backpack-way="link"/g)).toBe(2);
-      expect(html.indexOf("Kanban Garden")).toBeLessThan(html.indexOf("Budget"));
-      expect(html).toContain(`href="${GARDEN}"`);
-      expect(html).toContain(`href="${BUDGET.replace(/&/g, "&amp;")}"`);
-      expect(html).not.toContain("Nothing packed yet.");
-      // The name is the whole of a tool's words: nothing said after it.
-      expect(html).not.toContain("The project's board");
-      expect(html.replace(/<[^>]*>/g, "|").split("|").filter((t) => t.trim()).join("|")).toBe(defaultOpen ? "Backpack|Close|Kanban Garden|Budget" : "Backpack|Kanban Garden|Budget");
-    }
-    expect(render({ tools: both })).toContain('data-n03-backpack="small"');
+    const html = render({ tools: both, defaultOpen: true });
+    expect(count(html, /data-n03-backpack-way="link"/g)).toBe(2);
+    expect(html.indexOf("Kanban Garden")).toBeLessThan(html.indexOf("Budget"));
+    expect(html).toContain(`href="${GARDEN}"`);
+    expect(html).toContain(`href="${BUDGET.replace(/&/g, "&amp;")}"`);
+    expect(html).not.toContain("Nothing packed yet.");
+    // The name is the whole of a tool's words: nothing said after it.
+    expect(html.replace(/<[^>]*>/g, "|").split("|").filter((t) => t.trim()).join("|")).toBe("Backpack|Close|Kanban Garden|Budget");
+  });
+
+  it("closed, shows none of them: its icon alone, however many it holds", () => {
+    const html = render({ tools: both });
+    expect(html).toContain('data-n03-backpack="closed"');
+    expect(html).not.toContain("data-n03-backpack-tool");
+    expect(html).not.toContain("<a ");
+    expect(html.replace(/<[^>]*>/g, "").trim()).toBe("");
   });
 
   it("a tool the project has comes before one on offer, whichever the list puts first", () => {
     const html = render({ tools: [{ key: "garden", name: "Kanban Garden", add: offer("Add a Kanban Garden") }, both[1]], defaultOpen: true });
     expect(html.indexOf('data-n03-backpack-way="link"')).toBeLessThan(html.indexOf('data-n03-backpack-way="add"'));
     expect(html).toMatch(/data-n03-backpack-tool="garden" data-n03-backpack-way="add"><button[^>]*>Add a Kanban Garden<\/button>/);
-    // Closed, a tool on offer has no row: only the one the project has.
-    const closed = render({ tools: [{ key: "garden", name: "Kanban Garden", add: offer("Add a Kanban Garden") }, both[1]] });
-    expect(count(closed, /data-n03-backpack-tool=/g)).toBe(1);
-    expect(closed).not.toContain("Add a ");
   });
 
   it("a tool with neither a way in nor a way to add draws nothing: what a reader is handed of one not added", () => {
@@ -125,27 +125,29 @@ describe("a backpack as a series of tools", () => {
 
   it("the backpack draws a third tool as one more; the page gives each tool in the list its own case, or doesn't compile", () => {
     const three: BackpackTool[] = [...both, { key: "files", name: "Files", to: "/project-n03/proj?tool=files" }];
-    for (const defaultOpen of [true, false]) expect(count(render({ tools: three, defaultOpen }), /data-n03-backpack-way="link"/g)).toBe(3);
+    expect(count(render({ tools: three, defaultOpen: true }), /data-n03-backpack-way="link"/g)).toBe(3);
     // A tool with no case of its own can't fall into another's: the
     // list's keys are checked off one by one, and what is left is `never`.
     const page = readFileSync(path.join(here, "../routes/project-n03.$folderId.tsx"), "utf8");
     for (const { key } of BACKPACK_TOOLS) expect(page).toContain(`case "${key}":`);
-    expect(page).toContain("const unplaced: never = key;");
+    expect(page).toContain("const unplaced: never = tool;");
   });
 });
 
 describe("a Guide's warning on the backpack", () => {
   const marked: BackpackTool[] = [both[0], { ...both[1], mark: true }];
 
-  it("is one mark on the tool's place and one on the backpack, closed and open, with no number and no words on the page", () => {
+  it("is one mark on the backpack, closed and open, and one on the tool's place once it is open, with no number and no words on the page", () => {
     for (const defaultOpen of [true, false]) {
       const html = render({ tools: marked, defaultOpen });
       expect(html).toContain('data-n03-backpack-mark="up"');
-      expect(count(html, /data-n03-backpack-pennant/g)).toBe(2);
-      // On the Budget's place, not the Kanban Garden's.
-      const budget = html.slice(html.indexOf('data-n03-backpack-tool="budget"'));
-      expect(budget).toContain("data-n03-backpack-pennant");
-      expect(html.slice(html.indexOf('data-n03-backpack-tool="garden"'), html.indexOf('data-n03-backpack-tool="budget"'))).not.toContain("data-n03-backpack-pennant");
+      expect(count(html, /data-n03-backpack-pennant/g)).toBe(defaultOpen ? 2 : 1);
+      if (defaultOpen) {
+        // On the Budget's place, not the Kanban Garden's.
+        const budget = html.slice(html.indexOf('data-n03-backpack-tool="budget"'));
+        expect(budget).toContain("data-n03-backpack-pennant");
+        expect(html.slice(html.indexOf('data-n03-backpack-tool="garden"'), html.indexOf('data-n03-backpack-tool="budget"'))).not.toContain("data-n03-backpack-pennant");
+      }
       // What a screen reader hears says it; nothing is written on the page, and nothing counts.
       expect(html).toContain("Something in it wants a look.");
       expect(html.replace(/aria-label="[^"]*"/g, "")).not.toMatch(/wants a look|warning|\d+ (thing|line|warning)/i);

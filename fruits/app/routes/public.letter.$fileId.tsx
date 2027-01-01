@@ -3,7 +3,7 @@
 // link on, anyone with the URL, no login; the worker printing a sent
 // letter under a render pass (`letterRenderPass.server.ts`); someone on
 // the project (a Client included) logged in, once the letter is sent; the
-// letter's writer logged in (a guide, or a client on their own), the
+// letter's writer logged in (`resolveLetterForWriter`), the
 // draft as a preview. 404 for anyone else, the same as a file
 // that doesn't exist. Rendered the way the website renders a page
 // (`WebsitePageContent` + the website directive registry), with no Vault
@@ -36,6 +36,14 @@
 // admin looking as someone. Its writes go to their own route
 // (`api.letter.$fileId.reflection.tsx`); this module still has no action.
 //
+// A letter on a `project-n03` project's desk (2027-01-01) is read here
+// too, by the same doors, and reads differently for someone with a place
+// on that project (`camps`): the way back is that project's desk over the
+// place they left, which the address carries (`?desk=`, `carriedPlace`);
+// their thoughts are on a sheet beside the letter (`ThoughtsSheet`); and
+// the PDF and the source are not offered. Nothing here leads to an older
+// project page from one.
+//
 // Opening this page is what lowers the reader's own mailbox flag for the
 // letter, and nothing else does (the mailbox's list doesn't). It is a
 // write in a loader, on purpose: there is no action here, and the write
@@ -46,7 +54,7 @@
 // The PDF is this page, printed by the worker (`letterPdf.server.ts`);
 // the download links take Stamps' `hideInPrint` so the file carries no
 // button to itself, and `oxmarkdown.css` sets the type for paper.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData, useParams, useRevalidator } from "react-router";
 import { resolveLetterPage, resolveLetterForWriter, resolveSentLetter, resolveSentLetterForReader, resolveSharedLetter, type FoundLetter, type LetterPage } from "robustness-core/data/letters.server";
@@ -63,7 +71,15 @@ import { AuthShell } from "../components/AuthShell";
 import OxRenderer from "../components/OxRenderer";
 import { LetterReflection, ReflectionTwirl } from "../components/LetterReflection";
 import { deskPath, letterDeskPath, ORG_DESK_PATH, orgLetterDeskPath } from "../components/letterPaths";
-import { DESK_BACK } from "../components/letterWords";
+import { DESK_BACK, LETTERS_BACK } from "../components/letterWords";
+import { ThoughtsJump, ThoughtsSheet } from "../components/project-n03/LetterThoughts";
+import { withQuery } from "../components/project-n03/backpackTools";
+import { projectN03LetterPath, projectN03Path } from "../components/projectPaths";
+import { carriedPlace } from "../data/projectN03Page.server";
+import { loadProjectN03 } from "robustness-core/data/projectN03.server";
+import { deskProjectOf, thoughtsOn, toWords } from "robustness-core/data/projectN03Letters.server";
+import { isProjectN03Folder } from "robustness-core/data/vaultFolderTypes";
+import type { VaultFolder } from "robustness-core/data/vault.types";
 import { getProjectRole } from "robustness-core/data/projectSharing.server";
 import { link } from "stamps/link.css";
 import { buildNopalDirectiveRegistry } from "../oxmarkdown/nopalDirectives";
@@ -80,7 +96,32 @@ const NO_READING: LetterReading = { from: null, toHouse: null, reflection: null,
  * their own opening of the letter, which lowers their flag for it.
  * `asThemself` is the signed-in reader with nobody looking as them: the
  * only reader handed their talk-through of it. */
-async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean) {
+async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null, person: boolean, asThemself: boolean, asked: URLSearchParams) {
+  const desk = viewer ? await deskProjectOf(found, viewer._id) : null;
+  if (viewer && desk) {
+    const { project, role } = desk;
+    const reading = found.project ? await readLetter(found.file, project, viewer, { lowers: person, reflects: false, role }) : await readOrgLetter(found.file, viewer, { lowers: person });
+    const carried = await carriedTo(project, asked);
+    const mayWrite = asThemself && !!(await resolveLetterForWriter(found.file._id, viewer));
+    const fromOrg = !carried && (await onOrgDesk(found, viewer));
+    return {
+      ...page,
+      ...reading,
+      toLabel: reading.toHouse ? toWords(reading.toHouse, project._id, await houseNames([reading.toHouse])) || null : null,
+      readdress: asThemself ? await readdressFor(found, viewer) : null,
+      writeAt: !mayWrite ? null : found.project ? withQuery(projectN03LetterPath(project._id, found.file._id), carried?.query ?? "") : orgLetterDeskPath(found.file._id),
+      deskAt: fromOrg ? ORG_DESK_PATH : withQuery(projectN03Path(project._id), carried?.query ?? "", "tool=letters"),
+      camps: {
+        backName: fromOrg ? DESK_BACK : LETTERS_BACK,
+        projectId: project._id,
+        campId: carried?.campId ?? null,
+        carry: carried?.query ?? "",
+        // Only for someone the letter is shown to, whose words will save
+        // (`letterForReader`); a public link lets others read it.
+        thoughts: asThemself && (await resolveSentLetterForReader(found.file._id, viewer._id)) ? await thoughtsOn(found.file._id, viewer._id) : null,
+      } as CampsReading | null,
+    };
+  }
   // `writeAt` is the writer's own way to the desk: "Keep writing" on a
   // preview, "Edit" on a sent letter (2026-12-15: the author revises from
   // the page they're reading), null for everyone else.
@@ -95,11 +136,29 @@ async function opened(found: FoundLetter, page: LetterPage, viewer: Human | null
     // the Org page for its Guides; a project's reader it was sent to goes
     // back to that project's desk.
     const reading = await readOrgLetter(found.file, viewer, { lowers: person });
-    return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: viewer ? await orgLetterDeskFor(found, reading.toHouse, viewer) : null };
+    return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: viewer ? await orgLetterDeskFor(found, reading.toHouse, viewer) : null, camps: null as CampsReading | null };
   }
   const role = viewer ? await getProjectRole(found.project, viewer._id) : null;
   const reading = await readLetter(found.file, found.project, viewer, { lowers: person, reflects: asThemself, role });
-  return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null };
+  return { ...page, ...reading, toLabel: await labelOf(reading.toHouse), readdress: asThemself ? await readdressFor(found, viewer) : null, writeAt: asThemself ? await editAtFor(found, viewer) : null, deskAt: role?.features.includes("letters") ? deskPath(found.project._id) : null, camps: null as CampsReading | null };
+}
+
+/** What the page has of a `project-n03` project, for someone with a place
+ * on it. `thoughts` is the viewer's own; null gives them no sheet. */
+type CampsReading = { backName: string; projectId: string; campId: string | null; carry: string; thoughts: string | null };
+
+/** The place this address carries, when it was written by that project's
+ * own desk. */
+async function carriedTo(project: VaultFolder, asked: URLSearchParams): Promise<ReturnType<typeof carriedPlace> | null> {
+  return asked.get("desk") === project._id ? carriedPlace((await loadProjectN03(project)).project, asked) : null;
+}
+
+/** Whether this letter is one the Org page lists for this person: then
+ * that is where an address with no desk in it came from. */
+async function onOrgDesk(found: FoundLetter, viewer: Human): Promise<boolean> {
+  const to = parseHouseKey(found.file.to_house);
+  if (found.project && to?.kind !== "org" && to?.kind !== "team") return false;
+  return (await organizationGuideIds(found.place.orgId)).includes(viewer._id);
 }
 
 /** Where its sender (or an admin) may point a letter whose house is gone
@@ -127,7 +186,7 @@ async function orgLetterDeskFor(found: FoundLetter, toHouse: HouseKey | null, vi
 }
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const origin = new URL(request.url).origin;
+  const { origin, searchParams: asked } = new URL(request.url);
   const shared = params.fileId ? await resolveSharedLetter(params.fileId) : null;
   const rendering = !!params.fileId && (await requestHasRenderPass(request, params.fileId));
   // A person's own opening: signed in, a plain GET, not the worker's
@@ -140,17 +199,17 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // the body renders for real instead of showing as an unknown block).
   // The link on: anyone, no login. Someone on the project who opens it
   // this way has still opened it.
-  if (shared) return opened(shared, await resolveLetterPage(shared.file, origin), user, person, asThemself);
+  if (shared) return opened(shared, await resolveLetterPage(shared.file, origin), user, person, asThemself, asked);
   // Link off, sent: the worker printing it, with no session.
   const printing = params.fileId && rendering ? await resolveSentLetter(params.fileId) : null;
-  if (printing) return opened(printing, await resolveLetterPage(printing.file, origin), null, false, false);
+  if (printing) return opened(printing, await resolveLetterPage(printing.file, origin), null, false, false, asked);
   // Link off, sent: someone on the project reads the sent copy logged
   // in, the pictures served by the letter's own routes with the session.
   // A letter the guides sent the guides is not there for a Client
   // (`resolveSentLetterForHouse`).
   const sent = user && params.fileId ? await resolveSentLetterForReader(params.fileId, user._id) : null;
-  if (sent) return opened(sent, await resolveLetterPage(sent.file, origin), user, person, asThemself);
-  // Not sent: the letter's writer (a guide, or a client on their own)
+  if (sent) return opened(sent, await resolveLetterPage(sent.file, origin), user, person, asThemself, asked);
+  // Not sent: the letter's writer (`resolveLetterForWriter`)
   // sees the page as its readers will (the tab's title always opens
   // this), the draft's files served by the letter's own routes to its
   // writer (`letterDraftFile`), and no downloads. Anyone else: not
@@ -160,9 +219,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // The way back to where it is being written, for whoever is looking at
   // their own draft: the desk in its project.
   // An Organization's letter is written at the Org page's desk.
-  const writeAt = mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);
-  const deskAt = mine.project ? deskPath(mine.project._id) : ORG_DESK_PATH;
-  return { ...(await resolveLetterPage(mine.file, origin, true)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null };
+  const onCamps = mine.project && isProjectN03Folder(mine.project) ? mine.project : null;
+  const carry = onCamps ? ((await carriedTo(onCamps, asked))?.query ?? "") : "";
+  const writeAt = onCamps ? withQuery(projectN03LetterPath(onCamps._id, mine.file._id), carry) : mine.project ? letterDeskPath(mine.project._id, mine.file._id) : orgLetterDeskPath(mine.file._id);
+  const deskAt = onCamps ? withQuery(projectN03Path(onCamps._id), carry, "tool=letters") : mine.project ? deskPath(mine.project._id) : ORG_DESK_PATH;
+  return { ...(await resolveLetterPage(mine.file, origin, true, user!._id)), ...NO_READING, toLabel: null as string | null, readdress: null as { key: string; label: string }[] | null, writeAt: writeAt as string | null, deskAt: deskAt as string | null, camps: (onCamps ? { backName: LETTERS_BACK, projectId: onCamps._id, campId: null, carry, thoughts: null } : null) as CampsReading | null };
 }
 
 /** Where the letter is written, for someone who may write it, signed in
@@ -189,7 +250,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export default function PublicLetterPage() {
-  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, toLabel, readdress, reflection, writeBackIn, writeAt, deskAt } = useLoaderData<typeof loader>();
+  const { title, showTitle, updated, resent, body, downloadUrl, pdfUrl, preview, loadCellGraphs, videoViewUrlBase, from, toHouse, toLabel, readdress, reflection, writeBackIn, writeAt, deskAt, camps } = useLoaderData<typeof loader>();
   const revalidator = useRevalidator();
   const { fileId } = useParams();
   // The reader's own talk-through: one line until they open it, open
@@ -197,7 +258,19 @@ export default function PublicLetterPage() {
   // letter, so the page widens to hold both.
   const [reflecting, setReflecting] = useState(!!reflection?.draft);
   const [keptOn, setKeptOn] = useState(reflection?.kept?.date ?? null);
-  const beside = !!reflection && reflecting;
+  const thoughts = fileId && camps?.thoughts != null ? { fileId, ...camps, text: camps.thoughts } : null;
+  const beside = (!!reflection && reflecting) || !!thoughts;
+  // The sheet wraps under the letter where there is no room beside it, and
+  // then a button at the top goes to it.
+  const letterRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [sheetUnder, setSheetUnder] = useState(false);
+  useEffect(() => {
+    const look = () => setSheetUnder(!!letterRef.current && !!sheetRef.current && sheetRef.current.offsetTop >= letterRef.current.offsetTop + letterRef.current.offsetHeight);
+    look();
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, []);
   // The letter's own `/api/letter/:fileId/download` route already encodes
   // its fileId (`downloadUrl` above) -- a `::LoadCellGraph{...}`'s raw/
   // cleaned CSV downloads from the SAME route family, just one path
@@ -225,7 +298,7 @@ export default function PublicLetterPage() {
           capped at the reading width and has no room in it. The box's
           wrapper is always here, so folding it keeps its words. */}
       <div className={sprinkles({ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 6 })}>
-      <div style={{ flex: "999 1 480px", minWidth: 0 }}>
+      <div ref={letterRef} style={{ flex: "999 1 480px", minWidth: 0 }}>
       {/* One column for everything: who it is from and the letter share
           the letter's own inset, so the lines above start where the
           words do. */}
@@ -236,7 +309,7 @@ export default function PublicLetterPage() {
         {deskAt && (
           <p className={`${hideInPrint} ${textSize.sm}`} style={{ margin: "0 0 12px" }}>
             <a href={deskAt} className={link} data-desk-back>
-              ← {DESK_BACK}
+              ← {camps?.backName ?? DESK_BACK}
             </a>
           </p>
         )}
@@ -269,7 +342,7 @@ export default function PublicLetterPage() {
               </a>
             </span>
           )}
-          {!preview && (
+          {!preview && !camps && (
             /* The PDF is the download; the source is the quieter second
                option. Offered on any sent copy: the worker prints a
                link-off letter under a render pass, and both routes admit
@@ -290,6 +363,11 @@ export default function PublicLetterPage() {
           </div>
         )}
         {reflection && <ReflectionTwirl open={reflecting} keptDate={keptOn} writesBack={!!writeBackIn} onToggle={() => setReflecting((o) => !o)} />}
+        {thoughts && sheetUnder && (
+          <div className={hideInPrint} style={{ marginTop: 10 }}>
+            <ThoughtsJump onJump={() => sheetRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} />
+          </div>
+        )}
       </header>
         <OxRenderer
           markdown={body}
@@ -303,6 +381,11 @@ export default function PublicLetterPage() {
       {reflection && fileId && (
         <div className={`${hideInPrint} ${sprinkles({ px: 6 })}`} style={beside ? { flex: "1 1 340px", minWidth: 0, position: "sticky", top: 12 } : { display: "none" }} data-reflection-column>
           <LetterReflection fileId={fileId} initial={reflection} writeBackIn={writeBackIn} open={reflecting} onKept={setKeptOn} />
+        </div>
+      )}
+      {thoughts && (
+        <div ref={sheetRef} className={`${hideInPrint} ${sprinkles({ px: 6 })}`} style={{ flex: "1 1 300px", minWidth: 0, maxWidth: 480, position: "sticky", top: 12 }}>
+          <ThoughtsSheet key={thoughts.fileId} fileId={thoughts.fileId} initial={thoughts.text} projectId={thoughts.projectId} campId={thoughts.campId} carry={thoughts.carry} />
         </div>
       )}
       </div>

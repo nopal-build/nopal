@@ -22,6 +22,10 @@
 //   no tools 2   lines 7 and 9: a warning raised and gone, Plan route open
 //   compare      an older project, for line 4: the same steps, the same sums
 //
+// Letters are in every backpack since 2027-01-01, with nothing to add, so
+// the lines here that held it at two tools, or at none, count a third
+// (lines 1 and 2). Letters have their own driver, `camps-walk-letters.cjs`.
+//
 // A refusal of one of the Budget's writes is only counted when the same
 // ask, from someone it should be taken from, is taken (2026-12-30: a
 // refusal check with no ask that succeeds proves nothing): lines 1 and 5
@@ -154,7 +158,7 @@ function decode(text) {
   const pack = async (page) => {
     await openPack(page);
     return page.evaluate(() => ({
-      // The pennant on the backpack's own head, where it is drawn (a row hidden at phone width is not).
+      // The pennant on the backpack's own head.
       headMark: [...document.querySelectorAll(".n03-backpack__head [data-n03-backpack-pennant]")].filter((n) => n.getClientRects().length > 0).length,
       tools: [...document.querySelectorAll(".n03-backpack [data-n03-backpack-tool]")].map((n) => `${n.getAttribute("data-n03-backpack-tool")}:${n.getAttribute("data-n03-backpack-way")}`),
       mark: document.querySelector(".n03-backpack").getAttribute("data-n03-backpack-mark"),
@@ -199,18 +203,18 @@ function decode(text) {
   // ── 1: with no Budget, a Guide is offered the way to add one; nobody else is, and each is refused.
   await open(at.guide, BARE1);
   let seen = await closedPack(at.guide);
-  check(1, "with nothing added the closed backpack is the small square, for the Guide", seen.shape === "empty" && !seen.mark, seen);
+  check(1, "closed, the backpack is its icon alone, for the Guide", seen.shape === "closed" && !seen.mark, seen);
   seen = await pack(at.guide);
-  check(1, "opened, the Guide is offered both tools to add, the Kanban Garden first", seen.tools.join() === "garden:add,budget:add", seen.tools);
+  check(1, "opened, the Guide is offered both tools to add, the Kanban Garden first, under Letters", seen.tools.join() === "letters:link,garden:add,budget:add", seen.tools);
   for (const who of READERS) {
     await open(at[who], BARE1);
     seen = await pack(at[who]);
-    check(1, `the ${who} is offered nothing to add and shown no tool`, seen.tools.length === 0 && (await at[who].locator(".n03-backpack").innerText()).includes("Nothing packed yet."), seen.tools);
+    check(1, `the ${who} is offered nothing to add and shown no tool but Letters`, seen.tools.join() === "letters:link", seen.tools);
   }
   for (const page of [phone.crafter, phone.client]) {
     await open(page, BARE1);
     seen = await pack(page);
-    check(1, "the same at phone width: nothing to add, no tool", seen.tools.length === 0, seen.tools);
+    check(1, "the same at phone width: nothing to add, no tool but Letters", seen.tools.join() === "letters:link", seen.tools);
   }
   const refusedStart = [];
   for (const who of READERS) refusedStart.push(await budget(at[who], BARE1, { act: "start" }));
@@ -225,7 +229,7 @@ function decode(text) {
   await at.guide.locator('[data-n03-backpack-tool="budget"] button').click();
   await at.guide.waitForSelector('.n03-backpack [data-n03-backpack-tool="budget"][data-n03-backpack-way="link"]', { timeout: 20000 });
   seen = await pack(at.guide);
-  check(2, "the Guide adds the Budget from the backpack: it is there to take out, and the Kanban Garden is still on offer under it", seen.tools.join() === "budget:link,garden:add", seen.tools);
+  check(2, "the Guide adds the Budget from the backpack: it is there to take out, and the Kanban Garden is still on offer under it", seen.tools.join() === "budget:link,letters:link,garden:add", seen.tools);
   check(1, "the same start that was refused the three is taken from the Guide", (await sheetOf(at.guide, BARE1)).state?.there === true, null);
   await at.guide.locator('[data-n03-backpack-tool="garden"] button').click();
   await at.guide.waitForSelector('.n03-backpack [data-n03-backpack-tool="garden"][data-n03-backpack-way="link"]', { timeout: 20000 });
@@ -233,12 +237,12 @@ function decode(text) {
   for (const [who, page] of [...Object.entries(at), ["crafter at phone width", phone.crafter], ["client at phone width", phone.client], ["guide at phone width", phone.guide]]) {
     await open(page, BARE1);
     seen = await pack(page);
-    check(2, `the opened backpack shows the Kanban Garden and then the Budget, though the Budget was added first: ${who}`, seen.tools.join() === "garden:link,budget:link" && !seen.mark, seen);
+    check(2, `the opened backpack shows the Kanban Garden and then the Budget, though the Budget was added first: ${who}`, seen.tools.join() === "garden:link,budget:link,letters:link" && !seen.mark, seen);
   }
   await open(at.client, BARE1);
   seen = await closedPack(at.client);
-  const rowsShown = await at.client.evaluate(() => [...document.querySelectorAll(".n03-backpack__row")].map((r) => r.textContent.trim()));
-  check(2, "closed, on a wide screen, each tool has its row by its name alone", seen.shape === "small" && rowsShown.join("|") === "Kanban Garden|Budget", rowsShown);
+  const closedAs = await at.client.evaluate(() => { const n = document.querySelector(".n03-backpack"); return { links: n.querySelectorAll("a").length, words: n.textContent.trim(), wide: n.getBoundingClientRect().width }; });
+  check(2, "closed, on a wide screen, the backpack holding three tools shows none of them: its icon alone", seen.shape === "closed" && closedAs.links === 0 && closedAs.words === "" && closedAs.wide < 60, closedAs);
 
   // ── 3: a Budget just added is the standard list with no costs and no payments.
   const fresh = await sheetOf(at.guide, BARE1);
@@ -516,7 +520,7 @@ function decode(text) {
   await at.crafter.waitForSelector("[data-n03-tool-out]", { state: "detached", timeout: 15000 });
   await at.crafter.waitForTimeout(400);
   const cameBack = { at: await scroller(), pack: (await closedPack(at.crafter)).shape };
-  check(10, "scrolled down a camp, the Crafter takes the Budget out: it starts at its top with the way back in sight; back in the camp the page is where it was and the backpack is closed", wasAt > 100 && outTop === 0 && headInView && Math.abs(cameBack.at - wasAt) <= 2 && cameBack.pack === "small", { wasAt, outTop, headInView, cameBack });
+  check(10, "scrolled down a camp, the Crafter takes the Budget out: it starts at its top with the way back in sight; back in the camp the page is where it was and the backpack is closed", wasAt > 100 && outTop === 0 && headInView && Math.abs(cameBack.at - wasAt) <= 2 && cameBack.pack === "closed", { wasAt, outTop, headInView, cameBack });
   // A pressed check comes back too, from either tool.
   const checkLink = await at.crafter.evaluate(() => [...document.querySelectorAll('a[href*="check="]')].map((a) => a.getAttribute("href"))[0] ?? null);
   for (const tool of ["budget", "garden"]) {

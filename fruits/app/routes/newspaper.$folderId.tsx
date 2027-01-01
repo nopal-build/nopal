@@ -79,9 +79,9 @@ import { NOPAL_DIRECTIVES } from "../oxmarkdown/nopalDirectives";
 import { ProjectFilesView } from "../components/ProjectFilesView";
 import { LettersView } from "../components/LettersView";
 import { ShareLinkControl } from "../components/ShareLinkControl";
-import { canManageLetters, letterViewerOf, listLetters, listLettersAddressedTo, mailboxLines } from "robustness-core/data/letters.server";
+import { canManageLetters, lettersOnProject, letterViewerOf, mailboxLines } from "robustness-core/data/letters.server";
 import { flaggedAmong } from "robustness-core/data/letterFlags.server";
-import { houseLabel, houseOf, mayStartLetter, projectHasClients, projectHouseKey } from "robustness-core/data/letterHouses";
+import { houseLabel, houseOf, letterWriterKind, mayStartLetter, projectHasClients } from "robustness-core/data/letterHouses";
 import { houseMembers, houseNames, projectOrgChoices, projectViewerKeys } from "robustness-core/data/letterHouses.server";
 import { ownProjectChoices } from "robustness-core/data/letterSend.server";
 import { reflectionToStartFrom } from "robustness-core/data/letterReflection.server";
@@ -176,10 +176,10 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // everyone with the tab; upload, replace and the share switch for a
   // Guide on the project or staff. The server refuses the rest anyway.
   const manageLetters = tab === "letters" && canManageLetters(user, role);
-  // Who may start a letter here (`mayStartLetter`): a Guide, or a client
-  // (Austin, 2026-11-05: both houses write). A client's desk is the same
-  // tab with less on it: their own drafts, the letters between the
-  // houses, New letter with a title alone (`deskRows`, `LettersView`).
+  // Who may start a letter here (`mayStartLetter`): everyone with a group
+  // (2027-01-01). A client's desk is the same tab with less on it: their
+  // own drafts, the letters they are shown, New letter with a title alone
+  // (`deskRows`, `LettersView`).
   const viewerHouse = houseOf(role?.role);
   // The viewer's houses beyond their side here (2026-12-14): their side
   // named absolutely (how the Organization addresses the project), and
@@ -192,7 +192,8 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const members = await houseMembers(folder);
   const writesLetters = tab === "letters" && mayStartLetter(letterViewer);
   // A Guide on the project may also write to its Organization or a team
-  // in it (2026-12-14: "to and from any house"). A client writes the team.
+  // in it (2026-12-14: "to and from any house"). A Crafter and an
+  // Observer pick the team or everyone; a client's goes to everyone.
   const letterOtherHouses = writesLetters && letterViewer.guiding ? await projectOrgChoices(folder) : [];
   // "Write a letter from this", from a letter's page (`?from=`, that
   // letter's id): the New letter form opens, told which letter the
@@ -211,10 +212,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // The project's own letters, and the ones its Organization sent to one
   // of its sides (they live with the Organization, and nobody here writes
   // them: `elsewhere`).
-  const ownLetterRows = await listLetters(folder);
-  const arrived = (await listLettersAddressedTo([projectHouseKey(folder._id), projectHouseKey(folder._id, "clients"), projectHouseKey(folder._id, "guides")])).filter((a) => a.place.kind !== "project" || a.place.project._id !== folder._id);
-  const elsewhere = new Set(arrived.map((a) => a.row.fileId));
-  const letterRows = [...ownLetterRows, ...arrived.map((a) => a.row)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const { rows: letterRows, elsewhere } = await lettersOnProject(folder);
   // Where each letter went, as a person reads it, for a house beyond this
   // project's two sides (a team's name, the Organization's).
   const letterHouseNames = await houseNames(letterRows.map((r) => r.houses?.toHouse ?? r.toHouse));
@@ -238,7 +236,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   // itself, so the desk can only be built from what this viewer is
   // shown; its rows and its desk, by letter id, are all that leave the
   // server. The links never do.
-  const viewerDesk = tab === "letters" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id)) : null;
+  const viewerDesk = tab === "letters" ? deskForViewer(letterRows, letterViewer, members, await listLetterLinks(folder._id), { projectId: folder._id }) : null;
   const letters =
     viewerDesk
       ? await Promise.all(
@@ -417,12 +415,13 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     letterDesk,
     manageLetters,
     writesLetters,
-    lettersAsClient: letterViewer.house === "clients",
+    lettersWriter: letterWriterKind(letterViewer) ?? "guide",
     // A new letter asks who it is for when there are clients to send to.
-    lettersAskHouse: projectHasClients(members) || letterOtherHouses.length > 0,
+    // A Crafter or an Observer is always asked: the team or everyone.
+    lettersAskHouse: letterWriterKind(letterViewer) === "crew" || projectHasClients(members) || letterOtherHouses.length > 0,
     // The project's own houses a new letter may go to (2026-12-15): the
     // whole project, then its clients (when it has some) and its team.
-    letterOwnHouses: ownProjectChoices(folder, projectHasClients(members)).map(({ key, label }) => ({ key, label })),
+    letterOwnHouses: ownProjectChoices(folder, projectHasClients(members) && letterViewer.guiding).map(({ key, label }) => ({ key, label })),
     letterOtherHouses,
     letterStartFrom,
     mail,
@@ -614,7 +613,7 @@ function Logbook({
 }
 
 export default function NewspaperRoute() {
-  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersAsClient, lettersAskHouse, letterOwnHouses, letterOtherHouses, letterStartFrom, mail, packSignals, openBills, sensorData, boxHardwareData, seeding, budget, budgetDown, budgetNames, canBudget, print } =
+  const { share, folder, project, canMark, canEdit, canReadLog, decides, suggestions, people, steep, openInVault, home, livePageHash, viewerId, marks, logs, tab, tabs, tabFolders, files, fileKinds, logbook, logbookFileIds, letters, letterDesk, manageLetters, writesLetters, lettersWriter, lettersAskHouse, letterOwnHouses, letterOtherHouses, letterStartFrom, mail, packSignals, openBills, sensorData, boxHardwareData, seeding, budget, budgetDown, budgetNames, canBudget, print } =
     useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const { manifest, body, galleryFolders, loadCellGraphs } = project;
@@ -861,7 +860,7 @@ export default function NewspaperRoute() {
             />
           )}
           {letters && (
-            <LettersView projectFolderId={folder._id} rows={letters} desk={letterDesk} manage={manageLetters} writes={writesLetters} asClient={lettersAsClient} asksHouse={lettersAskHouse} ownHouses={letterOwnHouses} otherHouses={letterOtherHouses} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
+            <LettersView projectFolderId={folder._id} rows={letters} desk={letterDesk} manage={manageLetters} writes={writesLetters} writer={lettersWriter} asksHouse={lettersAskHouse} ownHouses={letterOwnHouses} otherHouses={letterOtherHouses} startFrom={letterStartFrom} onChanged={() => revalidator.revalidate()} />
           )}
           {tab === "sensorData" && sensorData && (
             <SensorDataView projectFolderId={folder._id} data={sensorData} />

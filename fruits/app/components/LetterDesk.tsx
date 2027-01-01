@@ -12,8 +12,9 @@
 //
 // Who decides what. A person: writing, sending, deleting a draft. Code:
 // who the page opens for (the route's loader, `letterWritingFor`).
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { LetterBriefForPage } from "robustness-core/data/brief.server";
+import type { LetterWriterKind } from "robustness-core/data/letterHouses";
 import { CenterContent } from "stamps/CenterContent";
 import { Cluster } from "stamps/Cluster";
 import { Stack } from "stamps/Stack";
@@ -39,8 +40,19 @@ export const LETTER_SAVE_FAILED = "That didn't save. Keep this page open and try
  * the place's own page, `deskHref` the way back to its desk;
  * `projectFolderId` is where "Add photos" looks (none for an
  * Organization); `withTalk` is false where the talk-through and outline
- * have no project record to land on. */
-export type DeskPlace = { title: string; href: string; deskHref: string; projectFolderId: string | null; withTalk?: boolean };
+ * have no project record to land on. `camps` is a `project-n03`
+ * project's page (`project-n03.$folderId_.letter.$fileId.tsx`): what its
+ * desk is called, the letter's own page with the way back carried, its
+ * thoughts paper and its camp. There are no photos there, and its ways
+ * out save first. */
+export type DeskPlace = {
+  title: string;
+  href: string;
+  deskHref: string;
+  projectFolderId: string | null;
+  withTalk?: boolean;
+  camps?: { deskName: string; seeHref: string; papers?: (slipsInto: HTMLElement | null) => ReactNode; camp: ReactNode };
+};
 
 export function LetterDesk({
   place,
@@ -55,8 +67,8 @@ export function LetterDesk({
   letter: LetterBeingWritten & { title: string; goneOut: boolean };
   brief: LetterBriefForPage | null;
   send: LetterSendState | null;
-  /** Whose letter (`letterWritingFor`): a client's has no brief block. */
-  writer: "guide" | "client";
+  /** Whose letter (`letterWritingFor`): only a guide's has a brief block. */
+  writer: LetterWriterKind;
   onSent: () => void;
   /** Given the desk's address to go back to. */
   onDeleted: (desk: string) => void;
@@ -64,6 +76,18 @@ export function LetterDesk({
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const desk = place.deskHref;
+  const { camps } = place;
+  // Leaving within two seconds of typing would be sooner than the
+  // autosave. A save that fails keeps the page open and says so.
+  const saveNow = useRef<(() => Promise<boolean>) | null>(null);
+  const leave = camps
+    ? async (e: MouseEvent<HTMLAnchorElement>) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        const to = e.currentTarget.href;
+        if (!saveNow.current || (await saveNow.current())) window.location.assign(to);
+      }
+    : undefined;
 
   // The letter's own save (`api.letter.$fileId.tsx`), behind the same
   // rule as this page. Never throws: `LetterWriting` reads a truthy
@@ -113,11 +137,11 @@ export function LetterDesk({
       <CenterContent maxWidth="none" style={{ background: semanticColors.surfaceCard, minHeight: "100%", paddingTop: 24, paddingBottom: 24 }}>
         <Stack gap={4} data-letter-desk={letter._id}>
           <Cluster gap={3} align="baseline">
-            <a href={place.href} className={`${textSize.sm} ${sprinkles({ fontWeight: "semibold" })}`} style={{ color: "inherit" }} data-desk-project>
+            <a href={place.href} onClick={leave} className={`${textSize.sm} ${sprinkles({ fontWeight: "semibold" })}`} style={{ color: "inherit" }} data-desk-project>
               {place.title}
             </a>
-            <a href={desk} className={`${link} ${textSize.sm}`} data-desk-back>
-              ← {DESK_BACK}
+            <a href={desk} onClick={leave} className={`${link} ${textSize.sm}`} data-desk-back>
+              ← {camps?.deskName ?? DESK_BACK}
             </a>
           </Cluster>
           {problem && (
@@ -142,7 +166,7 @@ export function LetterDesk({
               }
               toolbarExtra={
                 <>
-                  <a href={letterPublicPath(letter._id)} className="vault-toolbar-btn" data-desk-see>
+                  <a href={camps?.seeHref ?? letterPublicPath(letter._id)} onClick={leave} className="vault-toolbar-btn" data-desk-see>
                     {LETTER_SEE_AS_SENT}
                   </a>
                   {!letter.goneOut && (
@@ -153,6 +177,10 @@ export function LetterDesk({
                 </>
               }
               save={save}
+              papers={camps?.papers}
+              withPhotos={!camps}
+              saveNow={saveNow}
+              footerLeft={camps?.camp}
               onSent={onSent}
             />
           </div>

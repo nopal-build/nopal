@@ -620,7 +620,9 @@ export async function validateFolderTypeForParent(
     // Every project and `personal` is itself tagged `project-n02` (see
     // `ensureProjectN02`, the `graphlog` skill) — a space type may only be
     // created directly inside one, never nested any deeper.
-    const isProjectContainer = parent.folder_type === "project-n02" && parent.is_folder_type_root;
+    // A `project-n03` project holds one of them, its Letters folder.
+    const isProjectContainer =
+      !!parent.is_folder_type_root && (parent.folder_type === "project-n02" || (isProjectN03Folder(parent) && folderType === "letters"));
     if (!isProjectContainer) {
       return `${def.label} folders can only be created directly inside a project or your Personal space`;
     }

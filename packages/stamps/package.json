@@ -51,6 +51,7 @@
     "./drawerContent.css": "./src/drawerContent.css.ts",
     "./SidebarToggleIcon": "./src/SidebarToggleIcon.tsx",
     "./ExpandIcon": "./src/ExpandIcon.tsx",
+    "./LetterIcon": "./src/LetterIcon.tsx",
     "./LayoutFlipIcon": "./src/LayoutFlipIcon.tsx",
     "./layoutFlipIcon.css": "./src/layoutFlipIcon.css.ts",
     "./ActionBar": "./src/ActionBar.tsx",
